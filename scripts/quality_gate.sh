@@ -54,7 +54,7 @@ gate_ui() {
   # 于是只能挂白名单。T041 把这两步收进脚本（-Bootstrap 只起缺的那个、-Teardown 收场），
   # 现在它可以像别的门禁一样被机器跑。
   #
-  # 默认不跑：一次约 4 分钟，且需要本机有浏览器 + python + 本地模型。UI_GATE=1 启用。
+  # 一次约 4 分钟，需要本机有浏览器 + python（模型可选，缺了如实记跳过）。默认 auto 就会跑。
   # 跑出红默认只告警——L4 的规矩是「先告警再阻断」，UI_GATE_ENFORCE=1 才让本轮失败。
   # 三态：UI_GATE=0 显式关闭；UI_GATE=1 强制跑（跑不了要告警）；
   # 默认 auto——环境齐就自己跑，缺什么就说清缺什么。
@@ -234,6 +234,14 @@ bash scripts/check_edge_matrix.sh --enforce > _build/gate_edge.log 2>&1 \
   && pass "$(tail -n 1 _build/gate_edge.log | sed 's/^✓[[:space:]]*//')" \
   || fail "Edge 矩阵与 spec 不一致或引用了不存在的用例（见 _build/gate_edge.log）"
 
+step "G11 分发形态校验（check_distribution.sh：FR-027 / SC-009 的验证器）"
+# 分发类需求（Pages / 桌面三形态）的验收天然不是单元测试，G8 只认 *_test.mbt 会有两个结果：
+# 一直挂白名单，或者被顺手摘掉后变成「有实现、无验收用例」。G11 是它们真正的证据形态：
+# 必检项（Pages 产物 / proton 工程 / native 入口 / CDP 验收脚本）在仓库内可判定，
+# 条件检项（本机构建出的 desktop exe）在则校验、不在则如实跳过——「通过」的含义被写在脚本头部。
+bash scripts/check_distribution.sh > _build/gate_distribution.log 2>&1 \
+  && pass "$(tail -n 1 _build/gate_distribution.log | sed 's/^✓ //')" \
+  || fail "分发形态校验未通过（见 _build/gate_distribution.log）"
 # G10 单独成函数：既能在流水线末尾跑，也能被 --ui-only 单独调用。
 
 gate_ui

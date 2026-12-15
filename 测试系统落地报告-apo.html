@@ -681,6 +681,24 @@
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>摘白条件（连续 3 个提交门禁全绿）<strong>已经达成并且可查</strong>，但白名单没有摘——不是因为条件没兑现，而是因为摘掉之后 FR-027 / SC-009 会立刻变成「有实现、无验收用例」。真正的卡点换成了理论问题：对齐矩阵只承认 <code>*_test.mbt</code> 里的锚点，而分发类需求的验收天然是脚本（GUI 断言、Pages 打包、桌面 smoke）。下一轮（T045）要做的是把「显式验证器」这种证据形态接进矩阵，并且先回答它会不会变成「写个脚本就算闭环」的捷径。仍在的边界：US-1 / US-7 依旧要模型在线才算数；「按提交取最优」让同提交的离线记录失去了惩罚意义；口径改动只影响本地台账，远端仓库不会因此多出验证能力。</div>
   </section>
+  <section>
+    <h2><span class="n">31</span>「有验证器」不等于「验证器在场」（2026-12-15）</h2>
+    <p>上一轮的结论是「摘白条件已达成、但白名单不能摘」——因为对齐矩阵只认 <code>*_test.mbt</code> 里的锚点，而分发类需求（FR-027 交付分发 / SC-009 三形态交付）的验收天然是脚本。这一轮不加一句解释就完事，而是给矩阵加<strong>第五态 <code>closed(verifier)</code></strong>，并且先回答更关键的那个问题：<strong>它会不会变成「写个脚本就算闭环」的捷径？</strong>答案是把「在场」写死成四条判据。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>白名单清空、换成验证器</td><td><code>SPEC_PENDING</code> 空置但机制保留；新增 <code>VERIFIERS</code> 表</td><td>白名单是「以后再做」，验证器是「已经有人守着」——不能用同一栏装</td></tr>
+      <tr><td>验证器必须进门槛</td><td>判据③：脚本必须出现在 <code>quality_gate.sh</code> 里</td><td>搁在货架上的脚本和没写一样；「有人守着」要能指出是谁在哪一步守</td></tr>
+      <tr><td>验证器必须进测试规范</td><td>判据④：脚本名必须出现在 <code>TESTING.md</code></td><td>证据形态也要能被读者顺着规范找到，否则它只是孤立脚本</td></tr>
+      <tr><td>判据分两档</td><td>必检（仓库内可判定）＋ 条件检（本机产物：在则校验、不在则如实跳过）</td><td>把「验过了」与「验不了」分开，比笼统的「通过」诚实</td></tr>
+      <tr><td>负向取证明写进流程</td><td>拿假验证器（含锚点但没进门禁 / 没锚点）实测，必须 <code>exit 1</code></td><td>只证明「加了就绿」不够，还得证明「乱了就红」</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据：</b>新脚本单跑 → 六项必检全过、条件检「已校验」（<code>apo.exe</code> 2688512 bytes）、<code>✓ 分发形态校验通过</code>；矩阵复算 → <code>closed=38（含验证器形态 2）untested=0 orphaned=0 missing=0 pending=0</code>、缺口无；<b>负向取证</b>：临时副本把两个编号指向「含锚点但没进门禁」的假脚本与「没锚点」的空壳脚本 → <code>untested=2</code>、<code>FR-027(verifier-invalid) SC-009(verifier-invalid)</code>、<code>exit 1</code>，恢复真实表后立刻回到 38；全量门禁 <b>G1–G11 十一道全绿</b>。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D37</td><td>G11 的「▶」在门禁输出里出现两次——一次在 G1 之前，一次在 G10 之前</td><td>插块用的锚点注释在文件里出现两次（函数定义处 + 流水线处），两处都被替换</td><td>删掉函数前那份重复块、修掉过期注释，<code>bash -n</code> 复验后重跑全量门禁</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>38 条 FR/SC 全部闭环、白名单清空，而且「清空」是靠新增的一种证据形态换来的，不是靠删条件。仍在的边界：G11 的「通过」只等于「可判定项全成立」，桌面 exe 不在本机时那条如实跳过；<code>desktop_smoke.ps1</code> 仍要人先起打包应用，G11 只验它在位且走 CDP；验证器证明的是「交付契约没断」，不是「Pages 真能在公网打开」；<code>closed(verifier)</code> 的四条边界本身是代码判据，判据对不对靠评审，不靠自动验证；远端 CI 仍只跑 G1–G7。</div>
+  </section>
   </section>
 </section>
 </main>

@@ -37,10 +37,20 @@ done
 # 规范已定义、实现排期在后续阶段（US-8 示例 Agent / US-9 前端与部署）的需求。
 # 键=编号，值=原因。补完实现后必须从白名单移除，否则门禁失去意义。
 declare -A SPEC_PENDING=(
-  [FR-027]="US-9 分发：Pages 链已就绪（T027）、Proton 桌面链已打通（T028）、GUI 断言已无人值守（T041/T042）。**G10 摘白条件已达成**：台账 _build/ui-gate-ledger.jsonl 里连续 3 个提交（72c5cec / bf8e438 / 6b2bfaa）都有 via=gate、零失败零跳过的记录（T044 实测，按提交取最优记录计数）。留在白名单的真正原因已换成本矩阵自己的规则：FR-027 的代码锚点 5 处、**用例锚点 0 处**，摘掉白名单会立刻变成 ⚠ untested（T044 已用临时副本实测：untested=2、exit 1）。下一轮要做的不是删这行，而是把分发类需求的验收形态接进本矩阵——见 tasks.md T045。"
-  [SC-009]="US-9 三形态（本地 / Pages / Proton 桌面 apo.exe）均已产出并实测，代码锚点 3 处、用例锚点 0 处。未闭环原因同 FR-027：分发形态的验收是脚本（ui_story_check.ps1 / check_pages_bundle.sh / proton/desktop_smoke.ps1），而本矩阵只承认 *_test.mbt 里的锚点，于是摘白只会把它推成 untested。G10 那半条件已达成（连续 3 提交门禁全绿，台账可查），剩下的走 T045。"
+  # 目前为空：T045 起 FR-027 / SC-009 改由「显式验证器」形态闭环（见下方 VERIFIERS）。
+  # 机制保留——将来若再出现「规范已定义、实现排期在后续阶段」的需求，仍必须在这里显式列出并写原因。
 )
 
+# 显式验证器（T045）：某些需求的验收形态注定不是单元测试——没有哪个 *_test.mbt 能证明
+# 「Pages 打开能跑」或「桌面 exe 能起窗口」。这类编号可以声明一个验证器脚本，但必须同时满足四条，
+# 否则仍按 untested 处理（防「写个脚本就算闭环」的捷径）：
+#   ① 脚本存在且非空；② 脚本内出现该编号锚点（可追溯）；③ 脚本被 quality_gate.sh 真正调用（进门槛，不是搁货架）；
+#   ④ 脚本在 TESTING.md 里被登记为证据形态（读者能顺着规范找到它）。
+# 键=编号，值="脚本路径|它证明什么"。
+declare -A VERIFIERS=(
+  [FR-027]="scripts/check_distribution.sh|Pages 产物完整可静态托管、桌面工程配置齐备、native 入口与 CDP 验收脚本在位"
+  [SC-009]="scripts/check_distribution.sh|三形态交付契约：本地/Pages 由 dist 产物证明，桌面由 proton 工程 + 产物（在则校验、不在则如实跳过）证明"
+)
 IDS=$(grep -oE '\b(FR|SC)-[0-9]{3}\b' "$SPEC" | sort -u)
 
 mkdir -p _build
@@ -56,6 +66,7 @@ MISSING=0
 UNTESTED=0
 ORPHANED=0
 CLOSED=0
+CLOSED_V=0
 GAPS=""
 
 for id in $IDS; do
@@ -67,7 +78,21 @@ for id in $IDS; do
   # 用例引用：所有测试文件（含 shell/cmd 包内的测试）
   test_ref=$(grep -rho "$id" --include='*_test.mbt' --include='*_wbtest.mbt' . 2>/dev/null | wc -l | tr -d ' ') || true
 
-  if [ -n "${SPEC_PENDING[$id]:-}" ]; then
+  if [ -n "${VERIFIERS[$id]:-}" ]; then
+    vpath="${VERIFIERS[$id]%%|*}"
+    vwhy="${VERIFIERS[$id]#*|}"
+    if [ -f "$vpath" ] && [ -s "$vpath" ] \
+       && grep -q "$id" "$vpath" \
+       && grep -q "$vpath" scripts/quality_gate.sh \
+       && grep -q "$(basename "$vpath")" TESTING.md; then
+      verdict="✅ closed(v)"; CLOSED=$((CLOSED+1)); CLOSED_V=$((CLOSED_V+1))
+      note="验证器 $vpath：$vwhy"
+    else
+      verdict="⚠ untested"; UNTESTED=$((UNTESTED+1))
+      note="验证器未满足四条件（存在/含编号锚点/进 quality_gate/进 TESTING）：$vpath"
+      GAPS="$GAPS $id(verifier-invalid)"
+    fi
+  elif [ -n "${SPEC_PENDING[$id]:-}" ]; then
     # 白名单优先：已明确排期在后续阶段的需求，不参与对齐判定
     verdict="⏳ pending"; note="白名单：${SPEC_PENDING[$id]}"
   elif [ "$code" -gt 0 ] && [ "$test_ref" -gt 0 ]; then
@@ -87,7 +112,7 @@ done
 
 {
   echo ""
-  echo "汇总：closed=$CLOSED untested=$UNTESTED orphaned=$ORPHANED missing=$MISSING pending=${#SPEC_PENDING[@]}"
+  echo "汇总：closed=$CLOSED（含验证器形态 $CLOSED_V）untested=$UNTESTED orphaned=$ORPHANED missing=$MISSING pending=${#SPEC_PENDING[@]}"
   echo "缺口：${GAPS:-无}"
 } >> "$OUT"
 

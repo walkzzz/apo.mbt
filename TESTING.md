@@ -74,7 +74,7 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 规范编号 → 代码锚点（core/shell/cmd/scripts/.github，排除测试）→ 用例锚点（*_test.mbt / *_wbtest.mbt）
 ```
 
-判定四态：`closed`（两侧都有）、`untested`（有实现无用例）、`orphaned`（有用例无实现）、`missing`（都没有）。分发类需求（FR-027 / SC-009）在脚本内**显式白名单**并写明原因——不静默通过。`--enforce` 下 missing / orphaned / untested 任一非零即阻断。
+判定四态：`closed`（两侧都有）、`untested`（有实现无用例）、`orphaned`（有用例无实现）、`missing`（都没有），外加第五态 `closed(verifier)`（见「证据形态三」）。白名单机制仍在（`SPEC_PENDING`，必须显式写原因，不静默通过），但 **T045 起已清空**：FR-027 / SC-009 改走验证器形态。`--enforce` 下 missing / orphaned / untested 任一非零即阻断。
 
 **解释边界（重要）**：脚本只能证明「锚点存在」，证明不了「锚点写得对」。把编号粘到不相干文件同样能骗过它——机器守的是「有没有人认领这条需求」，认领得对不对靠代码评审。这条边界写在此处，是为了避免把门禁读数当成质量本身。
 
@@ -104,11 +104,11 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 bash scripts/quality_gate.sh
 ```
 
-脚本按「先快后慢」编排：`fmt` → `check native --deny-warn` → 四目标 check → `test all` → `test all --release` → `coverage analyze` → 三方对齐（G8/G9：FR/SC 锚点 + Edge 矩阵）→ GUI 验收（G10，按需）。任一环失败即停（fail-fast），符合内联反馈延迟定律（L1：越早发现越便宜）。
+脚本按「先快后慢」编排：`fmt` → `check native --deny-warn` → 四目标 check → `test all` → `test all --release` → `coverage analyze` → 三方对齐（G8/G9：FR/SC 锚点 + Edge 矩阵）→ 分发形态（G11）→ GUI 验收（G10，按需）。任一环失败即停（fail-fast），符合内联反馈延迟定律（L1：越早发现越便宜）。
 
 **G10 GUI 验收门禁（T041 / T042）**：**默认 `auto`**——`dist/` 在、有 `pwsh`、静态服务已在 8790 或本机有 python、调试端口已在 9240 或本机有 Edge，四条齐就自己跑；`UI_GATE=0` 显式关闭（那一轮不计入下面的 streak），`UI_GATE=1` 强制尝试。`--ui-only` 只跑这一道（改 UI 断言时不必等前九道，一次约 4 分钟）。它自己起缺的服务——`ui_story_check.ps1 -Bootstrap` 探 8790 / 9240，缺静态服务就用 python 起 `http.server`、缺浏览器就起无头 Edge，pid 落 `_build\ui-gate.pids.json`；跑完**无论成败**都补一次 `-Teardown`，不让自启进程留到下一轮被「复用」成假环境。默认只告警、`UI_GATE_ENFORCE=1` 才阻断（L4：先告警再阻断）。另有一条硬规则：把「跳过」和「通过」分开算——本地模型没起时 US-1 / US-7 这 2 条断言记 `Skipped`（离线实跑计数：通过 14 / 16，跳过 2，失败 0，台账 `llm:false`），门禁打印 `! UI 断言跑绿但证据不完整`（T043 起 US-4 三条断言不再依赖模型，缺口下也照样先挂起问人，见下）。
 **摘白条件是数字，不是承诺**：每次跑完追加一行到 `_build/ui-gate-ledger.jsonl`（`ts / mode / via / commit / total / pass / skip / fail / llm`）。`via` 由门禁注入 `APO_UI_VIA=gate`，人手单跑记 `manual`；「连续 N 轮门禁全绿」只数 `via=gate` 的记录，且**按提交取最优**：同一提交只要有一次「零失败零跳过」，该提交就算绿（重跑不重复加分）；模型离线那种诚实记录（`skip=2`）自己不算绿，但也不再把同提交的绿记录株连断链（T044 修 D36）。达到 3 个提交即满足 FR-027 / SC-009 的摘白条件，`trace_matrix.sh` 里那两条白名单才该被删。手动跑得再好也不计入——证据要看出处。
-**高风险审批点先于能力匹配（T043）**：任务文本含「高风险」时，`is_high_risk` 在编排边界判定**之后**、但在「缺口即中止」的处置**之前**生效——注册表为空或能力缺口时不再收终态 `ABORTED`，而是沿上报链走到 `WAIT_HUMAN`（不挂方案），把缺口当成审批时要一并告知的事实。`/approve` 之后**重新编排**：期间补齐了能力就照常执行到完成，仍缺则 `ABORTED` 并写明「已批准，但能力缺口仍未解除：…」（`HUMAN_RESOLVED → ABORTED`，合法迁移）。对应用例：`high_risk_gap_holds_then_approve_rejudges` / `high_risk_gap_approve_after_ready_executes` / `high_risk_empty_registry_holds_for_human`（引擎包，无模型、无网络）。
+**证据形态三：显式验证器（T045，`scripts/check_distribution.sh`）**：有些需求的验收注定不是单元测试——没有哪个 `*_test.mbt` 能证明「Pages 打开能跑」或「桌面 exe 能起窗口」。这类编号可以在 `trace_matrix.sh` 的 `VERIFIERS` 里声明一个验证器，但必须同时满足四条：① 脚本存在且非空；② 脚本内出现该编号锚点；③ 脚本被 `quality_gate.sh` **真正调用**（进门槛，不是搁货架）；④ 脚本在本文件里被登记为证据形态。四条缺一即回到 `⚠ untested`。当前登记：`FR-027` / `SC-009` → `scripts/check_distribution.sh`，由 **G11** 执行；它把判据分两档——必检（Pages 产物完整性、`proton.project.json` 三段、`cmd/main` 入口、CDP 验收脚本）与条件检（`desktop-dist/apo/apo.exe` 在则校验体积、不在则如实跳过），所以「通过」的含义是「可判定的全成立、不可判定的被点出」，不是「全部验过了」。**高风险审批点先于能力匹配（T043）**：任务文本含「高风险」时，`is_high_risk` 在编排边界判定**之后**、但在「缺口即中止」的处置**之前**生效——注册表为空或能力缺口时不再收终态 `ABORTED`，而是沿上报链走到 `WAIT_HUMAN`（不挂方案），把缺口当成审批时要一并告知的事实。`/approve` 之后**重新编排**：期间补齐了能力就照常执行到完成，仍缺则 `ABORTED` 并写明「已批准，但能力缺口仍未解除：…」（`HUMAN_RESOLVED → ABORTED`，合法迁移）。对应用例：`high_risk_gap_holds_then_approve_rejudges` / `high_risk_gap_approve_after_ready_executes` / `high_risk_empty_registry_holds_for_human`（引擎包，无模型、无网络）。
 
 CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖率 + 逃逸监控）。本地脚本与 CI 命令保持同源，避免「本地绿、CI 红」：
 
@@ -121,6 +121,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 覆盖率摘要 + 阈值 90% | G7 | coverage job `report summary` + threshold 步骤 |
 | 三点对齐（FR/SC 锚点） | G8 `trace_matrix.sh --enforce` | `traceability` job |
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
+| 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | 未接入：CI 无 python/Edge 与打包产物，按 L4 留本地 |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All`（默认 auto，`UI_GATE=0` 关） | 未接入：CI 无浏览器与本地模型，按 L4 留本地 |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 

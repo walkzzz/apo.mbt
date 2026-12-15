@@ -227,7 +227,15 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **诚实边界**：离线那条证据证明的是「US-4 与模型无关」，不是「G10 与模型无关」——US-1（多步编排闭环）与 US-7（LLM 语义解析）仍然只有模型在线时才算数，离线时如实记跳过；streak 改成「按提交取最优」后，理论上一个提交若同时有绿记录与离线记录，绿记录照样算——这是有意的，但代价是「同提交的离线记录不再有惩罚意义」；摘白仍未完成，且**不是**因为条件没达成，而是因为对齐矩阵不认脚本形态的验收（T045）。
 
-- [ ] T045 把分发类需求的验收形态接进三点对齐矩阵（下一轮）：让 `trace_matrix.sh` 支持「显式验证器」形态——每个编号可声明一个脚本路径 + 一句它证明什么，要求该脚本存在、可执行、且脚本内出现该编号锚点；满足则判 `✅ closed(verifier)`，不满足仍按 untested 处理。落地前先定三件事：验证器要不要进某一轮门禁（否则「有人守着」只是名义）、桌面 `desktop_smoke.ps1` 需要能无人值守跑、以及这条放宽会不会让往后的编号都走「写个脚本就算闭环」的捷径。
+- [x] T045 把分发类需求的验收形态接进三点对齐矩阵：上一轮把「摘白条件已达成但白名单不能摘」的理由落在纸上——矩阵只认 `*_test.mbt` 锚点，而分发类需求的验收天然是脚本。这轮给矩阵加**第五态 `closed(verifier)`**，并且把「写个脚本就算闭环」这条路堵死：验证器必须同时满足**四条**才判闭环——① 脚本存在且非空；② 脚本内出现该编号锚点；③ 脚本被 `quality_gate.sh` **真正调用**（进门槛，不是搁货架）；④ 脚本在 `TESTING.md` 里被登记为证据形态。缺一即退回 `⚠ untested` 并计入缺口。落地三件：① 新脚本 `scripts/check_distribution.sh`——把三形态交付拆成**必检**（Pages 产物完整性复用 `check_pages_bundle.sh`、`dist/index.html` 禁止 `_build/` 绝对路径、`proton.project.json` 的 backend/frontend/output 三段、`cmd/main` native 入口、CDP 验收脚本在位）与**条件检**（`desktop-dist/apo/apo.exe` 在则校验体积、不在则打印「未构建，如实跳过」）；② `quality_gate.sh` 新增 **G11**（放在 G10 之前，因为 G10 最慢）；③ `trace_matrix.sh` 的 `SPEC_PENDING` **清空**（机制保留）、新增 `VERIFIERS` 表登记 `FR-027 / SC-009 → scripts/check_distribution.sh`。
+
+  第二十七轮取证：① `bash scripts/check_distribution.sh` → 六项必检全过、条件检「已校验」（`desktop-dist/apo/apo.exe` 2688512 bytes）、`✓ 分发形态校验通过`；② `trace_matrix.sh --enforce` → `closed=38（含验证器形态 2）untested=0 orphaned=0 missing=0 pending=0`、缺口无——白名单已清空；③ **负向取证**（证明四条件真的会拦）：用临时副本把两个编号分别指向「含锚点但没进门禁」的 `_build/fake_verifier.sh` 与「没有锚点」的 `_build/noanchor.sh` → `untested=2`、缺口 `FR-027(verifier-invalid) SC-009(verifier-invalid)`、`exit 1`；恢复真实表后立刻回到 `closed=38`；④ 全量 `bash scripts/quality_gate.sh` → G1–G11 十一道全绿。
+
+  **诚实边界**：G11 的「通过」只等于「可判定项全成立」——桌面 exe 不在本机时那一条如实跳过，换台机器读数会变；`desktop_smoke.ps1` 仍然要人先起打包应用（CDP 端口），G11 只验它在位且走 CDP，没验它跑起来；这条验证器证明的是「交付契约没断」，不是「Pages 真能在公网打开」——后者只有部署后由人看；`closed(verifier)` 是矩阵的放宽，放宽的边界写在四条里，但那四条本身是代码判据，判据的正确性靠代码评审而不是自动验证。
+'
+
+- [ ] T046 把 G11 与 G10 搬进 CI（下一轮）：本机十一道门禁已全绿，但远端 `stable_check.yml` 只跑 G1–G7；G10 需要浏览器与静态服务、G11 需要打包产物，两者都还只在本地。要决定：ubuntu runner 用 `playwright install chromium` 还是 windows runner 自带的 Edge；G11 的条件检在 CI 上必然缺席，需要把「缺席」显式表达成 CI 的预期输出而不是静默跳过；以及 `gh` 认证恢复后先看远端到底红在哪一道。
+'
 ---
 
 ## 📊 Dependency Graph
