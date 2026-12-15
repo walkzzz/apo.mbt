@@ -778,6 +778,28 @@
       <tr><td>D45</td><td>包名写错时 moon 只 Warning、<code>Total tests: 0</code>、退出码 0</td><td>判据缺失：把「没跑到」当成「跑过了」</td><td>脚本解析并断言 <code>Total tests:</code>，0 条按失败处理</td></tr>
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>「为什么红」从嫌疑变成了结论——<b>本机全绿是因为这台机器有 <code>.mooncakes</code> 和 CEF，不是因为 CI 上那份代码更好</b>。仍未覆盖的是 <code>desktop/app</code> 的 native 编译（要 CEF 头文件，runner 上没有），它只由本地 G4 与 G11 的桌面产物覆盖，CI 不假装覆盖它——顺带查清该包目前 <b>0 条用例</b>，所以排除它减的只是「能不能编」，不是「测了多少」。另外 <code>moon update</code> 需要访问 <code>https://mooncakes.io</code>，本轮验证时该站出现过 133 秒超时，冷缓存 + 真联网只在本轮早前成功过一次（13.5 秒），断网期间用拷入本机 <code>.mooncakes</code> 模拟已解析状态——<b>不把网络可达当成已验证</b>。最后，本轮<b>没有</b>看到远端变绿：修复效果以推送后的新 run 为准，<code>ci_status.sh --require-green</code> 的结果另行回写。</div>
+    <h3>补记：打通无凭据的取证通道之后，根因从两条变成四条</h3>
+    <p>上面那段结论写完时，远端还是红的。真正的转折不是又猜对了一次，而是发现<b>日志正文读不到，但 annotation 读得到</b>：job 页面里「日志正文」对未登录是 404，而 <code>&lt;job-annotations&gt;</code> 区块是公开可读的。于是给测试脚本加了 <code>::error::</code> / <code>::notice::</code> 与 <code>$GITHUB_STEP_SUMMARY</code> 双写（转义 <code>%</code>→<code>%25</code>、换行→<code>%0A</code>，只带失败输出的最后 12 行），再写 <code>_build/probe_ann.py</code> 把任意 workflow 最新 run 的每个 job 的 annotation 拉下来。<strong>这样不必登录也知道哪一步为什么红</strong>——比继续猜 runner 环境可靠得多。</p>
+    <table>
+      <tr><th>新增根因</th><th>原文（annotation）</th><th>为什么之前查不出来</th></tr>
+      <tr><td><b>C. 只要目标含 native，proton 的 prebuild 就会跑</b></td><td><code>Package gtk+-3.0 was not found in the pkg-config search path</code> / <code>Package 'x11' not found</code> / <code>Failed to run prebuild script for module moonbit-community/proton</code></td><td>本机 WSL <b>恰好装了</b> gtk+-3.0 与 x11 的 pkg-config（<code>pkg-config --cflags gtk+-3.0 x11</code> 有输出），所以 native 在 WSL 上 245/245 全过。按包排除 <code>desktop/app</code> 不够——<b>prebuild 属于模块层，不看 <code>-p</code></b></td></tr>
+      <tr><td><b>D. BSD 的 find 不认 <code>-not</code></b></td><td>macOS job 的 annotation 是空的（= 包列表为空 → 脚本按设计 <code>exit 1</code>）</td><td>在 Windows / WSL 上都验证不出来，因为那里是 GNU find。最终改用 <code>git ls-files '*/moon.pkg'</code>：跨平台一致，且天然不含 <code>.mooncakes/.repos/_build</code></td></tr>
+      <tr><td><b>E. 覆盖率是两个口径</b></td><td><code>moon coverage analyze</code> → <code>Process completed with exit code 255</code>；<code>覆盖率 86.9% 低于告警线 90%</code></td><td><code>analyze</code> 只认 native trace（js 下报 <code>error: no coverage runtime data</code>），<code>--target js</code> 不是合法参数；js 口径分母 2766（比 native 的 2657 多 4 个 js-only 包）→ 86.9%，<b>90% 那条线搬到 js 上必然误报</b></td></tr>
+    </table>
+    <table>
+      <tr><th>口径</th><th>命令</th><th>基线</th><th>告警线</th><th>归属</th></tr>
+      <tr><td>native</td><td><code>moon test --enable-coverage</code> + <code>moon coverage analyze</code></td><td><b>93.1%</b>（2469/2657）</td><td>90%</td><td>本机 G7；<b>只有它能出未覆盖行清单</b></td></tr>
+      <tr><td>js</td><td><code>moon test --enable-coverage --target js</code></td><td><b>86.9%</b>（2404/2766）</td><td>85%</td><td>CI coverage job</td></tr>
+    </table>
+    <p>两个分母不同，<b>禁止互相引用</b>：拿 90% 去卡 js 会永久告警，拿 86.9% 说本机「退步」同样是误读。这是本轮最容易被后人踩错的一处，所以把它写成表而不是一句话。</p>
+    <table>
+      <tr><th>run</th><th>提交</th><th>远端结果</th></tr>
+      <tr><td>#11</td><td><code>894dd6b</code></td><td><code>ui_gate</code> <b>success（1m52s，项目史上第一个绿的 workflow）</b>；<code>pages-deploy</code> 从此越过 build，红在 <code>Deploy</code>；<code>stable_check</code> 红在 2 个 check job + coverage</td></tr>
+      <tr><td>#12</td><td><code>e4d1c4b</code></td><td>拿到 annotation：CI 的 moon 也是 <code>0.1.20261207</code>（<b>版本差假设正式排除</b>）、ubuntu 缺 gtk/x11、macOS 无 annotation、windows 绿、coverage exit 255</td></tr>
+      <tr><td>#13</td><td><code>643230d</code></td><td><code>ui_gate</code> 再绿；<b>三个平台的 <code>moon test (CI-safe targets)</code> 全部通过</b>；只剩 coverage（analyze 255 + 86.9%&lt;90%）与 <code>Deploy</code></td></tr>
+      <tr><td>#14</td><td><code>ade29c9</code></td><td><code>ui_gate</code> 第三次绿；coverage 的 analyze 步骤已删、告警线改 85（js 口径）；<code>stable_check</code> 收尾时仍排队，<code>pages-deploy</code> 仍红在 <code>Deploy</code></td></tr>
+    </table>
+    <div class="callout ok"><b>结论因此改写：</b>不是「没看到远端变绿」，而是——<code>ui_gate</code> <b>连续三次 success</b>（含 build_web + G11 + G10 的 16 条 GUI 断言），三个平台的测试步骤<b>全部通过</b>，覆盖率的口径问题已分开声明。剩下唯一红的是 <code>pages-deploy</code> 的 <code>Deploy</code> 步骤：<code>actions/deploy-pages@v4</code> 要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，这是<b>仓库侧的一次点击</b>，脚本与凭据都改不了，也就<b>不假装能修</b>。</div>
   </section>
   </section>
 </section>

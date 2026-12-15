@@ -1092,6 +1092,33 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 2. `moon update` 需要访问 `https://mooncakes.io`。本轮验证时该站出现过 133 s 超时（`unable to access .../git/index/`），因此「冷 registry + 真联网」这一段只在本轮早前成功过一次（13.5 s）；断网期间用「拷入本机 `.mooncakes`」模拟已解析状态。**不把网络可达当成已验证**。
 3. 本轮**没有**看到远端变绿。修复能否让 run 变绿，要等推送后的新 run；`ci_status.sh --require-green` 的结果另行回写。
 4. 三条 workflow 的失败面里，`stable_check` 的 `format diff` / `moon info` 步骤此前是 success，本轮未动它们，也没有在干净检出上重跑（它们依赖 `moon fmt` 与本地工具链版本一致，属已知风险）。
+
+**补充取证（同轮续，推送三次之后）**：上面四条边界里有两条在本轮结束前被推翻了，结果记在这里，因为它们改变了结论的形状。
+
+先打通了一条**零凭据的取证通道**：job 页面里「日志正文」对未登录是 404，但 `<job-annotations>` 区块**公开可读**。于是给 `ci_test_targets.sh` 加了 `::error::`/`::notice::`（转义 `%`→`%25`、换行→`%0A`）与 `$GITHUB_STEP_SUMMARY` 双写，另写 `_build/probe_ann.py` 把任意 workflow 最新 run 的每个 job 的 annotation 拉下来。**这样不必登录也知道哪一步为什么红**——比猜 runner 环境可靠。
+
+拿到三条之前只能猜的事实：
+
+| 新增根因 | 原文（annotation） | 为什么之前查不出来 |
+| --- | --- | --- |
+| **C. 只要目标含 native，proton 的 prebuild 就会跑** | `Package gtk+-3.0 was not found in the pkg-config search path`、`Package 'x11' not found`、`Failed to run prebuild script for module moonbit-community/proton` | 本机 WSL 恰好装了 gtk+-3.0 与 x11 的 pkg-config（`pkg-config --cflags gtk+-3.0 x11` 有输出），所以 native 在 WSL 上 245/245 全过。**按包排除 `desktop/app` 不够**——prebuild 属于模块层，不看 `-p` |
+| **D. BSD 的 find 不认 `-not`** | macOS job 的 annotation 是空的（= 包列表为空 → 脚本按设计 `exit 1`） | 我在 Windows/WSL 上都验证不出，因为那里是 GNU find。最终改用 `git ls-files '*/moon.pkg'`，跨平台一致且天然不含 `.mooncakes/.repos/_build` |
+| **E. 覆盖率是两个口径** | `moon coverage analyze` → `Process completed with exit code 255`；`覆盖率 86.9% 低于告警线 90%` | js 目标把 4 个 js-only 包纳入统计，分母 2766（native 是 2657），那部分大量是浏览器胶水。**90% 是 native 口径的线，搬到 js 上必然误报**；而 `analyze` 只认 native trace（js 下报 `error: no coverage runtime data`），`--target js` 不是合法参数 |
+
+远端随之变了三次（每次都有 `ci_status.sh` 日志）：
+
+| run | 提交 | 结果 |
+| --- | --- | --- |
+| #11 | `894dd6b` | `ui_gate` **success（1m 52s）——项目史上第一个绿的 workflow**；`pages-deploy` 越过 build，红在 `Deploy`；`stable_check` 红在 2 个 check job + coverage |
+| #12 | `e4d1c4b` | 拿到 annotation：CI 的 moon 也是 `0.1.20261207`（版本差假设正式排除）、ubuntu 缺 gtk/x11、macOS 无 annotation、windows 绿、coverage exit 255 |
+| #13 | `643230d` | `ui_gate` 再绿；**三个平台的 `moon test (CI-safe targets)` 全部通过**；只剩 coverage（analyze 255 + 86.9%<90%）与 pages-deploy 的 `Deploy` |
+| #14 | `ade29c9` | `ui_gate` 第三次绿；coverage 的 analyze 步骤已删、告警线改 85（js 口径）；`stable_check` 在本轮收尾时仍排队，`pages-deploy` 仍红在 `Deploy` |
+
+**所以「远端红」的最终成因是四条，不是两条**：依赖图没预热（A，已修，`pages-deploy` 从此越过 build）、依赖图里挂着桌面壳（B，已按包排除）、**native 目标的 prebuild 要 GUI 开发库（C，本轮新发现，因此 CI 不跑 native 并把理由写进脚本输出）**、**覆盖率口径混用（E，已分开声明）**。剩下唯一红的是 `pages-deploy` 的 `Deploy` 步骤：`actions/deploy-pages@v4` 要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，这是**用户侧的仓库设置**，用当前凭据改不了，也不该由脚本去改。
+
+第四条边界也就此改写：不是「没看到远端变绿」，而是**「`ui_gate` 连续三次 success；`stable_check` 的三个平台测试步骤全绿；只剩一个需要点一下设置的 Deploy」**。
+
+---
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

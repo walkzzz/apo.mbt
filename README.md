@@ -283,7 +283,7 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   高风险那条（US-4）自 T043 起不再依赖模型：判定先于能力匹配，缺口下也先挂起问人，
   所以它不再随模型上下线而跳过。
 - **持久化按 app 隔离**：dev 与打包应用的 profile 是两份，互不干扰。
-- **远端 CI 从第 1 次运行起就是红的，原因在 T048 查明：红在依赖图太长，不在代码不对**。三处失败有两个成因：
+- **远端 CI 从第 1 次运行起就是红的，原因在 T048 查明：红在依赖图太长，不在代码不对**。三处失败最终归为四个成因：
   1. **干净检出没有依赖缓存**。`scripts/build_web.sh` 曾直接 `moon build`，而 `moon build` 不会自己解析依赖——
      实测 0.004–0.006 秒就失败于 `Failed to resolve the module dependency graph`（四条依赖全 not found）。
      本机有 `.mooncakes/` 与 registry 缓存所以从不缺依赖；runner 每次都是干净的。现在脚本在缺 `.mooncakes` 时先 `moon update`，
@@ -291,9 +291,17 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   2. **`moon test --target all` 会编译桌面壳**。`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，
      其 native 后端要编 C（`#include "include/capi/cef_browser_capi.h"`），CEF 只在本机存在。
      干净 Ubuntu 上 `check --target all` ✓、`js` ✓ 257/257、`wasm`/`wasm-gc` ✓ 245/245，只有 `native` 挂在 CEF 上；
-     而 `moon test --target native -p core/engine` 是 80/80——**按包限定就能绕开**。现在 `scripts/ci_test_targets.sh`
-     从 `moon.pkg` 的 `supported_targets` 推导参测包，排除 `desktop/app` 与 4 个 js-only 包，用例数与本机一致（245/245）。
-  3. 于是「什么红」有了结论：**本机全绿是因为这台机器有 `.mooncakes` 和 CEF，不是因为 CI 上那份代码更好**。
+     而 `moon test --target native -p core/engine` 是 80/80——**按包限定就能绕开**。
+  3. **即使按包排除桌面壳，目标含 native 也会触发 GUI 开发库**。`proton` 的 prebuild 是**模块级**的，不看 `-p`：
+     CI ubuntu 的原文是 `Package gtk+-3.0 was not found` / `Package 'x11' not found` / `Failed to run prebuild script`。
+     本机 WSL 一度能跑 native，只是因为它恰好装了 gtk+-3.0 与 x11 的 pkg-config——**这台机器能跑，不等于 runner 能跑**。
+     所以 CI 的默认模式不跑 native，native 全量交给本地 G4（脚本会把「未跑 native」打印成判定的一部分）。
+  4. **覆盖率是两个口径**：native 93.1%（2469/2657，本机 G7，只有它能出未覆盖行清单）与 js 86.9%（2404/2766，CI），
+     分母差了 4 个 js-only 包。CI 的告警线是 85%，90% 那条线只对 native 成立——两个数字**不可互相引用**。
+  5. 于是「什么红」有了结论：**本机全绿是因为这台机器有 `.mooncakes`、CEF 和 gtk/x11，不是因为 CI 上那份代码更好**。
      仍未覆盖的是 `desktop/app` 的 native 编译（该包目前 0 条用例），它只由本地 G4 与 G11 的桌面产物覆盖。
+- **远端已经在变绿**：`ui_gate` 连续三次 success（含 build_web + G11 + G10 16 条 GUI 断言），三平台 `moon test (CI-safe targets)` 全过。
+  唯一还红的是 `pages-deploy` 的 `Deploy` 步骤——它要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，
+  这是仓库侧的一次点击，脚本与凭据都改不了，也不假装能修。
 - **别把本机的 245/245 与 93.1% 当成 CI 结论引用**：它们只证明这台机器。远端状态请跑
   `bash scripts/ci_status.sh --steps`；T048 的修法能否让 run 变绿，以推送后的新 run 为准。

@@ -272,7 +272,19 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **诚实边界**：① `desktop/app` 的 native 编译在 runner 上**仍然不被覆盖**（要 CEF 头文件），它只由本地 G4 与 G11 的桌面产物覆盖，CI 不假装覆盖——顺带查清该包目前 **0 条用例**，所以排除它不减用例数，只减「能不能编」；② `moon update` 需要访问 `https://mooncakes.io`，本轮验证时 WSL 到该站出现过 133 s 超时（`unable to access .../git/index/`），故「冷 registry 缓存 + 真联网」这一段只在本轮早前成功过一次（13.5 s），断网时用「拷入本机 `.mooncakes`」模拟已解析状态，未把网络可达当成已验证；③ 本轮**尚未**看到远端变绿——修复要等推送后的新 run，`ci_status.sh --require-green` 的结果另记。
 
-- [ ] T049 让 native 测试不再被桌面壳拖住（下一轮候选）：`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，于是任何「整模块 native 编译」都要 CEF。三个方向：① 保持现状（CI 按包限定，本地 G4 有 CEF 跑全量）；② 把 `desktop/app` 从模块的默认编译面里摘出去（拆子模块/独立 moon.mod），代价是 `desktop-dist` 打包链路要跟着改；③ 给 CI 装 CEF（体积与许可成本高）。取舍必须写进 `TESTING.md` 的「环境缺席表达式」一节，否则下一个人还会把「CI 没跑 native 全量」误读成「native 全绿」。
+  **同轮续（推送四次之后的补记）**：上面两条根因不足以解释全部红。打通 `::error::` annotation 通道后（job 页的 `<job-annotations>` 对未登录可读，日志正文不可读），又拿到两条：
+
+  - **根因 C：只要目标含 native，`moonbit-community/proton` 的 prebuild 就会执行**，要 `pkg-config --cflags gtk+-3.0 x11`。CI ubuntu 原文：`Package gtk+-3.0 was not found in the pkg-config search path`、`Package 'x11' not found`、`Failed to run prebuild script for module moonbit-community/proton`。**按包排除 `desktop/app` 不够**——prebuild 是模块层的，不看 `-p`。本机 WSL 能跑 native 245/245，只是因为那里**恰好装了** gtk+-3.0 与 x11 的 pkg-config，这一点一度让复现结果偏乐观。
+  - **根因 D：BSD 的 `find` 不认 `-not`**。macOS job 的 annotation 是空的（= 包列表为空 → 脚本按设计 `exit 1`）。改用 `git ls-files '*/moon.pkg' 'moon.pkg'` 后跨平台一致，且天然不含 `.mooncakes/.repos/_build`；顺带把这类「工具链差异」一次性消掉。
+  - **根因 E：覆盖率是两个口径**。`moon coverage analyze` 只认 native trace（js 下 `error: no coverage runtime data`，退出码 255），`--target js` 不是合法参数；js 口径覆盖率 **2404/2766 = 86.9%**（分母比 native 的 2657 多 4 个 js-only 包），所以 90% 这条线搬到 js 上必然误报。处置：CI 删掉 analyze 步骤（未覆盖清单只由本机 G7 出，用 `::notice::` 写明），告警线改 **85**（js 口径基线 86.9%），两个数字在 `TESTING.md` §5 并列表述、禁止互相引用。
+
+  **最终决策**：CI 的 `auto` 模式**不跑 native**（四目标 check + js/wasm/wasm-gc 的 debug 与 release），native 全量交给本机 G4，native 的「按包限定」留给 `--local-native`。并把「未跑 native」**打印成判定的一部分**——脚本结尾写明「本命令的绿含义是『CI 能判定的都成立』，不是『四目标全绿』」。这不是「CI 只跑 js」的偷懒版：check 仍覆盖四目标，用例数一个没少。
+
+  **远端演进（四次推送，`ci_status.sh` 与 `probe_ann.py` 取证）**：`#11 894dd6b` → `ui_gate` **首次 success（1m52s，项目史上第一个绿的 workflow）**，`pages-deploy` 越过 build 改红在 `Deploy`；`#12 e4d1c4b` → CI moon 也是 `0.1.20261207`（版本差假设正式排除）、拿到 C 与 D 的原文；`#13 643230d` → `ui_gate` 再绿、**三平台 `moon test (CI-safe targets)` 全过**，只剩 coverage 与 Deploy；`#14 ade29c9` → `ui_gate` 第三次绿、coverage 已按 E 修正。**结论改写**：不是「没看到远端绿」，而是「`ui_gate` 连续三次 success、三平台测试步骤全绿，只剩一个需要仓库设置的 `Deploy`」。
+
+  **唯一未解（属用户侧）**：`pages-deploy` 的 `Deploy` 步骤红，`actions/deploy-pages@v4` 要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」。这需要仓库管理员点一下，脚本与凭据都改不了，也就**不假装能修**。
+
+- [ ] T049 让 native 测试不再被桌面壳拖住（下一轮候选）：`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，于是任何「整模块 native 编译」都要 CEF；且**即使按包排除它，proton 的 prebuild 仍要求 gtk+-3.0/x11**（T048 的根因 C），所以「装 CEF 就够了」是错的判断——CI 上要同时具备 CEF 头文件、gtk+-3.0 与 x11 三套东西。三个方向：① 保持现状（CI 不跑 native，本地 G4 有全套跑全量）；② 把 `desktop/app` 从模块的默认编译面里摘出去（拆子模块/独立 moon.mod），代价是 `desktop-dist` 打包链路要跟着改；③ 给 CI 装 CEF + gtk + x11（体积与许可成本高，且与「核心库不该依赖 GUI 开发库」的方向相反）。取舍必须写进 `TESTING.md` 的「环境缺席表达式」一节，否则下一个人还会把「CI 没跑 native 全量」误读成「native 全绿」。
 
 ---
 

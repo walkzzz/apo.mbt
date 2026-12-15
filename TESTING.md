@@ -295,6 +295,25 @@ bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow
 
 **诚实边界**：① `desktop/app` 的 native 编译在 runner 上仍不被覆盖（需要 CEF 头文件），只由本地 G4 与 G11 的桌面产物覆盖；② `moon update` 需要访问 `https://mooncakes.io`，本轮验证时该站出现过 133 s 超时，冷缓存 + 真联网只在本轮早前成功过一次（13.5 s），断网期间用拷入本机 `.mooncakes` 模拟已解析状态；③ 本轮没看到远端变绿，修复效果要等推送后的新 run。
 
+**同轮补记（打通无凭据 annotation 通道后拿到的另外三条）**：日志正文对未登录 404，但 job 页的 `<job-annotations>` **公开可读**。给测试脚本加 `::error::` / `::notice::` 与 `$GITHUB_STEP_SUMMARY` 双写，再配 `_build/probe_ann.py`，就能在不登录的情况下拿到失败原文。
+
+| # | 症状（CI 原文） | 根因分类 | 处理 |
+| --- | --- | --- | --- |
+| D46 | `Package gtk+-3.0 was not found in the pkg-config search path` / `Package 'x11' not found` / `Failed to run prebuild script for module moonbit-community/proton` | **prebuild 属于模块层，不看 `-p`**：只要目标含 native，proton 的 `build.mbtx` 就会跑，要 GUI 开发库。所以「按包排除 `desktop/app` 就够」是错的。本机 WSL 能跑 native，只是因为那里恰好装了 gtk+-3.0 与 x11 | CI 的 `auto` 模式不跑 native（四目标 check + js/wasm/wasm-gc 的 debug/release）；native 全量归本地 G4，按包限定留 `--local-native`；脚本结尾把「未跑 native」打印成判定的一部分 |
+| D47 | macOS job 无 annotation，包列表为空 → 脚本按设计 `exit 1` | BSD 的 `find` **不认 `-not`**，同一行在 GNU find 上正常 | 改用 `git ls-files '*/moon.pkg' 'moon.pkg'`：跨平台一致，天然不含 `.mooncakes/.repos/_build` |
+| D48 | `moon coverage analyze` → `Process completed with exit code 255`；`覆盖率 86.9% 低于告警线 90%` | `analyze` 只认 native trace（js 下 `error: no coverage runtime data`），`--target js` 不是合法参数；js 口径分母 2766（多 4 个 js-only 包）→ 86.9%，与 native 的 93.1%（2657）不是一个口径 | CI 删掉 analyze 步骤（未覆盖清单只由本机 G7 出，用 `::notice::` 声明）；告警线改 **85**（js 口径基线 86.9%） |
+
+**两个覆盖率口径必须分开读**：
+
+| 口径 | 命令 | 基线 | 告警线 | 归属 |
+| --- | --- | --- | --- | --- |
+| native | `moon test --enable-coverage`（默认）+ `moon coverage analyze` | 93.1%（2469/2657） | 90% | 本机 G7；**只有它能出未覆盖行清单** |
+| js | `moon test --enable-coverage --target js` | 86.9%（2404/2766） | 85% | CI coverage job |
+
+两者分母不同（js 多 4 个 js-only 包，其代码大量是浏览器/DOM 胶水），**禁止互相引用**：拿 90% 去卡 js 会永久告警，拿 86.9% 去说本机「退步」同样是误读。
+
+**远端演进**：`ui_gate` 连续三次 success（#11 `894dd6b` 首次，1m52s）；三平台 `moon test (CI-safe targets)` 全过（#13 `643230d`）；coverage 按 D48 修正（#14 `ade29c9`）。**唯一未解**：`pages-deploy` 的 `Deploy` 步骤要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧设置，脚本与凭据都改不了。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：
