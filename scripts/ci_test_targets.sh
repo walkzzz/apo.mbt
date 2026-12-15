@@ -46,7 +46,34 @@ ensure_deps() {
   [ -d .mooncakes ] && return 0
   echo "✗ 依赖未解析（没有 .mooncakes）：先执行 moon update（需要访问 https://mooncakes.io）" >&2
   echo "  这一步和代码无关；CI 里由 workflow 的 moon update 步骤完成。" >&2
+  [ -n "${GITHUB_ACTIONS:-}" ] && printf '::error::没有 .mooncakes：依赖未解析（需要 moon update）\n'
   exit 1
+}
+
+# 把关键输出写进 GitHub 的 step summary 与 annotation。
+# 为什么需要这条通道：Actions 的日志正文（/commit/<sha>/checks/<job>/logs/<n>）对未登录返回 404，
+# 于是「远端为什么红」长期只有嫌疑（D41 就是这么来的）。而 step summary 与 job annotation
+# 都是公开可读的（`<job-annotations>` 区块未登录也能取到，实测）。
+# 所以失败时的原始输出要落到这里，而不是只留在需要登录才看得到的地方。
+# 本地跑没有这些变量，函数自动变成空操作。
+summary_block() {
+  [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
+  {
+    echo "### $1"
+    echo '```'
+    printf '%s\n' "$2" | tail -60
+    echo '```'
+    echo ''
+  } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+}
+
+# ::error:: 会渲染成 job 页面上的 annotation（公开可读）。
+# 转义规则：`%` → `%25`，换行 → `%0A`。多行上限 10 条 / 64KB，所以只带最后 12 行。
+annotate_error() {
+  [ -n "${GITHUB_ACTIONS:-}" ] || return 0
+  local msg
+  msg=$(printf '%s' "$2" | tail -12 | tr '\n' '\001' | sed 's/%/%25/g; s/\001/%0A/g')
+  printf '::error::%s：%s\n' "$1" "${msg:0:3000}"
 }
 
 # 运行一次 moon test，解析并断言「真的跑了测试」。
@@ -58,6 +85,8 @@ run_tests() {
   if ! out=$(moon test "$@" 2>&1); then
     echo "$out" | tail -30
     echo "✗ moon test $* 失败" >&2
+    summary_block "失败：moon test $*（退出码非 0）" "$out"
+    annotate_error "moon test $* 退出码非 0" "$out"
     return 1
   fi
   total=$(echo "$out" | grep -oE 'Total tests: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
@@ -65,11 +94,15 @@ run_tests() {
   if [ -z "${total:-}" ]; then
     echo "$out" | tail -20
     echo "✗ moon test $* 没有输出 Total tests，判定为没跑到" >&2
+    summary_block "失败：moon test $*（没有 Total tests 输出）" "$out"
+    annotate_error "moon test $* 没有 Total tests 输出" "$out"
     return 1
   fi
   if [ "$total" -le 0 ]; then
     echo "$out" | grep -iE 'warning|not found' | head -5 || true
     echo "✗ moon test $* 跑了 0 条用例（不是通过，是没跑到——包名或过滤器写错了）" >&2
+    summary_block "失败：moon test $*（0 条用例）" "$out"
+    annotate_error "moon test $* 跑了 0 条用例" "$out"
     return 1
   fi
   if [ "$total" -lt "$floor" ]; then
@@ -80,6 +113,8 @@ run_tests() {
   if [ "${failed:-0}" -gt 0 ]; then
     echo "$out" | grep -E '^\[.*failed|FAILED' | head -10 || true
     echo "✗ moon test $* 有 $failed 条失败" >&2
+    summary_block "失败：moon test $*（$failed 条用例失败）" "$out"
+    annotate_error "moon test $* 有 $failed 条失败" "$out"
     return 1
   fi
   echo "  ✓ $total/$total（moon test $*）"
@@ -97,11 +132,11 @@ run_tests() {
 # 而 CI 矩阵里就有 macos——同一个脚本要在三平台跑得通，这是硬约束。
 pkgs_for_native() {
   find . -name moon.pkg \
-    -not -path './.mooncakes/*' \
-    -not -path './.repos/*' \
-    -not -path './_build/*' \
-    -not -path './desktop/*' \
-    -not -path './node_modules/*' \
+    ! -path './.mooncakes/*' \
+    ! -path './.repos/*' \
+    ! -path './_build/*' \
+    ! -path './desktop/*' \
+    ! -path './node_modules/*' \
     -print 2>/dev/null \
     | xargs -n1 dirname \
     | sed 's#^\./##' \
@@ -120,10 +155,10 @@ pkgs_for_native() {
 # 被排除的包（打印出来，避免「没跑」被误读成「跑过了」）。
 skipped_pkgs() {
   find . -name moon.pkg \
-    -not -path './.mooncakes/*' \
-    -not -path './.repos/*' \
-    -not -path './_build/*' \
-    -not -path './node_modules/*' \
+    ! -path './.mooncakes/*' \
+    ! -path './.repos/*' \
+    ! -path './_build/*' \
+    ! -path './node_modules/*' \
     -print 2>/dev/null \
     | xargs -n1 dirname \
     | sed 's#^\./##' \
@@ -161,11 +196,24 @@ fi
 
 ensure_deps
 
+# 先把「远端用的到底是哪个 moon、什么系统、哪个 bash」写进 summary 与 notice：
+# 版本差曾是本轮的头号嫌疑，而它本该是开局就能读到的事实，不该靠猜。
+ENV_TEXT="$(moon version --all 2>&1 | head -4; uname -srm 2>/dev/null; echo "bash ${BASH_VERSION}")"
+summary_block "环境" "$ENV_TEXT"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  printf '::notice::apo ci env: %s\n' "$(printf '%s' "$ENV_TEXT" | tr '\n' ';')"
+fi
+echo "  moon: $(moon version 2>&1 | head -1)"
+
 step "静态检查（四目标；check 不编 C，不需要 CEF）"
-moon check --target native --deny-warn
-moon check --target js --deny-warn
-moon check --target wasm --deny-warn
-moon check --target wasm-gc --deny-warn
+for tgt in native js wasm wasm-gc; do
+  if ! out=$(moon check --target "$tgt" --deny-warn 2>&1); then
+    echo "$out" | tail -25
+    summary_block "失败：moon check --target $tgt --deny-warn" "$out"
+    annotate_error "moon check --target $tgt 失败" "$out"
+    exit 1
+  fi
+done
 echo "  ✓ 四目标 check 通过（--deny-warn）"
 
 step "测试（js / wasm / wasm-gc；不需要 CEF）"
