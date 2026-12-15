@@ -55,7 +55,23 @@ jobs:
       - name: moon test (CI-safe targets)
         shell: bash
         run: |
-          bash scripts/ci_test_targets.sh
+          # 为什么不用一句 `bash scripts/ci_test_targets.sh`：
+          # #15/#16 的 macOS job 只留下 "Process completed with exit code 1"，
+          # 脚本自己的 ::error:: 一句都没出来——说明它在报错误之前就退了（或那次
+          # 退出根本不经过我们有注解的路径）。日志正文对未登录 404，annotation 可读，
+          # 所以这里用 `bash -x` 留 trace，失败时把 trace 尾部原样打成 ::error::。
+          # 这是"让系统自己说清楚"的最后一段，而不是继续猜 macOS 缺什么。
+          set +e
+          bash -x scripts/ci_test_targets.sh > ci-test.log 2>&1
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::ci_test_targets.sh 退出码 $rc（下面 10 行是 bash -x trace 尾部）"
+            tail -10 ci-test.log | while IFS= read -r line; do
+              printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
+            done
+            exit "$rc"
+          fi
+          tail -12 ci-test.log
 
   escape-watch:
     name: escape-rate (outer loop)
