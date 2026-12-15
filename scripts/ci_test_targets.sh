@@ -76,15 +76,32 @@ summary_block() {
 annotate_error() {
   [ -n "${GITHUB_ACTIONS:-}" ] || return 0
   local msg
-  msg=$(printf '%s' "$2" | tail -12 | tr '\n' '\001' | sed 's/%/%25/g; s/\001/%0A/g')
+  # 可移植性：BSD sed（macOS）不认 `\001` 这种八进制转义。此前这里用
+  # `tr '\n' '\001'` + `sed 's/\001/%0A/g'`，在 macOS 上 sed 直接报错，
+  # 于是**任何一次真实失败都会在「报错误」这个动作里二次失败**——job 只留下
+  # 一句 "Process completed with exit code 1"，真正的原因被上报通道自己吞掉。
+  # 现在换成 tr + awk（ORS 拼 %0A），两个平台语义一致。
+  msg=$(printf '%s' "$2" | tail -12 | tr '\n' '\002' | sed 's/%/%25/g' | awk 'BEGIN { RS = "\002"; ORS = "%0A" } { print }')
   printf '::error::%s：%s\n' "$1" "${msg:0:3000}"
 }
 
 fail() {  # fail <标题> <正文>
   summary_block "$1" "$2"
-  annotate_error "$1" "$2"
+  annotate_error "$1" "$2" || true
   exit 1
 }
+
+# 兜底：未经过 fail() 的失败也要留下位置与命令行，否则远端只剩一句通用退出码。
+# `if ! cmd` 这类条件上下文不触发 ERR，所以它只在真正逃出来的失败上生效。
+on_uncaught_error() {
+  local rc=$?
+  local where="rc=$rc 行=$LINENO 命令=$BASH_COMMAND"
+  echo "✗ 未捕获失败：$where" >&2
+  summary_block "未捕获失败" "$where"
+  annotate_error "未捕获失败" "$where" || true
+  exit "$rc"
+}
+trap on_uncaught_error ERR
 
 # 运行一次 moon test，解析并断言「真的跑了测试」。用法：run_tests <最少用例数> <moon test 参数...>
 run_tests() {
