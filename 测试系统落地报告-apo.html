@@ -740,6 +740,7 @@
     <table>
       <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
       <tr><td>D41</td><td>三个 workflow 从 run 1 起全红，项目二十四轮不知情；「38 条全闭环」被读成「远端也过了」</td><td>观测缺失（不是实现缺陷）：本地全绿 → 默认远端一致；<code>gh</code> 失效后没有替代核对手段</td><td>新增 <code>scripts/ci_status.sh</code>（零凭据、步骤级、三档退出码）；「远端状态」进每轮状态向量；T048 修根因</td></tr>
+      <tr><td>D42</td><td>刚推送的运行还在 <code>queued</code>，<code>state</code> 里没有 <code>conclusion</code> 键，脚本直接下标 → <code>KeyError</code> + traceback</td><td>契约假设过强：把「运行已结束」当必然（与 D40 同类——机器读不出的形态被当成正常形态）</td><td>改 <code>state.get(...)</code>；进行中显示 <code>…</code> 且仍计为非 success</td></tr>
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>「远端绿」不再是空白，而是<strong>已知的红</strong>——这比不知道强，但它仍然是红的。<strong>只到步骤级</strong>：为什么红没有结论，最多能说「CI 的 moon 比本地新约三周，且 check 过、test/build 挂」。<code>ci_status.sh</code> 依赖 GitHub 页面结构（上游改版就读不到，故留退出码 2）、只适用公共仓库；它不进门禁，所以它绿不绿不会阻断任何东西。本轮所有 245/245、93.1%、38/38 依旧只在本机成立——<strong>它们不是假话，但不能再被当 CI 结论引用</strong>。</div>
   </section>

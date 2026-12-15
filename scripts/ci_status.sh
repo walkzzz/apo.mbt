@@ -99,11 +99,14 @@ def runs(wf):
     rows = data["payload"]["workflowRunsRoute"]["workflowRuns"]
     out = []
     for r in rows:
+        # 正在跑的 run 里 state 只有 status、没有 conclusion 键——直接下标会 KeyError
+        # 把整条命令打成 traceback，「读不到」就变成了一个异常而不是退出码 2。
+        st = r["state"]
         out.append({
             "n": r["runNumber"],
             "id": r["id"],
-            "concl": r["state"]["conclusion"].replace("WORKFLOW_RUN_CONCLUSION_", "").lower(),
-            "st": r["state"]["status"].replace("WORKFLOW_RUN_STATUS_", "").lower(),
+            "concl": st.get("conclusion", "").replace("WORKFLOW_RUN_CONCLUSION_", "").lower(),
+            "st": st.get("status", "").replace("WORKFLOW_RUN_STATUS_", "").lower(),
             "dur": r["timing"]["text"],
             "sha": r["description"]["linkText"],
             "when": r["createdAt"]["timestamp"],

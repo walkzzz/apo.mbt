@@ -1014,7 +1014,7 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 | 需求对齐 | 38/38 闭环（本机） | 与上轮同 |
 | 缺陷密度 d | 观测缺陷 1（D41） | 远端从未绿，且无人核对 |
 | 逃逸率 e | 0（按内环口径） | 但见下方判断：这个 0 本身可疑 |
-| 远端 CI | **3/3 workflow 全红，从 run 1 起** | pages-deploy #8 / stable_check #8 / ui_gate #1 |
+| 远端 CI | **3/3 workflow 全红，从 run 1 起** | pages-deploy 9/9、stable_check 8/8（第 9 次推送时 queued）、ui_gate 2/2；本轮推送后 #9 依旧 failure（10s / 30s） |
 
 **本轮判断**：上一轮把 G10/G11 搬进 CI，等于向「远端也会跑」迈了一步。这一轮去问「远端到底跑成什么样」，回答是：**三个 workflow 从第一次推送起就全是 failure，一次成功都没有**。而项目在此之前跑了二十四轮本机全绿，报告里的「38 条全闭环」因此一直缺一个前提——它从来没被第二台机器复核过。D41 不是某个功能坏了，而是**观测缺失**：没人看得出远端是红的。
 
@@ -1031,10 +1031,12 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 | 步骤定位 | pages-deploy → step 4 `Build web bundle`；stable_check → `moon test (four targets)` ×3 + `moon test --enable-coverage`；ui_gate → 两 job 均 step 4 `build web bundle` | `_build/ci-status-steps.log` |
 | 边界确认 | 日志正文 `/commit/<sha>/checks/<job>/logs/<n>` 对未登录 404 | 直接请求返回 404；需 `gh auth login`（已请求接管，用户跳过） |
 | 全量门禁 | 本机 G1–G11 全绿（脚本新增不影响门禁） | `_build/gate-t047.log` / `.exit` |
+| 推送后复核 | 新提交 `78289ac` 的三次运行：pages-deploy `failure` 10s、ui_gate `failure` 30s、stable_check `queued` | `bash scripts/ci_status.sh --limit 1`；连只改文档的提交也红，进一步指向构建/工具链而非某段代码 |
 
 | 缺陷 | 现象 | 根因 | 处置 |
 | --- | --- | --- | --- |
 | D41 | 三个 workflow 从 run 1 起全红，项目二十四轮不知情；报告里「全闭环」被读成「远端也过了」 | 观测缺失：本地门禁全绿 → 默认远端也一样；`gh` 失效后没有任何替代核对手段 | 新增 `scripts/ci_status.sh`（零凭据、到步骤级、三档退出码）；把本条写成质量日志的事实；开 T048 修根因 |
+| D42 | 刚推送的运行还在 `queued`，`state` 无 `conclusion` 键，脚本直接下标 → `KeyError` + traceback，退出码 1 | 契约假设过强：把「运行已结束」当必然（与 D40 同类：机器读不出的形态被当成正常形态） | 改 `state.get(...)`；进行中显示 `…` 且仍计入「非 success」——进行中不等于绿 |
 
 **诚实边界**：
 

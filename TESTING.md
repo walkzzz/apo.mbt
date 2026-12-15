@@ -256,6 +256,7 @@ bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow
 | # | 症状 | 根因分类 | 处理 | 证据 |
 | --- | --- | --- | --- | --- |
 | D41 | `pages-deploy`、`stable_check`、`ui_gate` 三个 workflow **从第 1 次运行起全红**（8/8、8/8、1/1），项目侧连续二十四轮本机全绿、无人知情；报告里的「38 条全闭环」被读成「远端也过了」 | 观测缺失（不是实现缺陷）：本地门禁全绿 → 默认远端一致；`gh` token 失效后没有任何替代核对手段，于是「没法核」被当成「应该没问题」 | 新增 `scripts/ci_status.sh`：零凭据读公开的 Actions 页面，结论落到**步骤级**，退出码分 `0/1/2` 三档；把「远端状态」列进每轮质量日志的状态向量 | `_build/ci-status.log`、`_build/ci-status-steps.log` |
+| D42 | 刚推送的那次运行还在 `queued`，`state` 里只有 `status`、没有 `conclusion`，脚本按 `state["conclusion"]` 取值直接 `KeyError` + traceback，退出码变成 1 | 契约假设过强：把「运行结束」当成了必然（与 D40 同类——机器读不出的形态被当成了正常形态） | 改 `state.get("conclusion", "")`；进行中显式显示为 `…` 并仍计入「非 success」 | 修复后复跑：`stable_check.yml … #9 queued`，仍 `exit 1`（进行中不等于绿），不再崩 |
 
 失败步骤（第 8 次运行，提交 `214b4fa`）：
 
