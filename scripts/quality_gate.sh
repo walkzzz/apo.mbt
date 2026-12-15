@@ -96,7 +96,9 @@ gate_ui() {
   local ui_url="http://localhost:${UI_PORT:-8790}/"
   local ui_rc=0
   set +e
-  APO_UI_VIA=gate "$pwsh_bin" -NoProfile -File scripts/ui_story_check.ps1 -Url "$ui_url" -Bootstrap -All \
+  # -MaxSkip 2：模型离线时 US-7 的两条会记「跳过」，这是环境既定缺席，可以接受；
+  # 但接受是有预算的——再多跳过就是别的东西没验，脚本会 exit 4（T046）。
+  APO_UI_VIA=gate "$pwsh_bin" -NoProfile -File scripts/ui_story_check.ps1 -Url "$ui_url" -Bootstrap -All -MaxSkip 2 \
     > _build/gate_ui.log 2>&1
   ui_rc=$?
   # 无论断言成功与否都要收场：否则自启的服务会留在后台，下一轮被「复用」成假环境。
@@ -239,10 +241,10 @@ step "G11 分发形态校验（check_distribution.sh：FR-027 / SC-009 的验证
 # 一直挂白名单，或者被顺手摘掉后变成「有实现、无验收用例」。G11 是它们真正的证据形态：
 # 必检项（Pages 产物 / proton 工程 / native 入口 / CDP 验收脚本）在仓库内可判定，
 # 条件检项（本机构建出的 desktop exe）在则校验、不在则如实跳过——「通过」的含义被写在脚本头部。
+# 本机按 any 跑（有产物就验）；CI 用 DIST_ARTIFACT_EXPECT=absent 把「缺席」写成预期，见 ui_gate.yml。
 bash scripts/check_distribution.sh > _build/gate_distribution.log 2>&1 \
   && pass "$(tail -n 1 _build/gate_distribution.log | sed 's/^✓ //')" \
   || fail "分发形态校验未通过（见 _build/gate_distribution.log）"
-# G10 单独成函数：既能在流水线末尾跑，也能被 --ui-only 单独调用。
 
 gate_ui
 

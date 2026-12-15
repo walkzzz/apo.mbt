@@ -169,8 +169,8 @@ bash scripts/quality_gate.sh
 | G7 | `scripts/` 覆盖率采集 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
 | G8 | `scripts/trace_matrix.sh --enforce` | missing / orphaned / untested 非零 |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
-| G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本） |
-| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警 |
+| G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
+| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过数超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
 
 其它可单独跑的脚本：
 
@@ -183,6 +183,7 @@ bash scripts/ollama_probe.sh               # 本机模型三步体检（端点 /
 bash scripts/quality_gate.sh --ui-only     # 只跑 G10 GUI 验收（约 4 分钟）
 UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，但不计入摘白 streak）
 bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约（FR-027 / SC-009）
+DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 ```
 
 **GUI 逐故事验收（T034 / T041 / T042）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，
@@ -190,6 +191,7 @@ bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约
 
 ```powershell
 pwsh -File scripts\ui_story_check.ps1 -Bootstrap -All   # 自起服务 + US-1…US-9 共 16 条断言
+pwsh -File scripts\ui_story_check.ps1 -Bootstrap -All -MaxSkip 2  # 与门禁/CI 同参：跳过最多 2 条
 pwsh -File scripts\ui_story_check.ps1 -Teardown         # 收掉自启的 python / Edge（pid 见 _build\ui-gate.pids.json）
 pwsh -File scripts\ui_story_check.ps1 -Tamper           # 篡改审计链 → 必须拒绝恢复
 pwsh -File scripts\ui_story_check.ps1 -ClearIdb         # 清持久层，回到 GENESIS 干净态
@@ -197,9 +199,18 @@ pwsh -File scripts\ui_story_check.ps1 -Do "/task"       # 探索：提交一条�
 pwsh -File scripts\ui_story_check.ps1 -Edge             # 边界路径：超时上报 / 研讨升级 / 全员离线 / 重试跑完
 ```
 
-全量门禁里 G10 **默认就会跑**（环境齐时；`UI_GATE=0` 跳过）。每次跑完会往 `_build/ui-gate-ledger.jsonl` 记一行，并打印「连续 N 轮门禁全绿（摘白需连续 3 轮）」——只有门禁发起的执行（`via=gate`）才计数，同一提交重跑不加工。\n\n汇总分三档：`通过 16 / 16`、`通过 11 / 16（跳过 5，失败 0）`、或带 ✘ 的失败。
-**跳过不是通过**：本地模型（`localhost:11434`）没起时，依赖语义解析的 US-1 / US-4 / US-7
-共 5 条断言记「跳过」，G10 也只告警「证据不完整」，不会把 11 条说成 16 条。
+全量门禁里 G10 **默认就会跑**（环境齐时；`UI_GATE=0` 跳过）。每次跑完会往 `_build/ui-gate-ledger.jsonl` 记一行，并打印「连续 N 轮门禁全绿（摘白需连续 3 轮）」——只有门禁发起的执行（`via=gate`）才计数，同一提交重跑不加工。
+
+汇总分三档：`通过 16 / 16`、`通过 14 / 16（跳过 2，失败 0）`、或带 ✘ 的失败。
+**跳过不是通过**：本地模型（`localhost:11434`）没起时，依赖语义解析的 US-7
+两条断言（接入提示 / 语义解析）记「跳过」，G10 也只告警「证据不完整」，不会把 14 条说成 16 条。
+而且跳过**有预算**：门禁传 `-MaxSkip 2`，第 3 条跳过就 `exit 4`——少验一点可以，少验多少要有数。
+
+**验收不只在本地（T046）**：G10/G11 已搬进 `.github/workflows/ui_gate.yml`。G11 跑 ubuntu
+（先 `build_web.sh`，再 `DIST_ARTIFACT_EXPECT=absent`：桌面 exe 缺席是预期，但必须以
+`EVIDENCE: cond=expected-absent` 写出来，静默跳过会让 CI 断言失败）；G10 跑 windows-latest
+（自带 Edge，与本地同一份脚本、同一条 CDP 路径，`-MaxSkip 2`）。换句话说，`stable_check.yml`
+回答「代码有没有坏」，`ui_gate.yml` 回答「交付形态和界面故事还成不成立」。
 
 
 ---

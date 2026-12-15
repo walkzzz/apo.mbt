@@ -53,17 +53,43 @@ test -f scripts/proton/desktop_smoke.ps1 || fail "缺少 scripts/proton/desktop_
 grep -q 'remote-debugging-port' scripts/proton/desktop_smoke.ps1 || fail "desktop_smoke.ps1 未走 CDP 端口（无法驱动打包应用）"
 ok "桌面验收脚本 scripts/proton/desktop_smoke.ps1 存在且走 CDP 驱动"
 
-# ---- 条件检：本机构建产物（不在仓库里，CI 上必然缺席） ----
-EXE="desktop-dist/apo/apo.exe"
+# ---- 条件检：桌面打包产物（不在仓库里，CI 上必然缺席） ----
+#
+# 这里有一个容易被糊过去的地方：「缺席」不等于「验过了」。所以缺席必须按**预期**分类，
+# 而不是一律 silence——否则 CI 上少验一项和本地验过一项，输出长得一模一样（T046）。
+#
+#   DIST_EXE_PATH          产物路径，默认 desktop-dist/apo/apo.exe。
+#                          留成可覆盖不是耍花招：只有能指向不存在的路径，「缺席」这条分支才可被测。
+#   DIST_ARTIFACT_EXPECT   any（默认，本机开发态）| absent（CI）| present（要求产物必须在）
+#     any     : 在则校验，不在则记「未构建（如实跳过）」
+#     absent  : 缺席记「预期缺席」——CI 上这是既定事实，写进证据而不是藏起来；意外存在则照常校验
+#     present : 缺席即失败——声明了必须有，就不能缺
+EXE="${DIST_EXE_PATH:-desktop-dist/apo/apo.exe}"
+EXPECT="${DIST_ARTIFACT_EXPECT:-any}"
+case "$EXPECT" in
+  any | absent | present) ;;
+  *) fail "DIST_ARTIFACT_EXPECT 取值非法：$EXPECT（只接受 any / absent / present）" ;;
+esac
+
 if [ -f "$EXE" ]; then
   SIZE=$(wc -c < "$EXE" | tr -d ' ')
   [ "$SIZE" -gt 1000000 ] || fail "桌面产物仅 ${SIZE} bytes，疑似未打入引擎"
   ok "桌面产物 ${EXE}（${SIZE} bytes）"
-  COND_CHECKED=1
+  COND_STATE=verified
+  COND_TEXT="已校验（${EXE}，${SIZE} bytes）"
+elif [ "$EXPECT" = "present" ]; then
+  fail "声明 DIST_ARTIFACT_EXPECT=present，但产物不存在：${EXE}"
+elif [ "$EXPECT" = "absent" ]; then
+  skip "桌面产物缺席（${EXE}）——预期如此：CI runner 不跑 desktop-dist 打包，桌面链的可重建性由工程配置保证"
+  COND_STATE=expected-absent
+  COND_TEXT="预期缺席（DIST_ARTIFACT_EXPECT=absent，非静默跳过）"
 else
-  skip "桌面产物未构建（desktop-dist/apo/apo.exe 不在）——本机按配方可重建，不计入失败"
-  COND_CHECKED=0
+  skip "桌面产物未构建（${EXE} 不在）——本机按配方可重建，不计入失败"
+  COND_STATE=skipped
+  COND_TEXT="未构建（如实跳过）"
 fi
 
-echo "判定：必检项全部成立；条件检 $([ "$COND_CHECKED" = 1 ] && echo '已校验' || echo '未构建（如实跳过）')"
+echo "判定：必检项全部成立；条件检 ${COND_TEXT}"
+# 机读证据行：CI 断言它必须是 verified 或 expected-absent，出现 skipped 就说明「预期」没被声明。
+echo "EVIDENCE: cond=${COND_STATE}"
 echo "✓ 分发形态校验通过（FR-027 / SC-009：Pages 链 + 桌面工程 + 产物契约）"

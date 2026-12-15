@@ -232,10 +232,17 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
   第二十七轮取证：① `bash scripts/check_distribution.sh` → 六项必检全过、条件检「已校验」（`desktop-dist/apo/apo.exe` 2688512 bytes）、`✓ 分发形态校验通过`；② `trace_matrix.sh --enforce` → `closed=38（含验证器形态 2）untested=0 orphaned=0 missing=0 pending=0`、缺口无——白名单已清空；③ **负向取证**（证明四条件真的会拦）：用临时副本把两个编号分别指向「含锚点但没进门禁」的 `_build/fake_verifier.sh` 与「没有锚点」的 `_build/noanchor.sh` → `untested=2`、缺口 `FR-027(verifier-invalid) SC-009(verifier-invalid)`、`exit 1`；恢复真实表后立刻回到 `closed=38`；④ 全量 `bash scripts/quality_gate.sh` → G1–G11 十一道全绿。
 
   **诚实边界**：G11 的「通过」只等于「可判定项全成立」——桌面 exe 不在本机时那一条如实跳过，换台机器读数会变；`desktop_smoke.ps1` 仍然要人先起打包应用（CDP 端口），G11 只验它在位且走 CDP，没验它跑起来；这条验证器证明的是「交付契约没断」，不是「Pages 真能在公网打开」——后者只有部署后由人看；`closed(verifier)` 是矩阵的放宽，放宽的边界写在四条里，但那四条本身是代码判据，判据的正确性靠代码评审而不是自动验证。
-'
 
-- [ ] T046 把 G11 与 G10 搬进 CI（下一轮）：本机十一道门禁已全绿，但远端 `stable_check.yml` 只跑 G1–G7；G10 需要浏览器与静态服务、G11 需要打包产物，两者都还只在本地。要决定：ubuntu runner 用 `playwright install chromium` 还是 windows runner 自带的 Edge；G11 的条件检在 CI 上必然缺席，需要把「缺席」显式表达成 CI 的预期输出而不是静默跳过；以及 `gh` 认证恢复后先看远端到底红在哪一道。
-'
+- [x] T046 把 G10 与 G11 搬进 CI：上一轮的结论是「38 条全闭环」，但那份证据只生产在一台机器上——远程 `stable_check.yml` 只跑 G1–G7，任何人拿到仓库都复现不出这句话。本轮加 `.github/workflows/ui_gate.yml`，两个 job 各有取舍：**G11 跑 ubuntu**（纯文本/文件判据 + bash，先 `bash scripts/build_web.sh` 补上不入库的 `dist/`）；**G10 跑 windows-latest 自带的 Edge**，而不是 ubuntu + `playwright install chromium`——`ui_story_check.ps1` 用 `System.Net.WebSockets` 直连 CDP，唯一外部依赖是「支持 `--remote-debugging-port` 的 Chromium」和 `Start-Process -WindowStyle`，换 playwright 等于在 CI 上验另一套实现，绿了也说明不了本地那条路是通的。
+
+  两处「环境缺席」都必须从**静默跳过**改成**写出来的预期**，这是本轮真正的改造：① `check_distribution.sh` 增加 `DIST_ARTIFACT_EXPECT`（`any` 默认 / `absent` / `present`）与 `DIST_EXE_PATH` 覆盖，固定输出机读行 `EVIDENCE: cond=verified|expected-absent|skipped`；CI 步骤 grep 该行，只接受前两者，出现 `skipped` 即失败。② `ui_story_check.ps1` 增加 `-MaxSkip`（默认 `-1` 不限制=人工探索，门禁与 CI 传 `2`），`Show-Results` 记下本次计数，`Assert-SkipBudget` 在 `-All` / `-Edge` 收尾处判定，超支 `exit 4`；配套 `APO_LLM_FORCE_OFFLINE=1` 把「模型不在线」变成可复现的输入（它只会让断言更可能被跳过、不会让红的变绿）。
+
+  第二十八轮取证：① G11 五态——`verified`（本机 exe 2688512 bytes）/ `expected-absent`（假路径 + `absent`）/ `skipped`（未声明预期的缺席，旧行为）/ `present` + 缺席 → `exit 1` / 非法取值 → `exit 1`；② 跳过预算——`APO_LLM_FORCE_OFFLINE=1 -All -MaxSkip 1` → `通过 14 / 16（跳过 2，失败 0）` + `✗ 跳过 2 条 > 预算 1 条` + `exit=4`；同命令改 `-MaxSkip 2` → `跳过预算 2 条，实际 2 条——未超支` + `exit=0`；③ 全量 `bash scripts/quality_gate.sh` → G1–G11 十一道全绿。
+
+  **诚实边界**：CI 侧的两个 job 只证明「在 runner 上按同一条命令跑得通」——本轮没有 GitHub Actions 的执行日志（`gh` token 401、匿名 API 403），所以「远端绿」是**待验证**而非已证；G10 在 windows-latest 上首次真跑可能因 Edge 版本或首屏 20 秒挂载窗口而不同，那属于要读远端日志才能定的账；`DIST_ARTIFACT_EXPECT=absent` 让桌面链在 CI 只验「可重建的配料齐」，真正打过包这件事仍然只有本地那条 exe 能证明；`-MaxSkip 2` 的「2」是照着 US-7 两条定的常量，将来若再加一条依赖模型的断言，这个数必须跟着改，否则预算会悄悄变成「允许漏验」。
+
+- [ ] T047 让远端 CI 的结论变成可引用的事实（下一轮）：`ui_gate.yml` 已入库，但「它在 GitHub 上跑没跑通」目前无从核实——`gh` token 401、匿名 API 403，本地只能替它把命令跑一遍。要做：① 恢复 `gh auth login` 后先读 `stable_check.yml` 与 `ui_gate.yml` 的最近运行，把「远端到底红在哪一道」写成质量日志的一条事实；② 若 windows-latest 的 G10 因 Edge 版本或首屏挂载窗口而红，用远端日志定位是脚本假设还是环境差异，别先改断言；③ 把两处 workflow 的执行结果链接写进报告与 README，让「38 条全闭环」这句话第一次带上远端出处。
+
 ---
 
 ## 📊 Dependency Graph

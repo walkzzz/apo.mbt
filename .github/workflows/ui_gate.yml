@@ -1,0 +1,102 @@
+name: acceptance
+
+# 本地十一道门禁里的 G10（GUI 逐故事验收）与 G11（分发形态校验）此前只在本地跑：
+# stable_check.yml 只覆盖 G1–G7 + G8/G9。于是「验收在中国这台机器上是绿的」——
+# 换个人、换台机器就无从复核。本 workflow 把这两道搬上去（T046）。
+#
+# 为什么 G10 跑 windows-latest 而不是 ubuntu + playwright：
+#   ui_story_check.ps1 用 System.Net.WebSockets 直连 CDP，唯一的外部依赖是「一个支持
+#   --remote-debugging-port 的 Chromium」和 Windows 的 Start-Process -WindowStyle。
+#   windows-latest 自带 Edge，本机与 CI 跑的是同一份脚本、同一族浏览器；
+#   换 playwright 就等于在 CI 上验另一套实现，绿了也不能说明本地那条路是通的。
+#
+# 为什么 G11 跑 ubuntu：它是纯文本/文件判据 + bash，没有 GUI 依赖，跑在便宜的那台上。
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  distribution:
+    name: distribution (G11)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      # G11 的必检 1 要读 dist/（Pages 产物），而 dist/ 是构建产物、不入库。
+      # 不构建就直接跑，只会得到「dist/index.html 缺失」——红在准备不足，不在交付形态。
+      - name: build web bundle
+        run: bash scripts/build_web.sh
+
+      # DIST_ARTIFACT_EXPECT=absent：桌面 exe 在 runner 上必然缺席（desktop-dist 约 200MB，
+      # 由本地打包生成）。缺席是预期，但必须被**写出来**，不能静默跳过。
+      - name: distribution contract (G11)
+        env:
+          DIST_ARTIFACT_EXPECT: absent
+        run: |
+          set -o pipefail
+          bash scripts/check_distribution.sh | tee g11.log
+          # 机读断言：证据行只允许 verified / expected-absent。
+          # 出现 cond=skipped 就说明「缺席」没被声明成预期，这一项等于没人验（T046）。
+          EVIDENCE=$(grep -E '^EVIDENCE: cond=' g11.log | tail -1)
+          echo "证据行：$EVIDENCE"
+          case "$EVIDENCE" in
+            'EVIDENCE: cond=verified' | 'EVIDENCE: cond=expected-absent') ;;
+            *) echo "::error::条件检状态不是 verified/expected-absent（实际：$EVIDENCE）"; exit 1 ;;
+          esac
+
+      - name: upload G11 log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g11-log
+          path: g11.log
+
+  ui-stories:
+    name: ui-stories (G10)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      # 页面来自 js 产物；runner 上既没有 dist/，也没有可复用的浏览器 profile。
+      - name: build web bundle
+        shell: bash
+        run: bash scripts/build_web.sh
+
+      # -Bootstrap 自己起静态服务与无头 Edge（与本地 G10 同一条路径），-MaxSkip 2 给跳过定预算：
+      # runner 上没有 Ollama，US-7 的「接入提示 / 语义解析」两条会如实记跳过；再多跳过就 exit 4。
+      # APO_LLM_FORCE_OFFLINE=1 把「CI 不验模型语义」写成显式前置：即使 runner 上碰巧有 11434，
+      # 也不让语义断言在 CI 与本地之间摇摆——同一条命令，同一个预期。
+      - name: ui story acceptance (G10)
+        shell: pwsh
+        env:
+          APO_UI_VIA: gate
+          APO_LLM_FORCE_OFFLINE: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rc = 0
+          try {
+            pwsh -NoProfile -File scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2
+            $rc = $LASTEXITCODE
+          } finally {
+            # 收场必须无条件跑：失败时留着浏览器与服务，下一次复用会得到「假环境」。
+            pwsh -NoProfile -File scripts/ui_story_check.ps1 -Teardown
+          }
+          if ($rc -ne 0) { exit $rc }
+
+      - name: upload G10 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: g10-evidence
+          path: |
+            _build/ui-gate-ledger.jsonl
+            _build/ui-gate-http.log

@@ -697,7 +697,27 @@
       <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
       <tr><td>D37</td><td>G11 的「▶」在门禁输出里出现两次——一次在 G1 之前，一次在 G10 之前</td><td>插块用的锚点注释在文件里出现两次（函数定义处 + 流水线处），两处都被替换</td><td>删掉函数前那份重复块、修掉过期注释，<code>bash -n</code> 复验后重跑全量门禁</td></tr>
     </table>
-    <div class="callout"><b>这一轮之后的真实状态：</b>38 条 FR/SC 全部闭环、白名单清空，而且「清空」是靠新增的一种证据形态换来的，不是靠删条件。仍在的边界：G11 的「通过」只等于「可判定项全成立」，桌面 exe 不在本机时那条如实跳过；<code>desktop_smoke.ps1</code> 仍要人先起打包应用，G11 只验它在位且走 CDP；验证器证明的是「交付契约没断」，不是「Pages 真能在公网打开」；<code>closed(verifier)</code> 的四条边界本身是代码判据，判据对不对靠评审，不靠自动验证；远端 CI 仍只跑 G1–G7。</div>
+    <div class="callout"><b>这一轮之后的真实状态：</b>38 条 FR/SC 全部闭环、白名单清空，而且「清空」是靠新增的一种证据形态换来的，不是靠删条件。仍在的边界：G11 的「通过」只等于「可判定项全成立」，桌面 exe 不在本机时那条如实跳过；<code>desktop_smoke.ps1</code> 仍要人先起打包应用，G11 只验它在位且走 CDP；验证器证明的是「交付契约没断」，不是「Pages 真能在公网打开」；<code>closed(verifier)</code> 的四条边界本身是代码判据，判据对不对靠评审，不靠自动验证；远端 CI 仍只跑 G1–G7（第二十八轮已把这两道搬进 <code>ui_gate.yml</code>，见 §32）。</div>
+  </section>
+  <section>
+    <h2><span class="n">32</span>只在一台机器上成立的全绿，不是全绿（2026-12-15）</h2>
+    <p>上一轮把 38/38 收了口，但那份证据只产在一台机器上：远端 <code>stable_check.yml</code> 跑的是 G1–G7，G10（界面故事）与 G11（分发形态）从没离开过本地。这不是「CI 少配一步」的小事，而是<strong>证据的生产地太窄</strong>——任何人 clone 下来都复现不出「交付形态成立」这句话。这一轮先把两道搬上去，再处理搬家时暴露出来的那类问题：<strong>环境缺席被当成了安静</strong>。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>G11 跑 ubuntu</td><td>纯 bash 判据；跑之前先 <code>build_web.sh</code> 补上不入库的 <code>dist/</code></td><td>没有 GUI 依赖，放便宜的那台；不构建就只会红在准备不足，不在交付形态</td></tr>
+      <tr><td>G10 跑 windows-latest</td><td>用 runner 自带的 Edge，同一份 <code>ui_story_check.ps1</code>、同一条 CDP 路径</td><td>换 playwright 等于在 CI 上验另一套实现——绿了也说明不了本地那条路是通的</td></tr>
+      <tr><td>缺席必须写出来</td><td><code>DIST_ARTIFACT_EXPECT=absent</code> → <code>EVIDENCE: cond=expected-absent</code>，CI 只收 <code>verified</code>/<code>expected-absent</code></td><td>静默跳过和验过在输出上长得一样；机器读不出差别，就等于没验</td></tr>
+      <tr><td>跳过要有预算</td><td><code>-MaxSkip 2</code>（门禁与 CI 同参），超支 <code>exit 4</code></td><td>跳过本身是诚实的，没有上限的宽容才是漏洞——和 D36 是同一类病的两面</td></tr>
+      <tr><td>让「缺席」可被测</td><td>支持 <code>DIST_EXE_PATH</code> 覆盖产物路径</td><td>不改路径，「没产物也通过」这件事永远只能靠读代码相信</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据：</b>G11 五态逐条实测——<code>verified</code>（本机 exe 2688512 bytes）/ <code>expected-absent</code>（假路径 + absent）/ <code>skipped</code>（未声明预期的缺席）/ <code>present</code>+缺席 → <code>exit 1</code> / 非法取值 → <code>exit 1</code>；<b>跳过预算</b>：离线跑 <code>-MaxSkip 1</code> → <code>通过 14 / 16（跳过 2，失败 0）</code> + <code>✗ 跳过 2 条 &gt; 预算 1 条</code> + <code>exit=4</code>，同命令改 <code>-MaxSkip 2</code> → <code>未超支</code> + <code>exit=0</code>；全量门禁 <b>G1–G11 十一道全绿</b>，G10 <code>通过 16 / 16</code>。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D38</td><td>G11 之后孤零零留着 <code># G10 单独成函数…</code>，读代码的人会以为 G11 是「能单独调用的 G10」</td><td>编辑残渣：上一轮删重复块时删除边界错位</td><td>删悬空注释；顺带清掉 <code>tasks.md</code> 里两处误入的孤立引号</td></tr>
+      <tr><td>D39</td><td>离线时「跳过 2 条」与「跳过 5 条」的门禁结果完全一样，只剩一行会被日志淹没的 warn</td><td>观测口径缺陷：把「诚实跳过」当终点，没给跳过定上限</td><td><code>-MaxSkip</code> + <code>Assert-SkipBudget</code>，超支 <code>exit 4</code></td></tr>
+      <tr><td>D40</td><td>「条件检缺席」与「已校验」在输出上只差一个 <code>-</code>/<code>✓</code>，CI 无法据此判定缺席是否被预期</td><td>证据可判定性不足：人读得懂，机器读不出</td><td>三态 <code>DIST_ARTIFACT_EXPECT</code> + 固定机读行，CI 步骤断言</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>门禁不再只有一台机器能跑，但<strong>「远端绿」还没有证据</strong>——<code>ui_gate.yml</code> 只是入库了，<code>gh</code> token 401、匿名 API 403，本轮能证明的只有「同一条命令在本机能跑通」。仍在的边界：G10 首次在 windows-latest 上跑，Edge 版本与首屏挂载窗口都可能让它和本地不一样，真红了要先分辨「脚本假设」与「环境差异」；<code>DIST_ARTIFACT_EXPECT=absent</code> 让桌面链在 CI 只验「可重建的配料齐」，真打过包仍只有本地那条 exe 能证明；<code>-MaxSkip 2</code> 的「2」是照着 US-7 两条定的常量，再加一条依赖模型的断言就得跟着改，否则预算会悄悄变成「允许漏验」；跳过预算只管数量不管原因，<code>Skip-Story</code> 的理由还是人写的字。</div>
   </section>
   </section>
 </section>

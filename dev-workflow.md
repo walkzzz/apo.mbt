@@ -42,10 +42,12 @@
 | G7 | 覆盖率采集 + 摘要 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
 | G8 | `scripts/trace_matrix.sh --enforce` | 需求—实现—用例三点对不上（missing / orphaned / untested） |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | spec 的 10 条 Edge 与真实用例不一一对应 |
-| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警（环境缺席记「跳过」，不算通过） |
-| G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本） |
+| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
+| G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
+
+**G10/G11 也在 CI 上**：`.github/workflows/ui_gate.yml`——G11 跑 ubuntu（先 `build_web.sh`，`DIST_ARTIFACT_EXPECT=absent`），G10 跑 windows-latest（自带 Edge，与本地同一份脚本）。本地绿而远端红，说明证据依赖了本机状态；那种绿不能算绿。别把新门禁只挂本地，也别在 CI 上换一套实现去「跑通」。
 
 ## 3. 提交纪律
 

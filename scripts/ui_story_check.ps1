@@ -19,6 +19,10 @@
   CDP 端口，默认 9240。
 .PARAMETER Url
   页面地址，默认 http://localhost:8790/。
+.PARAMETER MaxSkip
+  允许的「跳过」条数上限，默认 -1 表示不设上限（人手动探索时用）。
+  门禁与 CI 必须给数：环境缺席可以被接受，但「缺席多少」要有预算，
+  否则跳过就没有上限，等于「少验一点也算绿」（T046）。
 #>
 [CmdletBinding()]
 param(
@@ -37,7 +41,8 @@ param(
   [int]$EvalWait = 0,
   [switch]$Overlap,
   [switch]$Bootstrap,
-  [switch]$Teardown
+  [switch]$Teardown,
+  [int]$MaxSkip = -1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -347,7 +352,22 @@ function Show-Results {
   $line = "通过 $pass / $($Results.Count)"
   if ($skip -gt 0) { $line += "（跳过 $skip，失败 $fail）" }
   Write-Host $line
+  $script:LastPass = $pass
+  $script:LastSkip = $skip
+  $script:LastFail = $fail
   Write-GateLedger -Mode $Mode -Pass $pass -Skip $skip -Fail $fail -Total $Results.Count
+}
+
+function Assert-SkipBudget {
+  # 「跳过」本来是诚实的，但没有上限的诚实会变成漏洞：这里少验两条、那里少验三条，
+  # 加起来仍然是 exit 0，读日志的人只看到「通过」。所以跳过要有预算，超支即红（T046）。
+  # 预算按「环境既定缺席」给数：CI 上没有本地模型，最多 2 条（US-7 的接入提示与语义解析）。
+  if ($MaxSkip -lt 0) { return }
+  if ($script:LastSkip -gt $MaxSkip) {
+    Write-Host "✗ 跳过 $($script:LastSkip) 条 > 预算 $MaxSkip 条：缺席超出预期，不算通过"
+    exit 4
+  }
+  Write-Host "跳过预算 $MaxSkip 条，实际 $($script:LastSkip) 条——未超支"
 }
 
 function Write-GateLedger {
@@ -421,8 +441,16 @@ if ($Bootstrap) {
 # 不做「服务没起就判红」——那不是产品缺陷，是环境没到位；但也不许当通过（那是假绿）。
 $script:LlmUp = $false
 try { $script:LlmUp = (Invoke-WebRequest 'http://localhost:11434/api/tags' -TimeoutSec 3).StatusCode -eq 200 } catch { $script:LlmUp = $false }
+# APO_LLM_FORCE_OFFLINE=1：把「模型不在线」这件事变成可复现的输入，而不是靠停服务去赌。
+# 存在的理由是取证——跳过预算（-MaxSkip）只有在真的跳过时才能被验证；
+# 代价是它只会让断言更容易被跳过（不会让红的变绿），且跳过本身要过预算。
+if ($env:APO_LLM_FORCE_OFFLINE -eq '1') {
+  $script:LlmUp = $false
+  Write-Host '[环境] 已按 APO_LLM_FORCE_OFFLINE=1 强制置为离线（取证跳过预算用）'
+}
 if ($Bootstrap -or $All -or $Edge -or $Overlap) {
   Write-Host ("[环境] 本地模型（localhost:11434）：" + $(if ($script:LlmUp) { '在线' } else { '未启动——依赖语义解析的断言将记为「跳过」' }))
+  if ($MaxSkip -ge 0) { Write-Host "[环境] 跳过预算：$MaxSkip 条（超支 exit 4）" }
 }
 # ---- 探索模式：提交一条，看回复 ----
 if (-not [string]::IsNullOrWhiteSpace($Do)) {
@@ -676,6 +704,7 @@ if ($Edge) {
   $results += Assert-Story 'Edge-13' '心跳超时计入离线' @('re:在线 [2-9]｜离线 [1-9]', '心跳阈值 4s') $text
 
   Show-Results -Results $results -Width 8 -Kind '场景' -Mode 'Edge'
+  Assert-SkipBudget
   if (@($results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count -eq 0) { exit 0 }
   exit 3
 }
@@ -881,5 +910,6 @@ $t10 = Wait-Text -Pattern '已从持久层恢复' -Seconds 40
 $results += Assert-Story 'US-6' '刷新后恢复' @('已从持久层恢复', '注册表') $t10
 
 Show-Results -Results $results -Width 6 -Kind '故事' -Mode 'All'
+Assert-SkipBudget
 if (@($results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count -eq 0) { exit 0 }
 exit 3

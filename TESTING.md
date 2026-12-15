@@ -121,11 +121,26 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 覆盖率摘要 + 阈值 90% | G7 | coverage job `report summary` + threshold 步骤 |
 | 三点对齐（FR/SC 锚点） | G8 `trace_matrix.sh --enforce` | `traceability` job |
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
-| 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | 未接入：CI 无 python/Edge 与打包产物，按 L4 留本地 |
-| GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All`（默认 auto，`UI_GATE=0` 关） | 未接入：CI 无浏览器与本地模型，按 L4 留本地 |
+| 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | `ui_gate.yml` 的 `distribution` job（ubuntu，先 `build_web.sh` 再 `DIST_ARTIFACT_EXPECT=absent`） |
+| GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 
 覆盖率摘要在 CI 中紧邻采集步骤输出，阈值解析逻辑与 G7 一致（默认告警、`COV_ENFORCE=1` 阻断）。
+
+**CI 侧的验收 job（T046，`.github/workflows/ui_gate.yml`）**：G10/G11 此前只在本地跑，于是「验收在中国这台机器上是绿的」——换个人就无从复核。现在两道都上了 CI，各自的选择都有理由：
+
+- **G11 跑 ubuntu**：它是纯文本/文件判据 + bash，没有 GUI 依赖，跑在便宜的那台上。跑之前必须先 `bash scripts/build_web.sh`——`dist/` 是构建产物、不入库，不构建只会红在准备不足而不是交付形态。
+- **G10 跑 windows-latest，而不是 ubuntu + playwright**：`ui_story_check.ps1` 用 `System.Net.WebSockets` 直连 CDP，唯一外部依赖是「支持 `--remote-debugging-port` 的 Chromium」和 `Start-Process -WindowStyle`；windows-latest 自带 Edge，本机与 CI 跑同一份脚本、同一族浏览器。换 playwright 等于在 CI 上验另一套实现，绿了也不能说明本地那条路是通的。
+
+两条**环境缺席**都必须写成「预期」而不是「静默跳过」，这是本轮的主线：
+
+| 缺席项 | 表达式 | 判据 |
+| --- | --- | --- |
+| 桌面打包产物（`desktop-dist/apo/apo.exe`） | `DIST_ARTIFACT_EXPECT=absent` → 打印 `EVIDENCE: cond=expected-absent` | CI 步骤 grep 该行，只接受 `verified` / `expected-absent`；出现 `cond=skipped` 即失败 |
+| 本地模型（`localhost:11434`） | `-MaxSkip 2` + `APO_LLM_FORCE_OFFLINE=1` | 跳过数 > 预算即 `exit 4`；CI 上 US-7 的 2 条跳过是既定事实，第 3 条就说明别的东西没验 |
+
+`check_distribution.sh` 的三态（`any` 默认 / `absent` / `present`）与 `DIST_EXE_PATH` 覆盖不是为了配置灵活，而是为了**让「缺席」这条分支可被测**：否则「没产物时仍然通过」这件事永远只能靠读代码相信。取证见 §6.8。
+
 
 ## 6. 反馈闭环：缺陷 → 回归用例 → 门禁
 
@@ -211,6 +226,19 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 **这两处为什么门禁拦不住**：D11 在类型层完全合法（MoonBit 声明元组、JS 返回数组），失败被"悲观默认值"吃掉了，`moon check` 与单测都看不到 JS 桥接；D10 更不属于任何单层——适配器返回的是合法 JSON、编排层收到的也是合法能力标签，错的是**两套词汇表之间没有约定**。两者都只在"真实浏览器 + 真实模型 + 真实注册表"三件同时在场的环境里显形，这正是 T026 装配入口的价值：它把分散正确的模块拼成一个**可能整体错误**的系统。
 
 **取证顺序（避免假绿的做法）**：先看 UI 文案（发现"已自动降级"）→ 再看网络（200，排除网络）→ 打开控制台日志（拿到 `undefined`）→ 改协议重编重跑（提示变「LLM 解析」）→ 发现"能力缺口" → 复现一次裸 curl/页面 fetch（模型确实返回自造标签）→ 才动代码。全程没有靠猜测改实现。
+
+### 6.8 第二十八轮：把「验收只在这台机器上」这件事本身当缺陷（2026-12-15）
+
+这一轮的触发点不是产品坏了，而是**证据的生产地太窄**：G10/G11 都只在本地跑，任何人拿到仓库都复现不出「38 条 FR/SC 全闭环」这句话。
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| D38 | `quality_gate.sh` 在 G11 之后孤零零留着一句 `# G10 单独成函数…`——它原本属于 G10 函数块，上一轮删重复块时被留在原地，读代码的人会以为 G11 是「能单独调用的 G10」 | 编辑残渣（D37 修复时的删除边界错位） | 删掉悬空注释；顺带清掉 `tasks.md` 里 T045/T046 段落尾部误入的两个孤立 `'` | `bash -n` 通过；门禁输出里 G11 段不再夹带 G10 的说明 |
+| D39 | G10 离线时打印「通过 14 / 16（跳过 2）」后仍 `exit 0`；跳过 2 条与跳过 5 条的门禁结果完全一样，只有一行会被日志淹没的 warn | 观测口径缺陷（把「诚实跳过」当成了终点，没给跳过定上限） | 新增 `-MaxSkip`（默认 `-1` 不限制=人工探索；门禁与 CI 传 `2`），超支 `exit 4`；`Show-Results` 记下本次计数供判定 | `APO_LLM_FORCE_OFFLINE=1 -All -MaxSkip 1` → `通过 14 / 16` + `✗ 跳过 2 条 > 预算 1 条` + `exit=4`；同命令 `-MaxSkip 2` → `跳过预算 2 条，实际 2 条——未超支` + `exit=0`（`_build/ui-skipbudget-1.log` / `-2.log`） |
+| D40 | G11 的「条件检缺席」与本机「条件检已校验」在输出上只差一个 `-`/`✓`，CI 无法据此判定「缺席是否被预期」 | 证据可判定性不足（人读得懂，机器读不出） | 加 `DIST_ARTIFACT_EXPECT`（`any`/`absent`/`present`）与固定输出 `EVIDENCE: cond=verified\|expected-absent\|skipped`；CI 步骤断言只接受前两者 | 五态实测：`verified` / `expected-absent` / `skipped` / `present+缺席→exit 1` / 非法值 `→exit 1` |
+
+**为什么 D39 值得单列**：它和 D36 是同一类病的两面。D36 是「诚实记录被指标误伤」，D39 是「诚实记录被指标放行」——前者的错是断链，后者的错是**没有上限的宽容**。跳过本身不是错，能跳多少条却没个数才是。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：
