@@ -37,8 +37,8 @@ done
 # 规范已定义、实现排期在后续阶段（US-8 示例 Agent / US-9 前端与部署）的需求。
 # 键=编号，值=原因。补完实现后必须从白名单移除，否则门禁失去意义。
 declare -A SPEC_PENDING=(
-  [FR-027]="US-9 分发：Pages 链已就绪（T027）；Proton 桌面链已打通（T028：native 入口 + proton.project.json + 打包产物实跑，见 scripts/proton/desktop_smoke.ps1）。取证形态已有（T041：scripts/ui_story_check.ps1 -Bootstrap/-Teardown 让 GUI 断言可无人值守跑，quality_gate.sh --ui-only 实跑 16/16）；仍挂白名单的原因是 G10 默认不阻断（要本机 python + Edge + 本地模型，CI 无此环境），摘白条件=G10 在无人值守下连续 3 个提交全绿（台账 _build/ui-gate-ledger.jsonl 可查：只数 via=gate、零失败零跳过、同提交去重）"
-  [SC-009]="US-9 分发：三形态均已产出（本地 / Pages / Proton 桌面 apo.exe），桌面端窗口、LLM 语义路由与跨重启持久化均已实测。未闭环同 FR-027：GUI 断言已可无人值守执行（G10，本轮冷启动 16/16），但 G10 仍未进默认阻断路径，故留在白名单并按轮次复核；摘白条件同上（连续 3 个提交门禁全绿）；模型离线时 5 条断言如实记跳过，不算通过"
+  [FR-027]="US-9 分发：Pages 链已就绪（T027）、Proton 桌面链已打通（T028）、GUI 断言已无人值守（T041/T042）。**G10 摘白条件已达成**：台账 _build/ui-gate-ledger.jsonl 里连续 3 个提交（72c5cec / bf8e438 / 6b2bfaa）都有 via=gate、零失败零跳过的记录（T044 实测，按提交取最优记录计数）。留在白名单的真正原因已换成本矩阵自己的规则：FR-027 的代码锚点 5 处、**用例锚点 0 处**，摘掉白名单会立刻变成 ⚠ untested（T044 已用临时副本实测：untested=2、exit 1）。下一轮要做的不是删这行，而是把分发类需求的验收形态接进本矩阵——见 tasks.md T045。"
+  [SC-009]="US-9 三形态（本地 / Pages / Proton 桌面 apo.exe）均已产出并实测，代码锚点 3 处、用例锚点 0 处。未闭环原因同 FR-027：分发形态的验收是脚本（ui_story_check.ps1 / check_pages_bundle.sh / proton/desktop_smoke.ps1），而本矩阵只承认 *_test.mbt 里的锚点，于是摘白只会把它推成 untested。G10 那半条件已达成（连续 3 提交门禁全绿，台账可查），剩下的走 T045。"
 )
 
 IDS=$(grep -oE '\b(FR|SC)-[0-9]{3}\b' "$SPEC" | sort -u)

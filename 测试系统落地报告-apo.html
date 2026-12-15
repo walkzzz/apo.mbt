@@ -663,6 +663,24 @@
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>审批点不再被能力表挡在前面，这是产品语义上的一次纠正，不是一次优化。仍然没做到的是：高风险判据仍是「文本含『高风险』」的规则式，换种说法的危险意图抓不到；批准只对「已经补齐能力」的任务有效，不会替人排队等 Agent 上线；「批准即重判」用的是规则分解，挂起时那份 LLM 解析不会被记住；本轮也没停掉本机 Ollama 重跑 G10 去实证「US-4 与模型无关」——依据是无模型的引擎用例加上脚本里已删掉的 LLM 门控。</div>
   </section>
+  <section>
+    <h2><span class="n">30</span>指标口径要经得住自己的取证（2026-12-15）</h2>
+    <p>上一轮留了一条边界：「没有停掉本机 Ollama 去实证 US-4 与模型无关」。这一轮先把它验掉——停掉 Ollama 跑 GUI 门禁，得 <strong>14 / 16（跳过 2、失败 0）</strong>，US-4 三条断言在离线状态下全部通过。也就是说，模型在不在只影响 US-1（多步编排闭环）与 US-7（LLM 语义解析）这两条语义解析断言。取证的同时，这次离线记录<strong>把 streak 从 2 打回 1</strong>：旧口径逐行扫尾、遇到「非全绿」即断，于是「模型没开」这个环境状态被当成了质量事件。指标口径经不住自己的取证，就得改口径，而不是把取证删掉。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>离线跑一次，而不是只声明</td><td><code>Stop-Process ollama</code> → <code>--ui-only</code> → 恢复 <code>ollama serve</code></td><td>上一轮的边界写在纸上；写在纸上的边界不会自己消失，只有跑一次才会</td></tr>
+      <tr><td>streak 改成「按提交取最优」</td><td>同一提交只要有一次 <code>via=gate</code> 且零失败零跳过，该提交算绿</td><td>环境降级不该决定摘白条件；同提交的离线记录不加分，也不株连绿记录</td></tr>
+      <tr><td>离线记录仍不算绿</td><td><code>skip&gt;0</code> 的行依旧不计入任何提交的绿</td><td>「跳过≠通过」不能因为口径调整而松掉</td></tr>
+      <tr><td>摘白复核后<strong>不摘</strong></td><td>用临时副本去掉白名单跑 <code>--enforce</code>，得 <code>untested=2</code>、<code>exit 1</code></td><td>条件达成 ≠ 可以摘：摘了把 pending 变成 untested，是把「排期」变成「没人守」</td></tr>
+      <tr><td>白名单理由按实测改写</td><td>写明「G10 那半条件已达成」+「真正缺口是本矩阵只认 <code>*_test.mbt</code>」</td><td>白名单最怕写成永远为真的套话；换成可核对的事实，下一轮才知道该动哪儿</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据：</b>离线 <code>--ui-only</code> → <b>14 / 16</b>（跳过 2、失败 0），台账 <code>{"via":"gate","commit":"6b2bfaa","skip":2,"llm":false}</code>；恢复模型后在线 <code>--ui-only</code> → <b>16 / 16</b> 并打印 <code>连续 3 轮门禁全绿（已达到摘白条件）</code>（台账第 7 条）；摘白反证：临时副本 <code>_build\trace_matrix_nowhite.sh --enforce</code> → FR-027 <code>code=5 test=0</code>、SC-009 <code>code=3 test=0</code>、<code>untested=2</code>、<code>exit 1</code>；全量门禁 G1–G10 十道全绿，245/245、257/257，覆盖率 93.1%。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D36</td><td>一次「模型离线」的诚实记录把 streak 从 2 打回 1，摘白条件随机器网络状况波动</td><td>计数口径逐行扫尾、遇非绿即断，没区分「质量事件」与「环境降级」</td><td>按提交取最优记录计 streak；离线记录不加分也不断链</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>摘白条件（连续 3 个提交门禁全绿）<strong>已经达成并且可查</strong>，但白名单没有摘——不是因为条件没兑现，而是因为摘掉之后 FR-027 / SC-009 会立刻变成「有实现、无验收用例」。真正的卡点换成了理论问题：对齐矩阵只承认 <code>*_test.mbt</code> 里的锚点，而分发类需求的验收天然是脚本（GUI 断言、Pages 打包、桌面 smoke）。下一轮（T045）要做的是把「显式验证器」这种证据形态接进矩阵，并且先回答它会不会变成「写个脚本就算闭环」的捷径。仍在的边界：US-1 / US-7 依旧要模型在线才算数；「按提交取最优」让同提交的离线记录失去了惩罚意义；口径改动只影响本地台账，远端仓库不会因此多出验证能力。</div>
+  </section>
   </section>
 </section>
 </main>

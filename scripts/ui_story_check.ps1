@@ -381,23 +381,29 @@ function Write-GateLedger {
       try { $_ | ConvertFrom-Json } catch { $null }
     } | Where-Object { $_ -ne $null })
   # 只数 via=gate 的尾部连续「零失败 / 零跳过」记录：手动单跑再多，也不等于门禁每次都会跑。
-  # 尾部连续、且「每个提交只算一次」：同一提交重跑不加分。
-  $streak = 0
-  $seen = @{}
-  for ($i = $all.Count - 1; $i -ge 0; $i--) {
-    $e = $all[$i]
-    # 手动记录既不计数也不打断：它不是门禁的执行，不该占位，也不该把前面的连续链切断。
+  # T044：按**提交**取最优记录再数连续——
+  #   之前是逐行扫尾、遇非绿即断，于是一次「模型离线」的诚实记录（skip=2）就把链条切断了：
+  #   环境降级被当成质量事件，摘白条件由机器的网络状​态而不是质量决定（D36）。
+  #   现在：同一提交只要有一次门禁全绿记录，这个提交就算绿；离线记录既不加分也不断链。
+  #   注意仍然要求「零失败零跳过」——离线那次自己不算绿，只是不再株连同提交。
+  $best = @{}   # commit -> 该提交是否出现过门禁全绿记录
+  $order = @()  # 提交首次出现顺序（老 → 新）
+  foreach ($e in $all) {
     if ($e.via -ne 'gate') { continue }
-    $green = ($e.fail -eq 0) -and ($e.skip -eq 0) -and ($e.pass -eq $e.total)
-    if (-not $green) { break }
     $key = if ($e.commit) { $e.commit } else { 'unknown' }
-    if ($seen.ContainsKey($key)) { continue }
-    $seen[$key] = $true
-    $streak++
+    if (-not $best.ContainsKey($key)) { $best[$key] = $false; $order += $key }
+    $green = ($e.fail -eq 0) -and ($e.skip -eq 0) -and ($e.pass -eq $e.total)
+    if ($green) { $best[$key] = $true }
+  }
+  $streak = 0
+  for ($i = $order.Count - 1; $i -ge 0; $i--) {
+    if ($best[$order[$i]]) { $streak++ } else { break }
   }
   $target = 3
-  $stage = if ($streak -ge $target) { '已达到摘白条件，可移除 FR-027 / SC-009 白名单' } else { "摘白需连续 $target 轮门禁全绿" }
-  Write-Host "连续 $streak 轮门禁全绿（$stage）"
+  # T044：达标只是「数值条件」达成；摘不摘还要看用例锚点（trace_matrix 白名单理由里写着卡点）。
+  # 这里不再直接喊「可以移除」——上一版那句话会把人推向一个会让 G8 变红的动作。
+  $stage = if ($streak -ge $target) { "数值条件已达成；能不能摘看 trace_matrix.sh 白名单理由——用例锚点为 0 时摘了会变 untested" } else { "摘白需连续 $target 轮门禁全绿" }
+  Write-Host "连续 $streak 轮门禁全绿——$stage"
   Write-Host "台账：_build\ui-gate-ledger.jsonl（本次第 $($all.Count) 条）"
 }
 
