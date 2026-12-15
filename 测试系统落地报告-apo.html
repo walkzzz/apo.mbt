@@ -799,7 +799,11 @@
       <tr><td>#13</td><td><code>643230d</code></td><td><code>ui_gate</code> 再绿；<b>三个平台的 <code>moon test (CI-safe targets)</code> 全部通过</b>；只剩 coverage（analyze 255 + 86.9%&lt;90%）与 <code>Deploy</code></td></tr>
       <tr><td>#14</td><td><code>ade29c9</code></td><td><code>ui_gate</code> 第三次绿；coverage 的 analyze 步骤已删、告警线改 85（js 口径）；<code>stable_check</code> 收尾时仍排队，<code>pages-deploy</code> 仍红在 <code>Deploy</code></td></tr>
     </table>
-    <div class="callout ok"><b>结论因此改写：</b>不是「没看到远端变绿」，而是——<code>ui_gate</code> <b>连续三次 success</b>（含 build_web + G11 + G10 的 16 条 GUI 断言），三个平台的测试步骤<b>全部通过</b>，覆盖率的口径问题已分开声明。剩下唯一红的是 <code>pages-deploy</code> 的 <code>Deploy</code> 步骤：<code>actions/deploy-pages@v4</code> 要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，这是<b>仓库侧的一次点击</b>，脚本与凭据都改不了，也就<b>不假装能修</b>。</div>
+    <div class="callout ok"><b>结论因此改写：</b>不是「没看到远端变绿」，而是——<code>ui_gate</code> <b>连续五次 success</b>（含 build_web + G11 + G10 的 16 条 GUI 断言），三个平台的测试步骤<b>全部通过</b>，覆盖率的口径问题已分开声明。剩下唯一红的是 <code>pages-deploy</code> 的 <code>Deploy</code> 步骤：<code>actions/deploy-pages@v4</code> 要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，这是<b>仓库侧的一次点击</b>，脚本与凭据都改不了，也就<b>不假装能修</b>。</div>
+    <h3>最后一个坑：会吞掉错误的错误上报器</h3>
+    <p>#15 起 macOS 的 <code>moon test</code> 又红了，而且红得很客气：annotation 里只有一句 <code>Process completed with exit code 1</code>，脚本自己的 <code>::error::</code> <b>一句都没有</b>。查下去发现是我们自己的取证工具坏了——<code>annotate_error</code> 用 <code>tr '\n' '\001'</code> 加 <code>sed 's/\001/%0A/g'</code> 把多行压成一行，而 <b>BSD sed 不认八进制转义</b>。于是 macOS 上任何一次真实失败，都会在「报这个错误」的动作里再失败一次：远端只剩通用退出码，真正的原因被上报通道自己吃掉。Linux 与 Windows 用的是 GNU sed，认识 <code>\001</code>，所以三个平台里只有 macOS 中招。</p>
+    <p>修法有两步。第一步把转义换成 <code>tr</code> + <code>awk</code>（<code>ORS</code> 拼 <code>%0A</code>，两平台语义一致，本机实测输出 <code>::error::演示：第一行%0A第二行 100%25%0A</code>），并加 <code>ERR</code> trap 兜底。第二步发现<b>修完仍只报通用退出码</b>——说明那个失败根本不经过带注解的路径，于是把 step 本身改成留证：<code>bash -x</code> 跑、失败时把 <code>tail -10</code> 的 trace 逐行打成 <code>::error::</code>。</p>
+    <div class="callout"><b>这一步的性质要说清楚：</b>它不是修好，是把<b>未知变成可观测</b>。日志正文对未登录 404、annotation 可读，所以让 trace 自己成为公开证据。下一轮 run 的 annotation 会带上「死在哪条命令」，而不是再猜一次 macOS 缺什么。顺带记一句：一个会吞掉错误的错误上报器，比没有上报器更危险——它让人以为「已经查过了」。这条单独记为 <b>D49</b>，与产品缺陷分开，因为它属于取证工具自身的缺陷。</div>
   </section>
   </section>
 </section>

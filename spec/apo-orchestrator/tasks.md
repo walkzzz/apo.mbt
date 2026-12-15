@@ -284,6 +284,10 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **唯一未解（属用户侧）**：`pages-deploy` 的 `Deploy` 步骤红，`actions/deploy-pages@v4` 要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」。这需要仓库管理员点一下，脚本与凭据都改不了，也就**不假装能修**。
 
+  **再续（#15–#17）**：`ui_gate` 已经连续五次 success，但 macOS 的 `moon test (CI-safe targets)` 从 #15 起又红了，且**只报一句 `Process completed with exit code 1`**——脚本自己的 `::error::` 一句都没出来。查出 D49：`annotate_error` 用 `tr '\n' '\001'` + `sed 's/\001/%0A/g'` 压行，而 **BSD sed 不认八进制转义**，于是 macOS 上任何真实失败都会在「报错误」这一步再挂一次，真正原因被上报通道吞掉（Linux/Windows 是 GNU sed，所以只有 macOS 中招）。修法：转义改 `tr` + `awk`（`ORS` 拼 `%0A`）+ `ERR` trap 兜底。**但修完仍只报通用退出码**，说明该失败不经过带注解的路径，于是把 step 本身改成留证——`bash -x` 跑、失败时把 `tail -10` 的 trace 逐行打成 `::error::`。**这是把未知变成可观测，不是修好**：macOS 到底是哪条命令死的，要等 #17 的 annotation（当时仍在 queued）。
+
+- [ ] T050 定位 macOS 的 `moon test` 为何退出 1（下一轮候选）：现象是 exit 1 且不经过脚本的失败路径，`bash -x` trace 已就位（`d5f1126`），下一轮先读 #17+ 的 annotation；排在最前的嫌疑是 bash 3.2.57（macOS 系统 bash）与 bash 5 的行为差、以及 `moon check --target native` 在 Darwin 上是否会触发 proton 的 prebuild。若确认是 bash 版本差，就在 workflow 里显式 `shell: bash` 并检查 runner 实际用的是哪个 bash（`bash --version` 已写进 notice，可用于排除）。
+
 - [ ] T049 让 native 测试不再被桌面壳拖住（下一轮候选）：`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，于是任何「整模块 native 编译」都要 CEF；且**即使按包排除它，proton 的 prebuild 仍要求 gtk+-3.0/x11**（T048 的根因 C），所以「装 CEF 就够了」是错的判断——CI 上要同时具备 CEF 头文件、gtk+-3.0 与 x11 三套东西。三个方向：① 保持现状（CI 不跑 native，本地 G4 有全套跑全量）；② 把 `desktop/app` 从模块的默认编译面里摘出去（拆子模块/独立 moon.mod），代价是 `desktop-dist` 打包链路要跟着改；③ 给 CI 装 CEF + gtk + x11（体积与许可成本高，且与「核心库不该依赖 GUI 开发库」的方向相反）。取舍必须写进 `TESTING.md` 的「环境缺席表达式」一节，否则下一个人还会把「CI 没跑 native 全量」误读成「native 全绿」。
 
 ---

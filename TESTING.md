@@ -312,7 +312,15 @@ bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow
 
 两者分母不同（js 多 4 个 js-only 包，其代码大量是浏览器/DOM 胶水），**禁止互相引用**：拿 90% 去卡 js 会永久告警，拿 86.9% 去说本机「退步」同样是误读。
 
-**远端演进**：`ui_gate` 连续三次 success（#11 `894dd6b` 首次，1m52s）；三平台 `moon test (CI-safe targets)` 全过（#13 `643230d`）；coverage 按 D48 修正（#14 `ade29c9`）。**唯一未解**：`pages-deploy` 的 `Deploy` 步骤要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧设置，脚本与凭据都改不了。
+**远端演进**：`ui_gate` 连续五次 success（#11 `894dd6b` 首次，1m52s）；三平台 `moon test (CI-safe targets)` 全过（#13 `643230d`）；coverage 按 D48 修正（#14 `ade29c9`）。**唯一未解**：`pages-deploy` 的 `Deploy` 步骤要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧设置，脚本与凭据都改不了。
+
+**再补一条（D49，改进程暴露的问题）**：#15 起 macOS 又红，但只报 `Process completed with exit code 1`。原因是 `annotate_error` 用 `tr '\n' '\001'` + `sed 's/\001/%0A/g'` 把多行压成一行，而 **BSD sed 不认八进制转义**——macOS 上任何真实失败都会在「报错误」这一步再挂一次，把原因吞掉（GNU sed 认识 `\001`，所以只有 macOS 中招）。修法是 `tr` + `awk`（`ORS` 拼 `%0A`）+ `ERR` trap 兜底；**修完仍只报通用退出码**，于是 step 改成 `bash -x` 留 trace、失败时把 `tail -10` 逐行打成 `::error::`。
+
+| # | 症状 | 根因分类 | 处理 | 状态 |
+| --- | --- | --- | --- | --- |
+| D49 | macOS job 的 `moon test` 步骤 exit 1，annotation 里没有我们自己的 `::error::` | 上报通道在 BSD sed 上二次失败，把真实原因吃掉 | 转义改 `tr`+`awk`；加 `ERR` trap；step 用 `bash -x` 留 trace 并逐行转 annotation | 通道已修；**macOS 的具体失败原因仍未拿到**（该失败不经过带注解的路径），等带 trace 的新 run |
+
+这条值得单独记，因为它不是产品缺陷，而是**取证工具自身的缺陷**：一个会吞掉错误的错误上报器，比没有上报器更危险——它让人以为「已经查过了」。
 
 ## 7. 规范漂移迁移说明
 

@@ -1118,6 +1118,29 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 
 第四条边界也就此改写：不是「没看到远端变绿」，而是**「`ui_gate` 连续三次 success；`stable_check` 的三个平台测试步骤全绿；只剩一个需要点一下设置的 Deploy」**。
 
+**再补一段（#15–#17）**：上面那句「三平台全绿」只在 #13 成立。#15 起，**macOS job 又红了**，而且红得古怪——annotation 里只有一句 `Process completed with exit code 1`，脚本自己的 `::error::` 一句都没出来。
+
+| run | 提交 | 结果 | 新增信息 |
+| --- | --- | --- | --- |
+| #15 | `7f91446` | `ui_gate` #8 绿；`stable_check` 只有 macOS 的 `moon test` 红（Linux / Windows 只有 notice） | 红的位置从「coverage」转到「macOS 单点」 |
+| #16 | `3e02c0a` | 同上 | 修了 `annotate_error` 里的 BSD sed 兼容问题，**但 annotation 仍只有通用退出码** |
+| #17 | `d5f1126` | `ui_gate` #10 绿（连续第 5 次）；`stable_check` 收尾时仍 queued | step 改为 `bash -x` + trace 尾部转 `::error::` |
+
+**D49（上报通道自己会吞错误）**：`annotate_error` 原用 `tr '\n' '\001'` + `sed 's/\001/%0A/g'` 把多行压成一行。**BSD sed 不认八进制转义**，于是 macOS 上任何一次真实失败，都会在「报这个错误」的动作里再失败一次——远端只剩通用退出码，真正的原因被上报通道自己吃掉。Linux / Windows 是 GNU sed，认识 `\001`，所以三个平台里只有 macOS 中招。处置：转义改成 `tr` + `awk`（`ORS` 拼 `%0A`），并加 `ERR` trap 兜底，逃出 `fail()` 的失败也打 `rc` / 行号 / 命令行。
+
+**但 D49 修完 macOS 还是只报通用退出码**，说明它的失败不经过任何带注解的路径。于是把 step 本身改成留证：
+
+```bash
+set +e
+bash -x scripts/ci_test_targets.sh > ci-test.log 2>&1
+rc=$?
+[ "$rc" -ne 0 ] && { tail -10 ci-test.log | while IFS= read -r l; do printf '::error::%s\n' "$l"; done; exit "$rc"; }
+```
+
+**这不是修好，是把未知变成可观测**：日志正文对未登录 404、annotation 可读，所以让 trace 自己成为公开证据。下一轮 run 的 annotation 会带上「死在哪条命令」，而不是再猜一次 macOS 缺什么。
+
+**诚实边界（本轮最终版）**：① macOS 的 `moon test (CI-safe targets)` **仍未修好，原因也还没拿到**——只知道它不经过带注解的失败路径；② `#17` 在本次收尾时仍在排队（macOS arm64 runner 的容量问题，官方页面明写会排队），所以「trace 能不能定位」本轮**没有验证**；③ `pages-deploy` 的 `Deploy` 依旧红，属仓库 Settings → Pages 的 Source 设置，用户侧一次点击，脚本改不了。
+
 ---
 ## 逃逸缺陷回写通道（L4 外环）
 
