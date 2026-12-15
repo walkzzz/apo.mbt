@@ -1,47 +1,58 @@
 #!/usr/bin/env bash
-# T048 在「没有 CEF」的环境里跑得动的测试目标（CI 用；本地有 CEF 时可用 --all-targets）。
+# T048 CI 的测试面：在没有 GUI 系统依赖的 runner 上跑得动的那部分，并把跳过写成声明。
 #
-# 为什么需要这份脚本：远端 CI 的红不是一处，是两处，而第二处不是坏，是**依赖图太长**。
-#   `moon test --target all` 会构建模块里的每个包，其中 desktop/app 依赖 proton，
-#   proton 的 native 后端要编 C（`#include "include/capi/cef_browser_capi.h"`），
-#   而 CEF 只在本机（打过 desktop 包）存在。于是同一份代码：本机四目标全绿，
-#   CI 三平台全红——红在「没有 CEF」，不在「代码不对」。
+# 远端 CI 从第 1 次运行起全红，根因不是代码不对，是**这台机器不是那台机器**。
+# 三条都已在本机与公开页面取证（见 spec/apo-orchestrator/quality-log.md 第三十轮）：
 #
-# 判定依据（在本机 WSL Ubuntu 24.04 干净 clone 上逐条实测）：
-#   moon check --target all          ✓ 239 tasks（check 不编 C，不需要 CEF）
-#   moon test  --target js           ✓ 257/257
-#   moon test  --target wasm         ✓ 245/245
-#   moon test  --target wasm-gc      ✓ 245/245
-#   moon test  --target native       ✗ cef_browser_capi.h: No such file or directory
-#   moon test  --target native -p core/engine  ✓ 80/80（按包限定即可绕开 desktop/app）
-#   moon build --target js --release ✓（但必须先 moon update，否则 registry 未初始化）
+#   A. 干净检出没有依赖缓存。`moon build` 不会自己解析依赖图，0.006 秒就失败于
+#      "Failed to resolve the module dependency graph"；`moon check`/`test` 只吃本地
+#      registry 缓存，只有 `moon update` 会真的下载。→ build_web.sh 已补前置。
 #
-# 所以：native 不是不能跑，是不能「整模块」跑。本脚本按包限定，把 desktop/app 排除，
-# 并把被排除的部分**打印出来**——不打印就等于假装全测过。
+#   B. 必然被编译的桌面壳要 CEF。`desktop/app` 是全模块唯一 import
+#      `moonbit-community/proton` 的包，其 native 后端要 `include/capi/cef_browser_capi.h`。
 #
-# 假绿防御：moon 在包名拼错时只打 Warning + `Total tests: 0` 并**返回 0**。
-# 本脚本对每次测试都解析 `Total tests:` 并断言 >0，0 条按失败处理。
+#   C. 更麻烦的一层：**即使 `-p` 排除了 desktop/app，native 目标仍会跑 proton 的 prebuild**。
+#      runner 上的原文：
+#        Package gtk+-3.0 was not found in the pkg-config search path.
+#        Package 'x11' not found
+#        Failed to run prebuild script for module moonbit-community/proton
+#      也就是说「按包限定」绕不过它——只要目标里有 native，proton 的 `build.mbtx` 就要
+#      gtk+-3.0 / x11 的 pkg-config。本机的 WSL 与 Windows 能跑，是因为它们恰好有这些库。
+#
+# 所以本脚本的默认（auto）模式**不跑 native**：不是省事，是那部分在 runner 上要么要 GUI
+# 开发库、要么要 CEF，两者都属于桌面壳。native 的全量覆盖由本机 G4（`--target all`）负责，
+# 这里把「没跑」明确打印出来，避免被读成「全绿」。
+#
+# 用法：
+#   auto                CI 安全集（默认）：四目标 check + js/wasm/wasm-gc 的 debug 与 release
+#   --local-native      再加 native（按包限定）；要求本机已有 gtk/x11 与 CEF
+#   --all-targets       全模块 `--target all`（等价 G4）；要求 CEF
+#   --print-native-pkgs 只导出 native 参测包（供需要的人复用同一份规则）
+#
+# 假绿防御：moon 在包名写错时只打 Warning、报 `Total tests: 0`、**退出码 0**。
+# 所以每次测试都解析 `Total tests:` 并断言 >0 且不低于下限——这条是实测踩出来的。
+#
+# 远端可读性：Actions 日志正文对未登录 404，但 `::error::` annotation 与 step summary
+# 是公开的。所以失败时把 moon 输出的尾巴写进这两处，版本信息写成 `::notice::`。
 set -euo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
 MODE="${1:-auto}"
+NATIVE_FLOOR=240
 case "$MODE" in
-  auto | --all-targets | --print-native-pkgs) ;;
+  auto | --local-native | --all-targets | --print-native-pkgs) ;;
   -h | --help)
-    sed -n '2,26p' "$0"
+    sed -n '2,36p' "$0"
     exit 0
     ;;
   *)
-    echo "✗ 未知参数：$MODE（可用 auto / --all-targets / --print-native-pkgs）" >&2
+    echo "✗ 未知参数：$MODE（可用 auto / --local-native / --all-targets / --print-native-pkgs）" >&2
     exit 2
     ;;
 esac
 
 step() { echo ""; echo "▶ $1"; }
 
-# 依赖未解析时，moon check/test 会以 0.004 秒的 "module was not found in the registry" 失败，
-# 看起来像代码错，其实是 runner 还没有 .mooncakes。这里提前说清楚。
-# （--print-native-pkgs 只读文件系统、不碰 moon，所以不做这个前置检查。）
 ensure_deps() {
   [ -d .mooncakes ] && return 0
   echo "✗ 依赖未解析（没有 .mooncakes）：先执行 moon update（需要访问 https://mooncakes.io）" >&2
@@ -50,12 +61,7 @@ ensure_deps() {
   exit 1
 }
 
-# 把关键输出写进 GitHub 的 step summary 与 annotation。
-# 为什么需要这条通道：Actions 的日志正文（/commit/<sha>/checks/<job>/logs/<n>）对未登录返回 404，
-# 于是「远端为什么红」长期只有嫌疑（D41 就是这么来的）。而 step summary 与 job annotation
-# 都是公开可读的（`<job-annotations>` 区块未登录也能取到，实测）。
-# 所以失败时的原始输出要落到这里，而不是只留在需要登录才看得到的地方。
-# 本地跑没有这些变量，函数自动变成空操作。
+# 失败诊断落到公开可读处（本地跑是空操作）。
 summary_block() {
   [ -n "${GITHUB_STEP_SUMMARY:-}" ] || return 0
   {
@@ -67,8 +73,6 @@ summary_block() {
   } >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 }
 
-# ::error:: 会渲染成 job 页面上的 annotation（公开可读）。
-# 转义规则：`%` → `%25`，换行 → `%0A`。多行上限 10 条 / 64KB，所以只带最后 12 行。
 annotate_error() {
   [ -n "${GITHUB_ACTIONS:-}" ] || return 0
   local msg
@@ -76,72 +80,53 @@ annotate_error() {
   printf '::error::%s：%s\n' "$1" "${msg:0:3000}"
 }
 
-# 运行一次 moon test，解析并断言「真的跑了测试」。
-# 用法：run_tests <最少用例数> <moon test 的其余参数...>
+fail() {  # fail <标题> <正文>
+  summary_block "$1" "$2"
+  annotate_error "$1" "$2"
+  exit 1
+}
+
+# 运行一次 moon test，解析并断言「真的跑了测试」。用法：run_tests <最少用例数> <moon test 参数...>
 run_tests() {
   local floor="$1"
   shift
   local out total failed
   if ! out=$(moon test "$@" 2>&1); then
     echo "$out" | tail -30
-    echo "✗ moon test $* 失败" >&2
-    summary_block "失败：moon test $*（退出码非 0）" "$out"
-    annotate_error "moon test $* 退出码非 0" "$out"
-    return 1
+    fail "失败：moon test $*（退出码非 0）" "$out"
   fi
   total=$(echo "$out" | grep -oE 'Total tests: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
   failed=$(echo "$out" | grep -oE 'failed: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
   if [ -z "${total:-}" ]; then
     echo "$out" | tail -20
-    echo "✗ moon test $* 没有输出 Total tests，判定为没跑到" >&2
-    summary_block "失败：moon test $*（没有 Total tests 输出）" "$out"
-    annotate_error "moon test $* 没有 Total tests 输出" "$out"
-    return 1
+    fail "失败：moon test $*（没有 Total tests 输出）" "$out"
   fi
   if [ "$total" -le 0 ]; then
     echo "$out" | grep -iE 'warning|not found' | head -5 || true
-    echo "✗ moon test $* 跑了 0 条用例（不是通过，是没跑到——包名或过滤器写错了）" >&2
-    summary_block "失败：moon test $*（0 条用例）" "$out"
-    annotate_error "moon test $* 跑了 0 条用例" "$out"
-    return 1
+    fail "失败：moon test $*（0 条用例，等于没跑到）" "$out"
   fi
   if [ "$total" -lt "$floor" ]; then
     echo "$out" | grep -iE 'warning' | head -5 || true
-    echo "✗ moon test $* 只跑了 $total 条，低于下限 $floor（疑似漏包）" >&2
-    return 1
+    fail "失败：moon test $*（只跑 $total 条，低于下限 $floor）" "$out"
   fi
   if [ "${failed:-0}" -gt 0 ]; then
     echo "$out" | grep -E '^\[.*failed|FAILED' | head -10 || true
-    echo "✗ moon test $* 有 $failed 条失败" >&2
-    summary_block "失败：moon test $*（$failed 条用例失败）" "$out"
-    annotate_error "moon test $* 有 $failed 条失败" "$out"
-    return 1
+    fail "失败：moon test $*（$failed 条用例失败）" "$out"
   fi
   echo "  ✓ $total/$total（moon test $*）"
 }
 
-# 包列表：排除 .mooncakes / _build / .repos（依赖 clone 缓存）/ desktop（依赖 proton→CEF），
-# 再按 moon.pkg 里的 `supported_targets` 声明过滤掉 native 下不参与的包。
-#
-# 为什么必须读声明：`moon test --target native -p <js-only 包>` 不是「跳过」，是**整条命令失败**——
-#   Selected package(s) do not support target backend 'native': walkzzz/apo/cmd/main ([js]) …
-# 于是「列白名单」这个做法本身会随包增多而变红。这里按声明自动推导，加包不用改脚本。
-# 只匹配行首声明，避免被注释里的字样（如有包注释写着 "native/wasm 检查时整包跳过"）误导。
-#
-# 用 `xargs dirname` 而不是 `find -printf`：后者在 macOS runner 上不存在，
-# 而 CI 矩阵里就有 macos——同一个脚本要在三平台跑得通，这是硬约束。
+# 包列表：用 `git ls-files` 而不是 `find`。
+# 两个理由：① BSD find（macOS）不支持 `-not`，此前在 macOS 上整个列表为空、脚本按设计
+# exit 1，成了远端 2 个红 job 之一；② 包列表的语义本来就是「仓库里的包」，git 索引最准，
+# 天然不含 .mooncakes / .repos / _build。
+# 再按 moon.pkg 里的 `supported_targets` 过滤掉 native 下不参与的包（4 个 js-only）。
 pkgs_for_native() {
-  find . -name moon.pkg \
-    ! -path './.mooncakes/*' \
-    ! -path './.repos/*' \
-    ! -path './_build/*' \
-    ! -path './desktop/*' \
-    ! -path './node_modules/*' \
-    -print 2>/dev/null \
-    | xargs -n1 dirname \
-    | sed 's#^\./##' \
+  git ls-files '*/moon.pkg' 'moon.pkg' 2>/dev/null \
+    | sed 's#/moon\.pkg$##; s#^moon\.pkg$#.#' \
     | sort -u \
     | while IFS= read -r p; do
+        case "$p" in desktop/*) continue ;; esac
         f="$p/moon.pkg"
         [ "$p" = "." ] && f="moon.pkg"
         decl=$(grep -E '^[[:space:]]*supported_targets[[:space:]]*=' "$f" 2>/dev/null | head -1 || true)
@@ -152,19 +137,12 @@ pkgs_for_native() {
       done
 }
 
-# 被排除的包（打印出来，避免「没跑」被误读成「跑过了」）。
 skipped_pkgs() {
-  find . -name moon.pkg \
-    ! -path './.mooncakes/*' \
-    ! -path './.repos/*' \
-    ! -path './_build/*' \
-    ! -path './node_modules/*' \
-    -print 2>/dev/null \
-    | xargs -n1 dirname \
-    | sed 's#^\./##' \
+  git ls-files '*/moon.pkg' 'moon.pkg' 2>/dev/null \
+    | sed 's#/moon\.pkg$##; s#^moon\.pkg$#.#' \
     | sort -u \
     | while IFS= read -r p; do
-        case "$p" in desktop/*) printf '%s (CEF)\n' "$p"; continue ;; esac
+        case "$p" in desktop/*) printf '%s (CEF/gtk)\n' "$p"; continue ;; esac
         f="$p/moon.pkg"
         [ "$p" = "." ] && f="moon.pkg"
         decl=$(grep -E '^[[:space:]]*supported_targets[[:space:]]*=' "$f" 2>/dev/null | head -1 || true)
@@ -175,8 +153,7 @@ skipped_pkgs() {
 }
 
 if [ "$MODE" = "--print-native-pkgs" ]; then
-  # 给 workflow 复用同一份包筛选规则（覆盖率 job 要用它，但不需要跑测试）。
-  # 规则只写一次，避免「脚本里排除了 desktop，workflow 里忘了排除」这种分叉。
+  # 规则只写一次：workflow 里需要包列表的地方都从这里取，避免两处各写一份后分叉。
   pkgs_for_native | tr '\n' ' '
   echo ""
   exit 0
@@ -184,8 +161,7 @@ fi
 
 if [ "$MODE" = "--all-targets" ]; then
   ensure_deps
-  # 本机（有 CEF）：全模块四目标，和 quality_gate.sh 的 G4 一致。
-  step "全模块四目标测试（--all-targets：要求本机已有 CEF）"
+  step "全模块四目标测试（--all-targets：要求本机已有 CEF 与 gtk/x11）"
   run_tests 245 --target all
   step "全模块四目标发布态测试"
   run_tests 245 --target all --release
@@ -196,8 +172,8 @@ fi
 
 ensure_deps
 
-# 先把「远端用的到底是哪个 moon、什么系统、哪个 bash」写进 summary 与 notice：
-# 版本差曾是本轮的头号嫌疑，而它本该是开局就能读到的事实，不该靠猜。
+# 开局就把「远端用的是哪个 moon、什么系统、哪个 bash」写成公开可读的事实。
+# 版本差曾是头号嫌疑，而它本该一开始就有答案，不该靠猜。
 ENV_TEXT="$(moon version --all 2>&1 | head -4; uname -srm 2>/dev/null; echo "bash ${BASH_VERSION}")"
 summary_block "环境" "$ENV_TEXT"
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
@@ -205,18 +181,16 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then
 fi
 echo "  moon: $(moon version 2>&1 | head -1)"
 
-step "静态检查（四目标；check 不编 C，不需要 CEF）"
+step "静态检查（四目标；check 不编 C，不需要 CEF / gtk）"
 for tgt in native js wasm wasm-gc; do
   if ! out=$(moon check --target "$tgt" --deny-warn 2>&1); then
     echo "$out" | tail -25
-    summary_block "失败：moon check --target $tgt --deny-warn" "$out"
-    annotate_error "moon check --target $tgt 失败" "$out"
-    exit 1
+    fail "失败：moon check --target $tgt --deny-warn" "$out"
   fi
 done
 echo "  ✓ 四目标 check 通过（--deny-warn）"
 
-step "测试（js / wasm / wasm-gc；不需要 CEF）"
+step "测试（js / wasm / wasm-gc；不需要 CEF / gtk）"
 run_tests 250 --target js
 run_tests 240 --target wasm
 run_tests 240 --target wasm-gc
@@ -226,25 +200,28 @@ run_tests 250 --target js --release
 run_tests 240 --target wasm --release
 run_tests 240 --target wasm-gc --release
 
-PKGS=$(pkgs_for_native | tr '\n' ' ')
-if [ -z "${PKGS// /}" ]; then
-  echo "✗ 没找到任何 native 包（moon.pkg 缺失？）" >&2
-  exit 1
+if [ "$MODE" = "--local-native" ]; then
+  PKGS=$(pkgs_for_native | tr '\n' ' ')
+  if [ -z "${PKGS// /}" ]; then
+    fail "失败：没找到任何 native 包（git ls-files 为空？）" "$(git ls-files '*/moon.pkg' 'moon.pkg' | head -20)"
+  fi
+  step "测试（native，按包限定）"
+  echo "  参测包：$(pkgs_for_native | wc -l | tr -d ' ') 个"
+  echo "  已排除：$(skipped_pkgs | tr '\n' ' ')"
+  # shellcheck disable=SC2086
+  run_tests "$NATIVE_FLOOR" --target native -p $PKGS
+  step "发布态测试（native，同样按包限定）"
+  # shellcheck disable=SC2086
+  run_tests "$NATIVE_FLOOR" --target native --release -p $PKGS
+  echo ""
+  echo "✓ 含 native 的全部目标通过（已排除 desktop/app 与 js-only 包）"
+  exit 0
 fi
-PKG_COUNT=$(pkgs_for_native | wc -l | tr -d ' ')
-
-step "测试（native，按包限定：排除 desktop/app 与 js-only 包）"
-echo "  参测包：$PKG_COUNT 个"
-echo "  已排除：$(skipped_pkgs | tr '\n' ' ')"
-# shellcheck disable=SC2086 # 需要按空格拆成多个 -p 参数
-run_tests 240 --target native -p $PKGS
-
-step "发布态测试（native，同样按包限定）"
-# shellcheck disable=SC2086
-run_tests 240 --target native --release -p $PKGS
 
 echo ""
 echo "判定：CI 可判定项全部成立"
-echo "- 未覆盖：desktop/app 的 native 编译（proton 的 C FFI 要 CEF 头文件，runner 上没有）。"
-echo "  它由本地 G4（有 CEF 的机器）与 G11（桌面打包产物）覆盖，CI 不假装覆盖它。"
-echo "- 该包目前 0 条用例；排除它不减用例数，只减「能不能编」。"
+echo "- **未跑 native**，两个理由都在 runner 上实测过：① desktop/app 依赖 proton 的 C FFI，要 CEF 头文件；"
+echo "  ② 即使按包排除 desktop/app，native 目标仍会执行 proton 的 prebuild（pkg-config gtk+-3.0 x11）。"
+echo "  两者都属于桌面壳。native 的全量覆盖由本机 G4 负责（bash scripts/quality_gate.sh），"
+echo "  需要在这里跑就加 --local-native（要求 gtk/x11 与 CEF）。"
+echo "- 所以本命令的绿含义是「CI 能判定的都成立」，不是「四目标全绿」。"

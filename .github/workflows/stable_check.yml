@@ -101,13 +101,15 @@ jobs:
         run: |
           moon update
 
-      # T048：`moon test --enable-coverage` 默认 native。它会编译整个模块，
-      # 于是连带编译 desktop/app → 缺 CEF → 这个 job 也一直是红的。
-      # 用脚本导出的同一份包列表（排除 desktop/app 与 js-only 包）限定范围；
-      # 包规则只写在 ci_test_targets.sh 一处，workflow 不重复一份。
+      # T048：原来这里是裸的 `moon test --enable-coverage`，默认 native。native 目标会
+      # 触发 `moonbit-community/proton` 的 prebuild（pkg-config gtk+-3.0 x11），runner 上
+      # 没有这些库，于是这个 job 一直红（annotation 原文：Failed to run prebuild script
+      # for module moonbit-community/proton）。改成 js 目标：同样的用例集合（257 条，
+      # 比 native 多 12 条 js-only 包），不碰 C / GUI 依赖。
+      # 本机 G7 仍用 native（有 CEF 与 gtk），两份覆盖率口径的差异记在 TESTING.md §5。
       - name: moon test --enable-coverage
         run: |
-          moon test --enable-coverage -p $(bash scripts/ci_test_targets.sh --print-native-pkgs)
+          moon test --enable-coverage --target js
 
       # report summary 紧邻采集步骤，确保基于新鲜 trace 输出（与本地 G7 同源）。
       # 2026-12-07 对照实验：collect→report 与 collect→analyze→report 均得
