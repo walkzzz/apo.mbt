@@ -585,7 +585,7 @@
       <tr><td>测试</td><td>js <b>254/254</b>、native / wasm / wasm-gc <b>242/242</b>，release 同绿（本轮只动版本库与流程）</td></tr>
       <tr><td>门禁</td><td>G1–G9 全绿，覆盖率 <b>93.0%</b></td></tr>
     </table>
-    <div class="callout"><b>这一轮之后的真实状态：</b>「改了什么」现在可以被 <code>git diff</code> 回答，提交前会被 fmt 与零告警两道挡住。仍然没做的是：没有远端仓库（基线只在本地 <code>main</code>），钩子里的检查只覆盖快门槛，四目标测试/覆盖率/release 依旧靠 <code>quality_gate.sh</code> 与 CI 自觉执行。</div>
+    <div class="callout"><b>这一轮之后的真实状态：</b>「改了什么」现在可以被 <code>git diff</code> 回答，提交前会被 fmt 与零告警两道挡住。基线随后已推到 <code>github.com/walkzzz/apo.mbt</code>（<code>origin/main</code> 与本地 <code>c7991a7</code> 一致，首次推送的是空仓）。仍然没做的是：远端 CI / Pages 是否按预期跑绿没有验证（本轮绿灯全部来自本地 <code>quality_gate.sh</code>），钩子里的检查只覆盖快门槛，四目标测试/覆盖率/release 依旧靠门禁脚本与 CI 自觉执行。</div>
   </section>
 </main>
 <footer>

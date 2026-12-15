@@ -747,7 +747,7 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 
 1. 钩子只保证「格式化 + native 零告警」；四目标测试、覆盖率、release、G8/G9 矩阵都不在其中——这些靠 `quality_gate.sh` 与 CI。
 2. `--no-verify` 永远能绕过。钩子拦的是疏忽，不是故意。
-3. 本轮没有远端：基线只在本地 `main`，没有 push（也还没有远端仓库）。
+3. 基线随后已推送到 `github.com/walkzzz/apo.mbt`（`origin/main` == `c7991a7`，首次推送的是空仓）；但远端 CI / Pages 是否按预期跑绿没有验证，本轮的绿灯全部来自本地 `quality_gate.sh`。
 4. 覆盖率与用例数本轮未变，因为改的是版本库与流程，不是产品代码。
 
 **门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt、G2 native `--deny-warn`、G3 四目标 check、G4 `test --target all` 242/242（js 254/254）、G5 release 同绿、G6 `moon info`、G7 覆盖率 93.0%、G8 / G9 矩阵 enforce 均 exit 0；另有 pre-commit 正反两向实测。
