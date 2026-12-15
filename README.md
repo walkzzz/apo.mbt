@@ -184,6 +184,7 @@ bash scripts/quality_gate.sh --ui-only     # 只跑 G10 GUI 验收（约 4 分�
 UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，但不计入摘白 streak）
 bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约（FR-027 / SC-009）
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
+bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 ```
 
 **GUI 逐故事验收（T034 / T041 / T042）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，
@@ -279,3 +280,10 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   高风险那条（US-4）自 T043 起不再依赖模型：判定先于能力匹配，缺口下也先挂起问人，
   所以它不再随模型上下线而跳过。
 - **持久化按 app 隔离**：dev 与打包应用的 profile 是两份，互不干扰。
+- **远端 CI 从第 1 次运行起就是红的，这一条直到 T047 才被发现**：`pages-deploy`、`stable_check`、
+  `ui_gate` 三个 workflow 8/8、8/8、1/1 全是 failure；已定位到步骤——分发链与界面链都挂在
+  `build web bundle`（`scripts/build_web.sh`），`stable_check` 挂在 `moon test (four targets)` 与
+  `moon test --enable-coverage`，而 `moon check` 是过的，三个平台表现一致。**原因文本还没拿到**
+  （日志正文要登录），所以这只是「红在哪一步」，不是「为什么红」；本轮已补
+  `scripts/ci_status.sh` 让这件事随时可查（`bash scripts/ci_status.sh --steps`），修根因留在 T048。
+  换句话说：**本文件里的所有「全绿 / 245 通过 / 93.1%」都只在本机成立**，别当成 CI 结论引用。

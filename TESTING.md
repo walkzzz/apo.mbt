@@ -141,6 +141,16 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 
 `check_distribution.sh` 的三态（`any` 默认 / `absent` / `present`）与 `DIST_EXE_PATH` 覆盖不是为了配置灵活，而是为了**让「缺席」这条分支可被测**：否则「没产物时仍然通过」这件事永远只能靠读代码相信。取证见 §6.8。
 
+**远端状态核查（T047，`scripts/ci_status.sh`）**：本地门禁回答「这台机器上成立吗」，不回答「远端跑成什么样」。`gh` 失效后这件事长期空白，现在用一条零凭据的命令补上——公共仓库的 Actions 页面内嵌运行结论，job 页面还带步骤级结论：
+
+```bash
+bash scripts/ci_status.sh --steps            # 每个 workflow 最近 3 次结论 + 最新一次的失败步骤
+bash scripts/ci_status.sh --expect-sha 214b4fa   # 某个提交在远端是什么结论
+bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow 非 success 即 exit 1
+```
+
+退出码三档，不要合并：`0` 全绿；`1` 有非绿；`2` 读不到（网络 / 私有仓库 / 页面结构变了）。**「读不到」既不是绿也不是红**——把它算成 1 会让人以为发现了红，算成 0 就是假绿。它不进门禁：门禁依赖外网的话，断网就等于门禁失灵。
+
 
 ## 6. 反馈闭环：缺陷 → 回归用例 → 门禁
 
@@ -238,6 +248,27 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | D40 | G11 的「条件检缺席」与本机「条件检已校验」在输出上只差一个 `-`/`✓`，CI 无法据此判定「缺席是否被预期」 | 证据可判定性不足（人读得懂，机器读不出） | 加 `DIST_ARTIFACT_EXPECT`（`any`/`absent`/`present`）与固定输出 `EVIDENCE: cond=verified\|expected-absent\|skipped`；CI 步骤断言只接受前两者 | 五态实测：`verified` / `expected-absent` / `skipped` / `present+缺席→exit 1` / 非法值 `→exit 1` |
 
 **为什么 D39 值得单列**：它和 D36 是同一类病的两面。D36 是「诚实记录被指标误伤」，D39 是「诚实记录被指标放行」——前者的错是断链，后者的错是**没有上限的宽容**。跳过本身不是错，能跳多少条却没个数才是。
+
+### 6.9 第二十九轮：远端从来没有绿过（2026-12-15）
+
+去问「远端跑成什么样」，得到的不是一个失败的步骤，而是一条长期的空白：
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| D41 | `pages-deploy`、`stable_check`、`ui_gate` 三个 workflow **从第 1 次运行起全红**（8/8、8/8、1/1），项目侧连续二十四轮本机全绿、无人知情；报告里的「38 条全闭环」被读成「远端也过了」 | 观测缺失（不是实现缺陷）：本地门禁全绿 → 默认远端一致；`gh` token 失效后没有任何替代核对手段，于是「没法核」被当成「应该没问题」 | 新增 `scripts/ci_status.sh`：零凭据读公开的 Actions 页面，结论落到**步骤级**，退出码分 `0/1/2` 三档；把「远端状态」列进每轮质量日志的状态向量 | `_build/ci-status.log`、`_build/ci-status-steps.log` |
+
+失败步骤（第 8 次运行，提交 `214b4fa`）：
+
+| workflow | job | 失败步骤 |
+| --- | --- | --- |
+| pages-deploy | build js bundle | step 4 `Build web bundle (single source with local)` |
+| stable_check | check（ubuntu / macos / windows 三个） | `moon test (four targets)` |
+| stable_check | coverage | `moon test --enable-coverage` |
+| ui_gate | distribution + ui-stories | step 4 `build web bundle`（两平台同时） |
+
+**共同的形状**：`moon check` 过、`moon test` 与 `moon build` 挂，三个平台一致——像工具链/构建前提的问题，不像平台依赖。头号嫌疑是 CI 用 `setup-moonbit@latest`（比本地的 `0.1.20261126` 新约三周）。但**这是嫌疑不是结论**：原因文本要登录才读得到（`/commit/<sha>/checks/<job>/logs/<n>` 对未登录返回 404），已请求用户接管 `gh auth login`，用户选择跳过，因此 T048 把它留到下一轮。
+
+**为什么这条比一个功能缺陷更严重**：功能缺陷最多少一个能力，观测缺失会让**所有**结论失去前提。远端红了 8 次没人知道，说明「门禁全绿」这句话此前一直有一个没写出来的定语——「在我这台机器上」。
 
 ## 7. 规范漂移迁移说明
 

@@ -719,6 +719,30 @@
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>门禁不再只有一台机器能跑，但<strong>「远端绿」还没有证据</strong>——<code>ui_gate.yml</code> 只是入库了，<code>gh</code> token 401、匿名 API 403，本轮能证明的只有「同一条命令在本机能跑通」。仍在的边界：G10 首次在 windows-latest 上跑，Edge 版本与首屏挂载窗口都可能让它和本地不一样，真红了要先分辨「脚本假设」与「环境差异」；<code>DIST_ARTIFACT_EXPECT=absent</code> 让桌面链在 CI 只验「可重建的配料齐」，真打过包仍只有本地那条 exe 能证明；<code>-MaxSkip 2</code> 的「2」是照着 US-7 两条定的常量，再加一条依赖模型的断言就得跟着改，否则预算会悄悄变成「允许漏验」；跳过预算只管数量不管原因，<code>Skip-Story</code> 的理由还是人写的字。</div>
   </section>
+  <section>
+    <h2><span class="n">33</span>远端从来没有绿过（2026-12-15）</h2>
+    <p>上一轮把 G10/G11 搬进 CI，等于向「远端也会跑」迈了一步。这一轮去问一个更笨的问题：<strong>远端到底跑成什么样？</strong>答案不是「某个步骤失败了」，而是<strong>三个 workflow 从第 1 次运行起全红，一次成功都没有</strong>。而项目在这之前连续二十四轮本机全绿，<code>gh</code> token 失效后没人再去看过——「没法核」就这样被当成了「应该没问题」。</p>
+    <table>
+      <tr><th>workflow</th><th>运行结论</th><th>失败步骤（第 8 次运行，<code>214b4fa</code>）</th></tr>
+      <tr><td><code>pages-deploy</code></td><td>8/8 全红</td><td>step 4 <code>Build web bundle (single source with local)</code></td></tr>
+      <tr><td><code>stable_check</code></td><td>8/8 全红</td><td>三平台 check job 的 <code>moon test (four targets)</code>；coverage job 的 <code>moon test --enable-coverage</code></td></tr>
+      <tr><td><code>ui_gate</code></td><td>1/1 全红</td><td>两个 job 都在 step 4 <code>build web bundle</code>（ubuntu 与 windows 同时）</td></tr>
+    </table>
+    <p>共同的形状是：<code>moon check</code> 过、<code>moon test</code> 与 <code>moon build</code> 挂，三个平台表现一致——像工具链或构建前提的问题，不像平台依赖。头号嫌疑是 CI 用 <code>setup-moonbit@latest</code>（比本地的 <code>0.1.20261126</code> 新约三周）。但这只是嫌疑：原因文本要登录才读得到。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>不先修凭据</td><td>走公开通道：Actions 页面内嵌的运行结论 + job 页面的 <code>&lt;check-step&gt;</code> 步骤节点</td><td>目标是「能核」，不是「能登录」；凭据只是手段之一</td></tr>
+      <tr><td>结论落到步骤级</td><td><code>--steps</code> 抓 run → job → step 三级结论</td><td>只说「某个 workflow 红」帮助有限；能说到「红在哪一步」才有下一步</td></tr>
+      <tr><td>退出码分三档</td><td><code>0</code> 绿 / <code>1</code> 非绿 / <code>2</code> 读不到</td><td>「读不到」算成 1 会让人以为发现了红，算成 0 就是假绿——这正是本项目反复栽的坑</td></tr>
+      <tr><td>不塞进门禁</td><td><code>ci_status.sh</code> 只在需要时单跑</td><td>门禁依赖外网的话，断网就等于门禁失灵；观测与阻断要分开</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据：</b><code>bash scripts/ci_status.sh --limit 2 --steps</code> 一条命令、零凭据，输出三个 workflow 的最近结论与失败步骤名（日志正文 <code>/commit/&lt;sha&gt;/checks/&lt;job&gt;/logs/&lt;n&gt;</code> 对未登录返回 404，这一步卡在 <code>gh auth login</code>）。顺带修掉脚本自身一个 bug：<code>origin</code> 是 SSH 形态，非贪婪正则把 <code>.git</code> 吞进了 repo 名，三个 workflow 全报 404——<strong>它当时报的是「证据不足」而不是「红」</strong>，退出码 2 这个设计第一次就派上了用场。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D41</td><td>三个 workflow 从 run 1 起全红，项目二十四轮不知情；「38 条全闭环」被读成「远端也过了」</td><td>观测缺失（不是实现缺陷）：本地全绿 → 默认远端一致；<code>gh</code> 失效后没有替代核对手段</td><td>新增 <code>scripts/ci_status.sh</code>（零凭据、步骤级、三档退出码）；「远端状态」进每轮状态向量；T048 修根因</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>「远端绿」不再是空白，而是<strong>已知的红</strong>——这比不知道强，但它仍然是红的。<strong>只到步骤级</strong>：为什么红没有结论，最多能说「CI 的 moon 比本地新约三周，且 check 过、test/build 挂」。<code>ci_status.sh</code> 依赖 GitHub 页面结构（上游改版就读不到，故留退出码 2）、只适用公共仓库；它不进门禁，所以它绿不绿不会阻断任何东西。本轮所有 245/245、93.1%、38/38 依旧只在本机成立——<strong>它们不是假话，但不能再被当 CI 结论引用</strong>。</div>
+  </section>
   </section>
 </section>
 </main>

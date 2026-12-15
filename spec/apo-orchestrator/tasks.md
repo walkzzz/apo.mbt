@@ -241,7 +241,13 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **诚实边界**：CI 侧的两个 job 只证明「在 runner 上按同一条命令跑得通」——本轮没有 GitHub Actions 的执行日志（`gh` token 401、匿名 API 403），所以「远端绿」是**待验证**而非已证；G10 在 windows-latest 上首次真跑可能因 Edge 版本或首屏 20 秒挂载窗口而不同，那属于要读远端日志才能定的账；`DIST_ARTIFACT_EXPECT=absent` 让桌面链在 CI 只验「可重建的配料齐」，真正打过包这件事仍然只有本地那条 exe 能证明；`-MaxSkip 2` 的「2」是照着 US-7 两条定的常量，将来若再加一条依赖模型的断言，这个数必须跟着改，否则预算会悄悄变成「允许漏验」。
 
-- [ ] T047 让远端 CI 的结论变成可引用的事实（下一轮）：`ui_gate.yml` 已入库，但「它在 GitHub 上跑没跑通」目前无从核实——`gh` token 401、匿名 API 403，本地只能替它把命令跑一遍。要做：① 恢复 `gh auth login` 后先读 `stable_check.yml` 与 `ui_gate.yml` 的最近运行，把「远端到底红在哪一道」写成质量日志的一条事实；② 若 windows-latest 的 G10 因 Edge 版本或首屏挂载窗口而红，用远端日志定位是脚本假设还是环境差异，别先改断言；③ 把两处 workflow 的执行结果链接写进报告与 README，让「38 条全闭环」这句话第一次带上远端出处。
+- [x] T047 让远端 CI 的结论变成可引用的事实：`gh` token 失效（401）、匿名 `api.github.com` 被拦（403），所以「远端绿不绿」一直是空白——**既没被证实，也没被证伪**，报告里「38 条全闭环」只覆盖本机。本轮不去修凭据，而是发现了一条不需要任何凭据的通道：公共仓库的 Actions 页面是公开的，页面内嵌 `react-app.embeddedData` 的 JSON 给出每个 workflow 的运行结论，job 页面的 `<check-step data-name data-number data-conclusion>` 给出**步骤级**结论。据此新增 `scripts/ci_status.sh`：`--workflow` 选、`--limit` 看几次、`--steps` 定位到步骤、`--expect-sha` 核某个提交、`--require-green` 供流水线用；退出码刻意分三档——`0` 全绿 / `1` 有非绿 / `2` 读不到（「读不到」既不是绿也不是红，不能混进 1）。
+
+  第二十九轮取证（`bash scripts/ci_status.sh --limit 2 --steps`，`_build/ci-status-steps.log`）：**三个 workflow 从第 1 次运行起就全是 failure**，一次成功都没有。`pages-deploy` #8 → step 4 `Build web bundle (single source with local)`；`stable_check` #8 → 三个平台 check job 的 `moon test (four targets)` + coverage job 的 `moon test --enable-coverage`；`ui_gate` #1 → 两个 job 都在 step 4 `build web bundle`（ubuntu 与 windows 同时红）。而同一份代码在本机跑了二十四轮全绿。
+
+  **诚实边界**：① 本轮只到**步骤级**——失败原因文本仍未读到，因为日志正文（`/commit/<sha>/checks/<job>/logs/<n>`）对未登录用户 404，这一步需要 `gh auth login`，已请求用户接管而用户选择跳过；② 因此「为什么红」目前只有**嫌疑**没有结论：CI 用 `setup-moonbit@latest`（比本地 `0.1.20261126` 新约三周），`moon check` 能过而 `moon test`/`moon build` 挂，版本差是头号嫌疑但未验证；③ `ci_status.sh` 依赖 GitHub 页面结构（`react-app.embeddedData` 与 `<check-step>`），上游改版会让它读不到——所以它把「读不到」单独做成退出码 2，而不是降级成绿或红；④ 它靠公开页面，**只适用于公共仓库**，私有仓库上必然退出码 2。
+
+- [ ] T048 把远端为什么红定位到根因并修掉（下一轮）：现有证据只到步骤名（`moon test (four targets)` / `moon test --enable-coverage` / `build web bundle`），原因文本要 `gh auth login` 之后用 `gh run view --log-failed` 取。三条待分辨的假设：① **工具链版本差**——CI 装 `latest`、本地 `0.1.20261126`，若新版对某处 codegen 更严格，`moon check` 仍会过而 `moon test` 挂（最可能，且可用「本地临时装 latest 复现」验证，不必动现有工具链）；② **测试运行期差异**——同一份断言在 runner 上是真的失败（如随机序列、浮点、超时），那就不是环境问题而是产品问题；③ **`build_web.sh` 的隐含前提**——它假设 `.mooncakes/` 已预热（本地一直在），CI 上若依赖未就绪，`moon build` 会红，修法是在脚本里补 `moon update` 或显式声明前置。修完必须让 `bash scripts/ci_status.sh --require-green` 真绿，否则「远端绿」这句话还是不成立。
 
 ---
 
