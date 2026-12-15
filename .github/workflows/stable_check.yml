@@ -119,9 +119,14 @@ jobs:
           moon coverage report -f summary > coverage-summary.txt
           cat coverage-summary.txt
 
-      - name: coverage threshold (align with local G7)
+      # 告警线 85 而不是 90：这是**另一个口径**。js 目标把 4 个 js-only 包（shell/ui、
+      # shell/app、shell/js、cmd/main）也纳入统计，分母从 native 的 2657 涨到 2766，
+      # 而那部分大量是浏览器/DOM 胶水，单测覆盖不到。实测 2404/2766 = 86.9%。
+      # 90% 是本机 native 口径（93.1%）的线，直接搬到 js 口径上必然误报——
+      # 两个数字不可互相引用，TESTING.md §5 写明了这一点。
+      - name: coverage threshold (js 口径基线 86.9%)
         env:
-          COV_WARN_THRESHOLD: "90"
+          COV_WARN_THRESHOLD: "85"
           COV_ENFORCE: "0"
         run: |
           LINE=$(grep -E '^Total:' coverage-summary.txt | tail -1)
@@ -131,7 +136,7 @@ jobs:
             exit 1
           fi
           PCT=$(awk -F/ '{ printf "%.1f", $1 * 100 / $2; exit }' <<< "$FRAC")
-          echo "覆盖率 ${PCT}%，告警线 ${COV_WARN_THRESHOLD}%"
+          echo "覆盖率 ${PCT}%（js 口径），告警线 ${COV_WARN_THRESHOLD}%"
           if awk "BEGIN { exit !($PCT < $COV_WARN_THRESHOLD) }"; then
             echo "::warning::覆盖率 ${PCT}% 低于告警线 ${COV_WARN_THRESHOLD}%"
             if [ "$COV_ENFORCE" = "1" ]; then
@@ -142,15 +147,17 @@ jobs:
             echo "覆盖率 ${PCT}% ≥ 告警线 ${COV_WARN_THRESHOLD}% ✓"
           fi
 
-      - name: moon coverage analyze
+      # T048：`moon coverage analyze` 只认 native 的覆盖率运行时（js trace 下它直接报
+      # `error: no coverage runtime data`，退出码 255——这就是它一直在红的原因）。
+      # 未覆盖行清单改由本机 G7 产出（`_build/coverage-uncovered.log`，native 口径）；
+      # 这里不再假装能算，而是把这件事写成一条 notice。
+      - name: uncovered lines (native-only, see local G7)
         run: |
-          moon coverage analyze > uncovered.log
-          cat uncovered.log
+          echo "::notice::moon coverage analyze 只支持 native trace；js 口径的未覆盖清单由本机 G7 产出"
 
       - name: upload coverage artifacts
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
           path: |
-            uncovered.log
             coverage-summary.txt
