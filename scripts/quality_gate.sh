@@ -4,22 +4,26 @@
 # 用法：bash scripts/quality_gate.sh [--fast] [--no-coverage]
 #   --fast        只跑 native check + native test（提交前快速自检）
 #   --no-coverage 跳过覆盖率分析（默认执行）
+#   --ui-only     只跑 G10 GUI 验收门禁（UI_GATE 自动置 1）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 FAST=0
 NO_COV=0
+UI_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --fast) FAST=1 ;;
     --no-coverage) NO_COV=1 ;;
+    --ui-only) UI_ONLY=1 ;;
     *) echo "未知参数: $arg" >&2; exit 2 ;;
   esac
 done
 
 pass() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; exit 1; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
 step() { printf '\n\033[1m▶ %s\033[0m\n' "$1"; }
 
 # Windows 上连续构建残留文件锁有两种表现：
@@ -42,6 +46,60 @@ run_retry() {
   done
   return 1
 }
+
+# G10 单独成函数：既能在流水线末尾跑，也能被 --ui-only 单独调用。
+gate_ui() {
+  step "G10 GUI 验收门禁（无人值守：ui_story_check.ps1 -Bootstrap -All）"
+  # FR-027 / SC-009 的取证形态一直是缺的：GUI 断言以前要人先起静态服务与带调试端口的浏览器，
+  # 于是只能挂白名单。T041 把这两步收进脚本（-Bootstrap 只起缺的那个、-Teardown 收场），
+  # 现在它可以像别的门禁一样被机器跑。
+  #
+  # 默认不跑：一次约 4 分钟，且需要本机有浏览器 + python + 本地模型。UI_GATE=1 启用。
+  # 跑出红默认只告警——L4 的规矩是「先告警再阻断」，UI_GATE_ENFORCE=1 才让本轮失败。
+  if [ "${UI_GATE:-0}" != "1" ]; then
+    echo "  - 未启用（UI_GATE=1 启用；需要 python / Edge / 本地模型，详见 TESTING.md §5）"
+    return 0
+  fi
+  if [ ! -f dist/index.html ]; then
+    echo "  - 跳过：dist/ 未构建（先跑 scripts/build_web.sh）"
+    return 0
+  fi
+  local pwsh_bin
+  pwsh_bin=$(command -v pwsh || true)
+  if [ -z "$pwsh_bin" ]; then
+    echo "  - 跳过：本机没有 pwsh"
+    return 0
+  fi
+  local ui_url="http://localhost:${UI_PORT:-8790}/"
+  local ui_rc=0
+  set +e
+  "$pwsh_bin" -NoProfile -File scripts/ui_story_check.ps1 -Url "$ui_url" -Bootstrap -All \
+    > _build/gate_ui.log 2>&1
+  ui_rc=$?
+  # 无论断言成功与否都要收场：否则自启的服务会留在后台，下一轮被「复用」成假环境。
+  "$pwsh_bin" -NoProfile -File scripts/ui_story_check.ps1 -Teardown >> _build/gate_ui.log 2>&1
+  set -e
+  local ui_line
+  ui_line=$(grep -E '^通过 ' _build/gate_ui.log | tail -n 1 || true)
+  if [ "$ui_rc" -eq 0 ]; then
+    if echo "$ui_line" | grep -q '跳过'; then
+      warn "UI 断言跑绿但证据不完整：$ui_line（见 _build/gate_ui.log）"
+    else
+      pass "$ui_line"
+    fi
+  elif [ "${UI_GATE_ENFORCE:-0}" = "1" ]; then
+    fail "UI 断言失败：$ui_line（见 _build/gate_ui.log）"
+  else
+    warn "UI 断言失败但不阻断：$ui_line（UI_GATE_ENFORCE=1 可阻断；见 _build/gate_ui.log）"
+  fi
+}
+
+# --ui-only：直接跳到最后一道。改 UI 断言时不必等前面九道跑完。
+if [ "${UI_ONLY:-0}" = "1" ]; then
+  UI_GATE=1
+  gate_ui
+  exit 0
+fi
 
 step "G1 格式门禁：moon fmt --check（只读检查，避免 _build 文件锁）"
 run_retry _build/gate_fmt.log moon fmt --check \
@@ -152,6 +210,10 @@ step "G9 Edge Cases 覆盖矩阵（check_edge_matrix.sh --enforce）"
 bash scripts/check_edge_matrix.sh --enforce > _build/gate_edge.log 2>&1 \
   && pass "$(tail -n 1 _build/gate_edge.log | sed 's/^✓[[:space:]]*//')" \
   || fail "Edge 矩阵与 spec 不一致或引用了不存在的用例（见 _build/gate_edge.log）"
+
+# G10 单独成函数：既能在流水线末尾跑，也能被 --ui-only 单独调用。
+
+gate_ui
 
 echo ""
 echo "============================================"

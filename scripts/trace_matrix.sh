@@ -37,8 +37,8 @@ done
 # 规范已定义、实现排期在后续阶段（US-8 示例 Agent / US-9 前端与部署）的需求。
 # 键=编号，值=原因。补完实现后必须从白名单移除，否则门禁失去意义。
 declare -A SPEC_PENDING=(
-  [FR-027]="US-9 分发：Pages 链已就绪（T027）；Proton 桌面链已打通（T028：native 入口 + proton.project.json + 打包产物实跑，见 scripts/proton/desktop_smoke.ps1）。仍未闭环的原因只剩取证形态——GUI 只能由脚本/人工点验，没有能进 G1–G9 的自动化断言"
-  [SC-009]="US-9 分发：三形态均已产出（本地 / Pages / Proton 桌面 apo.exe），桌面端窗口、LLM 语义路由与跨重启持久化均已实测。未闭环同 FR-027：缺少可无人值守执行的 GUI 断言，故留在白名单并按轮次复核"
+  [FR-027]="US-9 分发：Pages 链已就绪（T027）；Proton 桌面链已打通（T028：native 入口 + proton.project.json + 打包产物实跑，见 scripts/proton/desktop_smoke.ps1）。取证形态已有（T041：scripts/ui_story_check.ps1 -Bootstrap/-Teardown 让 GUI 断言可无人值守跑，quality_gate.sh --ui-only 实跑 16/16）；仍挂白名单的原因是 G10 默认不阻断（要本机 python + Edge + 本地模型，CI 无此环境），摘白条件=G10 在无人值守下连续多轮 16/16"
+  [SC-009]="US-9 分发：三形态均已产出（本地 / Pages / Proton 桌面 apo.exe），桌面端窗口、LLM 语义路由与跨重启持久化均已实测。未闭环同 FR-027：GUI 断言已可无人值守执行（G10，本轮冷启动 16/16），但 G10 仍未进默认阻断路径，故留在白名单并按轮次复核；模型离线时 5 条断言如实记跳过，不算通过"
 )
 
 IDS=$(grep -oE '\b(FR|SC)-[0-9]{3}\b' "$SPEC" | sort -u)

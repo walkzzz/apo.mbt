@@ -104,7 +104,9 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 bash scripts/quality_gate.sh
 ```
 
-脚本按「先快后慢」编排：`fmt` → `check native --deny-warn` → 四目标 check → `test all` → `test all --release` → `coverage analyze` → 三方对齐（G8/G9：FR/SC 锚点 + Edge 矩阵）。任一环失败即停（fail-fast），符合内联反馈延迟定律（L1：越早发现越便宜）。
+脚本按「先快后慢」编排：`fmt` → `check native --deny-warn` → 四目标 check → `test all` → `test all --release` → `coverage analyze` → 三方对齐（G8/G9：FR/SC 锚点 + Edge 矩阵）→ GUI 验收（G10，按需）。任一环失败即停（fail-fast），符合内联反馈延迟定律（L1：越早发现越便宜）。
+
+**G10 GUI 验收门禁（T041）**：`UI_GATE=1 bash scripts/quality_gate.sh` 启用，`--ui-only` 只跑这一道（改 UI 断言时不必等前九道，一次约 4 分钟）。它自己起缺的服务——`ui_story_check.ps1 -Bootstrap` 探 8790 / 9240，缺静态服务就用 python 起 `http.server`、缺浏览器就起无头 Edge，pid 落 `_build\ui-gate.pids.json`；跑完**无论成败**都补一次 `-Teardown`，不让自启进程留到下一轮被「复用」成假环境。默认只告警、`UI_GATE_ENFORCE=1` 才阻断（L4：先告警再阻断）。另有一条硬规则：把「跳过」和「通过」分开算——本地模型没起时 US-1 / US-4 / US-7 共 5 条断言记 `Skipped`，门禁打印 `! UI 断言跑绿但证据不完整：通过 11 / 16（跳过 5，失败 0）`，不会把这 11 条说成 16 条。
 
 CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖率 + 逃逸监控）。本地脚本与 CI 命令保持同源，避免「本地绿、CI 红」：
 
@@ -117,6 +119,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 覆盖率摘要 + 阈值 90% | G7 | coverage job `report summary` + threshold 步骤 |
 | 三点对齐（FR/SC 锚点） | G8 `trace_matrix.sh --enforce` | `traceability` job |
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
+| GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All`（`UI_GATE=1`） | 未接入：CI 无浏览器与本地模型，按 L4 留本地 |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 
 覆盖率摘要在 CI 中紧邻采集步骤输出，阈值解析逻辑与 G7 一致（默认告警、`COV_ENFORCE=1` 阻断）。
@@ -218,7 +221,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 当前评估：**L4 闭环型**（覆盖率已数字化、逃逸回写通道已建立并自动化、CI 与本地门禁同源）。
 
 - 已具备：四层结构、双环门禁、缺陷闭环、可复跑脚本、覆盖率数字基线（93.0%，告警线 90%）、Edge Cases 覆盖矩阵门禁（`check_edge_matrix.sh` G9 + CI 步骤，spec 10 条 Edge 全数绑定到真实用例、反向两测可红）、逃逸回写通道 + 自动告警（`escape_watch.sh` + CI job）、`_wbtest` 不变量用例、CI 接口门禁与阈值检查、D1 阻断缺陷修复、D2 五处契约全部接线（嵌套深度 / 防重放 / 套件策略 / 凭证状态 / 审计归档套件）、D5 参数守卫、D7 凭证生命周期落盘、D8 观测文案修复、D9 本地 thinking 模型兼容、需求—实现—用例三点对齐门禁（`trace_matrix.sh` G8 + CI job，36/38 闭环）、US-8 示例 Agent 端到端黑盒覆盖（正常/超时/冲突）、US-9 前端纯函数层（六类着色 / 十三态文案 / 待人工提示 / 四面板，9 例行为断言）、US-9 装配入口（`shell/app` + `cmd/main` + `assets/` + `build_web.sh`，真实浏览器端到端：顺序拓扑 / 交叉校验协同组 / LLM 语义路由三链路）、US-9 逐故事 UI 验收脚本（`scripts\ui_story_check.ps1`：CDP 驱动真实页面，`-All` 16 条断言覆盖 US-1/2/3/4/6/7/8/9 并含动态任务 id；`-Tamper` 改 IDB 审计快照后重载必须出现「断裂点 #N（记录哈希不匹配）/ 已放弃恢复」；`-ClearIdb` 回到干净态；`-Edge` 串起超时上报 / 中断态重试 / 研讨不收敛升级 / 全员离线保护 / 注册表为空拒绝七条边界，一次 13 条断言，场景由 `?demo=timeout|conflict` 演示开关与 `?hb=<秒>` 阈值覆盖注入（每段关旧页开新页、起步先清库，避免历史消息与残留 Agent 造成假绿））、D10 能力词表语义路由、D11 同步桥接协议修复、D6 拒绝收终态、Pages 分发链（`pages-deploy.yml` 复用 `build_web.sh`，产物断言 `check_pages_bundle.sh` 正反向实测）、Proton 桌面链（`desktop/app` native 入口 + `proton.project.json` + `package.sh` 产出 `apo.exe`/`apo.zip`；`desktop_smoke.ps1` 用 CDP 在真窗口里提交任务并轮询落账，三条路径实测：完成 / 能力缺口 / 无 LNA 开关时不卡死）、D12 桌面端 loopback 悬停、D13 无开关快速降级、D14 单实例持久 profile。
-- 待补齐：LLM 调用的异步化只做了「任务解析」这一段（T038：`fetch` 预取 + 引擎槽位，`-Overlap` 已证解析在途时 `/status` 仍能被应答）；收敛判断仍在引擎内同步调用（一次任务可能多次），长任务仍会卡界面，根治要把 `@llm.HttpTransport` 换成原生 HTTP（桌面端 loopback 现靠 `--disable-features=LocalNetworkAccessChecks`）；探针自愈只在页面活着时有效（页面关闭/标签冻结即停，退避 3s 起、封顶 12s；T039 已让「先开页面后起服务」不再需要重载），同步 XHR 那条路仍只认探针标记（服务刚断时可能先撞一次）、GUI 断言的「无人值守化」（`ui_story_check.ps1` 能复跑但依赖已起的静态服务器 + 调试端口浏览器，未进 G1–G9；FR-027 / SC-009 因此仍挂白名单）、心跳的外部告警通道（定时器已接：页面内 1s 一跳、静置也报警；仍缺邮件/IM/webhook 这类离开页面的通知，且标签被冻结时定时器会停）、演示开关进 CI（`?demo=` 仍依赖静态服务器 + 调试端口浏览器）、视觉验收系统化（滚动/窄屏/长文本折行）、逃逸告警真实数据验证、覆盖率告警线稳定后上调。
+- 待补齐：LLM 调用的异步化只做了「任务解析」这一段（T038：`fetch` 预取 + 引擎槽位，`-Overlap` 已证解析在途时 `/status` 仍能被应答）；收敛判断仍在引擎内同步调用（一次任务可能多次），长任务仍会卡界面，根治要把 `@llm.HttpTransport` 换成原生 HTTP（桌面端 loopback 现靠 `--disable-features=LocalNetworkAccessChecks`）；探针自愈只在页面活着时有效（页面关闭/标签冻结即停，退避 3s 起、封顶 12s；T039 已让「先开页面后起服务」不再需要重载），同步 XHR 那条路仍只认探针标记（服务刚断时可能先撞一次）、GUI 断言的「进默认阻断」（T041 已让 `ui_story_check.ps1` 无人值守跑：`-Bootstrap` 自起静态服务与无头 Edge、`-Teardown` 收场，G10 可 `--ui-only` 单跑；但 G10 要本机浏览器 + python + 本地模型，默认只告警，FR-027 / SC-009 仍挂白名单，摘白条件=连续多轮 16/16）、心跳的外部告警通道（定时器已接：页面内 1s 一跳、静置也报警；仍缺邮件/IM/webhook 这类离开页面的通知，且标签被冻结时定时器会停）、演示开关进 CI（`?demo=` 仍依赖静态服务器 + 调试端口浏览器）、视觉验收系统化（滚动/窄屏/长文本折行）、逃逸告警真实数据验证、覆盖率告警线稳定后上调。
 - 缺陷来源：`apo-测试系统评估报告.md`（旧快照）经逐条取证后落地——过时的结论（凭证复用 / CI 未跑 / 6 处 warning）已按当前仓库修正，不照搬。
 - 演进原则（L4 定律）：先告警、再阻断；门禁强度与团队成熟度匹配，避免被绕过而形同虚设。Windows 环境下的文件锁由 `run_retry` 仅对 `Permission denied` / `LNK1104` 重试，不掩盖真实错误。
 

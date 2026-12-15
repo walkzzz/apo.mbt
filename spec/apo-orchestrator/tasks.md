@@ -199,6 +199,17 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
 - [x] T040 建立版本库基线并把提交纪律接进钩子（此前 0 提交、全部 untracked，`git diff` 无意义，每轮「改了什么」只能靠 memory）：`git add` 前先分拣——`.deveco/`（53MB，node_modules）、`.repos/`（12.5MB 依赖缓存）、`.workbuddy/`（助手记忆）、`moonbit-docs.zip` 进 `.gitignore`，判据是「能否由脚本重建」；纳入的是**可重建的源码 + 规范 + 验证脚本**（162 个文件，最大 0.27MB）。新增 `.gitattributes` 强制 `.githooks/**` 与 `*.sh` 用 LF（Windows 上 `core.autocrlf=true` 会把 shebang 变成 `#!/bin/sh\r`，钩子在 Git Bash 里**根本不执行**，而这不是「检查没通过」）；重写 `.githooks/pre-commit`：原内容只有一行 `moon check`（等于不拦告警），改为 `moon fmt --check` + `moon check --target native --deny-warn` 两道快门槛，失败时打印修法与「确实要带病提交用 `--no-verify` 并写理由」；`git config core.hooksPath .githooks` 生效；顺手重写 `dev-workflow.md`——旧版是从 `image.mbt` 项目复制来的（`image.codec` / `check_*.mjs` / 11 环发版，照做会引用不存在的命令），改成 APO 自己的「一轮迭代顺序 + 九道门禁 + 提交纪律 + 依赖外部服务的验收 + Windows 坑 + 四种假绿」。第二十二轮取证：首个基线提交 `3429ad9` 在**钩子生效状态下**通过（输出 `pre-commit: moon fmt --check` → `moon check --target native --deny-warn` → `pre-commit: OK`）；反向验证——故意加一个未格式化文件 `core/types/hook_probe.mbt`，`git commit` 被拦（`pre-commit 拦截：存在未格式化文件`，exit 1）且未产生新提交，清理后 `git status` 干净、`moon fmt --check` exit 0。推送：`git remote add origin https://github.com/walkzzz/apo.mbt.git`（本机有 `url.git@github.com:.insteadOf` 改写，实际走 SSH）→ `git push -u origin main` 到空仓，`git ls-remote origin` 的 `HEAD` 与本地 `c7991a7` 一致。**诚实边界**：钩子只保证「格式化 + native 零告警」，四目标测试/覆盖率/release 不在其中（分钟级，留给 CI 与 `quality_gate.sh`）；`--no-verify` 永远可用，钩子拦的是疏忽不是故意；远端 Actions / Pages 是否跑绿未验证
 
+- [x] T041 把「先在终端起静态服务、再开带调试端口的浏览器」收进验收脚本，让 GUI 断言第一次能无人值守跑（FR-027 / SC-009 之所以一直挂在白名单上，缺的就是这一步）：`scripts/ui_story_check.ps1` 新增 `-Bootstrap`（`Test-Port` 探 8790 与 9240，缺哪个起哪个——静态服务用 `Find-Python` 找到的解释器跑 `-m http.server <port> --directory dist`，浏览器用 `Find-Edge` 跑 `msedge --headless=new --remote-debugging-port=9240`，**每起一个立刻把 pid 落盘**到 `_build\ui-gate.pids.json`，最后等页面真挂载出输入框才放行）、`-Teardown`（按 pid 文件收场，没有记录就明说「什么都不用收」）；启动时探 `localhost:11434/api/tags` 得 `$script:LlmUp`，`Assert-Story` 增 `Skipped` 字段并新增 `Skip-Story`——环境没到位时**既不判红也不记绿**；汇总抽成 `Show-Results`（`-All` 与 `-Edge` 共用），分「通过 / 跳过 / 失败」三档，退出码只看真失败。`scripts/quality_gate.sh` 新增 **G10 UI 验收门禁**（抽成 `gate_ui()`：`UI_GATE=1` 启用、跑红默认只告警、`UI_GATE_ENFORCE=1` 才阻断、`--ui-only` 可单独跑），并且**无论断言成败都补一次 `-Teardown`**——否则自启的服务会留在后台，下一轮被「复用」成假环境。
+
+  第二十三轮取证（三条，缺一条这个任务就不算完）：
+  1. **冷启动全无人值守**：先杀掉 8790 与 9240 上的进程，再 `bash scripts/quality_gate.sh --ui-only` → `[自启] 静态服务 8790` / `[自启] 无头浏览器` / `[自启] 页面已就绪` → **通过 16 / 16** → `[收场] 已停 http` / `[收场] 已停 browser`，门禁打印 `✓ 通过 16 / 16`，端口复归干净。
+  2. **反向（不做假绿）**：停掉 ollama 后同一命令 → 门禁打印 `! UI 断言跑绿但证据不完整：通过 11 / 16（跳过 5，失败 0）`，脚本 exit 0；恢复 ollama 后回到 16/16。也就是说「跳过」既不会把红洗成绿，也不会把环境问题记成产品缺陷。
+  3. **顺带发现的产品边界**：模型离线时高风险任务走不到挂起点——规则解析把能力标签退化成任务全文，任务在能力匹配处就被 `以下能力暂无在线 Agent：高风险删除生产库` 中止（任务树里三条同类任务全 `[已中止]`）。这不是门禁问题，故 US-4 的三条断言也如实记「跳过」，并写进诚实边界。
+
+  同时修掉三个「只在冷启动露头」的缺陷：① `Find-Edge` 原写 `"$env:ProgramFiles(x86)\..."`，PowerShell 把 `(x86)` 当字面量拼成 `C:\Program Files(x86)\...`（少一个反斜杠），冷启动必然抛「找不到 msedge」；② `-Bootstrap` 里调 `Get-Page` 时该函数还没定义（PowerShell 顺序执行），把模式分派整段挪到全部函数定义之后；③ 新开页面先经历 about:blank 过渡态，`querySelector('input')` 为 null 时 WebIDL 抛的是 **Illegal invocation**（看着像脚本写坏），改为键入表达式判空 + 自举时等挂载。另把输出统一到 UTF-8——否则重定向到日志的中文全是乱码，门禁红了也读不出证词。
+
+  `quality_gate.sh` 十道全绿（G10 默认关闭时如实打印「未启用」）；用例数不变 242/254、覆盖率 93.0%。**诚实边界**：G10 默认仍不阻断（要本机浏览器 + python + 本地模型，CI 上没有这些），FR-027 / SC-009 继续留在 `trace_matrix.sh` 白名单，摘白条件是「G10 无人值守下连续多轮 16/16」；`-Bootstrap` 只认 Edge（不认 Chrome/Chromium），端口写死 8790/9240；忘了 `-Teardown` 会留进程（pid 文件里写着是谁起的）；16/16 只在本地模型热着时成立，模型离线时那 5 条是「跳过」而不是「通过」。
+
 ---
 
 ## 📊 Dependency Graph

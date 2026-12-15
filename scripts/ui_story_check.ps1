@@ -35,10 +35,152 @@ param(
   [int]$WatchSec = 25,
   [string]$Eval = '',
   [int]$EvalWait = 0,
-  [switch]$Overlap
+  [switch]$Overlap,
+  [switch]$Bootstrap,
+  [switch]$Teardown
 )
 
 $ErrorActionPreference = 'Stop'
+# 输出统一走 UTF-8：否则重定向到日志文件时中文全成乱码，门禁失败时根本没法读证词。
+try { [Console]::OutputEncoding = [Text.Encoding]::UTF8; $OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+
+# ---- 无人值守化（T041）：把「先手工起静态服务与浏览器」这一步收进脚本 ----
+#
+# 之前每条断言都要人先起 `python -m http.server 8790 --directory dist` 与一个带
+# `--remote-debugging-port` 的浏览器，于是 GUI 断言进不了 G1–G9，FR-027 / SC-009 只能挂白名单。
+# 现在 `-Bootstrap` 自己起（只起缺的那个），`-Teardown` 收掉自己起的那份。
+#
+# 为什么把「收」做成单独开关而不是 Try/Finally：这个脚本有十几个 exit 分支（探索/篡改/边界/
+# 故事各自早退），包一层 finally 要动所有分支；落一份 pid 文件、由调用方显式收，反而更难漏。
+# 代价是「忘了 -Teardown 会留进程」——所以 pid 文件里写清楚是谁起的。
+
+function Test-Port {
+  param([int]$Port, [int]$TimeoutMs = 700)
+  $client = New-Object Net.Sockets.TcpClient
+  try { return $client.ConnectAsync('127.0.0.1', $Port).Wait($TimeoutMs) } catch { return $false }
+  finally { $client.Close() }
+}
+
+function Find-Python {
+  foreach ($cand in @('python', 'python3', 'py')) {
+    $cmd = Get-Command $cand -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+  }
+  return $null
+}
+
+function Find-Edge {
+  # 注意别写成 "$env:ProgramFiles(x86)\..."：PowerShell 会把 `$env:ProgramFiles` 后面那截
+  # `(x86)` 当字面量，拼出来是 `C:\Program Files(x86)\...`（少一个反斜杠），永远 Test-Path 失败。
+  $cands = @(
+    "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+    "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
+    "$env:LOCALAPPDATA\Microsoft\Edge\Application\msedge.exe"
+  )
+  foreach ($cand in $cands) { if ($cand -and (Test-Path -LiteralPath $cand)) { return $cand } }
+  $cmd = Get-Command 'msedge' -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  return $null
+}
+
+function Invoke-Bootstrap {
+  param([int]$Port, [string]$Url)
+  $parts = [System.Uri]$Url
+  $httpPort = $parts.Port
+  $started = @()
+  $root = Split-Path -Parent $PSScriptRoot
+  New-Item -ItemType Directory -Force -Path (Join-Path $root '_build') > $null
+  $pidFile = Join-Path $root '_build\ui-gate.pids.json'
+  # 每起一个就立刻落盘：否则中途 throw（比如找不到浏览器）会留下没人认领的服务进程，
+  # 下次 `-Bootstrap` 又会「复用」它，问题被藏起来。
+  $savePids = {
+    if ($started.Count -gt 0) { $started | ConvertTo-Json -Compress | Set-Content $pidFile -Encoding utf8 }
+  }
+
+  if (-not (Test-Port -Port $httpPort)) {
+    $py = Find-Python
+    if (-not $py) { throw "端口 $httpPort 没服务，且本机找不到 python（无法自启静态服务）" }
+    $dist = Join-Path $root 'dist'
+    if (-not (Test-Path (Join-Path $dist 'index.html'))) { throw "dist/ 不存在或没有 index.html：先跑 scripts/build_web.sh" }
+    $log = Join-Path $root '_build\ui-gate-http.log'
+    $proc = Start-Process -FilePath $py -ArgumentList @('-m', 'http.server', "$httpPort", '--directory', $dist) `
+      -PassThru -WindowStyle Hidden -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+    $started += @{ Kind = 'http'; Pid = $proc.Id; Port = $httpPort }
+    & $savePids
+    $ok = $false
+    for ($i = 0; $i -lt 30; $i++) {
+      Start-Sleep -Milliseconds 400
+      if (Test-Port -Port $httpPort) { $ok = $true; break }
+    }
+    if (-not $ok) { throw "静态服务没能在 12 秒内起来（看 $log）" }
+    Write-Host "[自启] 静态服务 $httpPort（pid $($proc.Id)）"
+  } else {
+    Write-Host "[复用] 静态服务 $httpPort 已在线"
+  }
+
+  if (-not (Test-Port -Port $Port)) {
+    $edge = Find-Edge
+    if (-not $edge) { throw "调试端口 $Port 没开，且本机找不到 msedge" }
+    $profile = Join-Path $root "_build\edge-profile"
+    $proc = Start-Process -FilePath $edge -PassThru -WindowStyle Hidden -ArgumentList @(
+      '--headless=new', "--remote-debugging-port=$Port", "--user-data-dir=$profile",
+      '--no-first-run', '--disable-gpu', 'about:blank'
+    )
+    $started += @{ Kind = 'browser'; Pid = $proc.Id; Port = $Port }
+    & $savePids
+    $ok = $false
+    for ($i = 0; $i -lt 40; $i++) {
+      Start-Sleep -Milliseconds 400
+      try { [void](Invoke-RestMethod "http://127.0.0.1:$Port/json/version" -TimeoutSec 2); $ok = $true; break } catch { }
+    }
+    if (-not $ok) { throw "浏览器调试端口 $Port 没能在 16 秒内响应" }
+    Write-Host "[自启] 无头浏览器（pid $($proc.Id)，profile _build\edge-profile）"
+  } else {
+    Write-Host "[复用] 调试端口 $Port 已在线"
+  }
+
+  if ($started.Count -gt 0) {
+    Write-Host "[自启] 退出时请跑：-Teardown（pid 见 _build\ui-gate.pids.json）"
+  }
+
+  # 页面本身：没有就开一张
+  try { [void](Get-Page -Port $Port -Url $Url) } catch {
+    [void](Invoke-WebRequest -Method Put -TimeoutSec 10 -Uri (
+        "http://127.0.0.1:$Port/json/new?" + [uri]::EscapeDataString($Url)))
+    for ($i = 0; $i -lt 30; $i++) {
+      Start-Sleep -Milliseconds 400
+      try { [void](Get-Page -Port $Port -Url $Url); break } catch { }
+    }
+    Write-Host "[自启] 新开页面 $Url"
+  }
+
+  # 冷启动必须等页面真正挂载：新开的 target 一开始是空的 about:blank 过渡态，
+  # 这时喂输入框只会得到 null（WebIDL 报「Illegal invocation」，看着像脚本写坏）。
+  $ready = $false
+  for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Milliseconds 500
+    try { if (Eval-Js "!!document.querySelector('input') && document.body.innerText.length > 0" -TimeoutSec 10) { $ready = $true; break } } catch { }
+  }
+  if (-not $ready) { Write-Host "[自启] 警告：页面 20 秒内没挂载出输入框（bundle 太大或服务刚起）" }
+  else { Write-Host '[自启] 页面已就绪' }
+}
+
+function Invoke-Teardown {
+  $root = Split-Path -Parent $PSScriptRoot
+  $pidFile = Join-Path $root '_build\ui-gate.pids.json'
+  if (-not (Test-Path $pidFile)) { Write-Host '[收场] 没有自启记录，什么都不用收'; return }
+  $items = Get-Content $pidFile -Raw | ConvertFrom-Json
+  foreach ($item in @($items)) {
+    try {
+      Stop-Process -Id $item.Pid -Force -ErrorAction Stop
+      Write-Host "[收场] 已停 $($item.Kind) pid $($item.Pid)"
+    } catch {
+      Write-Host "[收场] $($item.Kind) pid $($item.Pid) 已不在（可能自己退了）"
+    }
+  }
+  Remove-Item $pidFile -Force
+}
+
 
 function Get-Page {
   param([int]$Port, [string]$Url)
@@ -119,6 +261,7 @@ function Submit-Text {
   $setExpr = @"
 (() => {
   const input = document.querySelector('input');
+  if (!input) return 'no-input';
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
   setter.call(input, $payload);
   input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -128,6 +271,8 @@ function Submit-Text {
   # 键入后必须读回确认：清场刚重载时模型还没挂好，赋值+派发会被丢掉，
   # 结果是「点了按钮但输入框是空的」，脚本只会看到「什么都没发生」。
   # 这种静默丢输入是 D25 的根因（`-All` 偶发 US-1/US-7 双红）。
+  # 冷启动时页面还没挂载，`document.querySelector('input')` 是 null——WebIDL 抛的是
+  # 「Illegal invocation」而不是「null 引用」，看着像脚本 bug。这里直接判空 + 重试。
   $typed = $false
   for ($i = 0; $i -lt 6 -and -not $typed; $i++) {
     [void](Eval-Js $setExpr -TimeoutSec 15)
@@ -169,10 +314,58 @@ function Assert-Story {
     Id      = $Id
     Story   = $Name
     Passed  = ($missing.Count -eq 0)
+    Skipped = $false
     Missing = ($missing -join ' / ')
   }
 }
 
+function Skip-Story {
+  param([string]$Id, [string]$Name, [string]$Reason)
+  # 「跳过」不是「通过」：环境没到位时既不许判红（那不是产品缺陷），也不许记绿（那是假绿）。
+  # 汇总里单列一栏，读报告的人一眼能看出这条断言这次到底有没有跑。
+  return [pscustomobject]@{
+    Id      = $Id
+    Story   = $Name
+    Passed  = $false
+    Skipped = $true
+    Missing = "跳过：$Reason"
+  }
+}
+
+function Show-Results {
+  param($Results, [int]$Width = 8, [string]$Kind = '场景')
+  $pass = @($Results | Where-Object { $_.Passed }).Count
+  $skip = @($Results | Where-Object { $_.Skipped }).Count
+  $fail = @($Results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count
+  Write-Host ''
+  Write-Host ("{0,-$Width} {1,-16} {2,-6} {3}" -f '编号', $Kind, '结果', '缺口/备注')
+  foreach ($r in $Results) {
+    $flag = if ($r.Passed) { '✔' } elseif ($r.Skipped) { '—' } else { '✘' }
+    Write-Host ("{0,-$Width} {1,-16} {2,-6} {3}" -f $r.Id, $r.Story, $flag, $r.Missing)
+  }
+  Write-Host ''
+  $line = "通过 $pass / $($Results.Count)"
+  if ($skip -gt 0) { $line += "（跳过 $skip，失败 $fail）" }
+  Write-Host $line
+}
+
+# ---- 模式分派（必须放在全部函数定义之后：-Bootstrap 里要用 Get-Page）----
+if ($Teardown) {
+  Invoke-Teardown
+  exit 0
+}
+
+if ($Bootstrap) {
+  Invoke-Bootstrap -Port $Port -Url $Url
+}
+
+# 本地模型是否在线：决定「依赖 LLM 语义解析」的断言是判过还是如实跳过。
+# 不做「服务没起就判红」——那不是产品缺陷，是环境没到位；但也不许当通过（那是假绿）。
+$script:LlmUp = $false
+try { $script:LlmUp = (Invoke-WebRequest 'http://localhost:11434/api/tags' -TimeoutSec 3).StatusCode -eq 200 } catch { $script:LlmUp = $false }
+if ($Bootstrap -or $All -or $Edge -or $Overlap) {
+  Write-Host ("[环境] 本地模型（localhost:11434）：" + $(if ($script:LlmUp) { '在线' } else { '未启动——依赖语义解析的断言将记为「跳过」' }))
+}
 # ---- 探索模式：提交一条，看回复 ----
 if (-not [string]::IsNullOrWhiteSpace($Do)) {
   Write-Host "提交：$Do（键入）"
@@ -424,17 +617,8 @@ if ($Edge) {
   if (-not $text) { $text = Get-Text }
   $results += Assert-Story 'Edge-13' '心跳超时计入离线' @('re:在线 [2-9]｜离线 [1-9]', '心跳阈值 4s') $text
 
-  $pass = @($results | Where-Object { $_.Passed }).Count
-  $fail = @($results | Where-Object { -not $_.Passed })
-  Write-Host ''
-  Write-Host ("{0,-8} {1,-16} {2,-6} {3}" -f '编号', '场景', '结果', '缺口/备注')
-  foreach ($r in $results) {
-    $flag = if ($r.Passed) { '✔' } else { '✘' }
-    Write-Host ("{0,-8} {1,-16} {2,-6} {3}" -f $r.Id, $r.Story, $flag, $r.Missing)
-  }
-  Write-Host ''
-  Write-Host "通过 $pass / $($results.Count)"
-  if ($fail.Count -eq 0) { exit 0 }
+  Show-Results -Results $results -Width 8 -Kind '场景'
+  if (@($results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count -eq 0) { exit 0 }
   exit 3
 }
 
@@ -563,17 +747,27 @@ $results += [pscustomobject]@{
 [void](Submit-Text -Text '撰写技术方案：为跨模块调用链补充可观测埋点')
 $text = Wait-Text -Pattern '任务已受理：撰写技术方案|能力暂无在线|任务已中止' -Seconds $WaitSec
 if (-not $text) { $text = Get-Text }
-$us1 = Assert-Story 'US-1' '多步编排闭环' @('任务已受理', '任务完成', '聚合交付') $text
-$results += $us1
-if (-not $us1.Passed) {
-  Write-Host '[US-1 取证] 提交后页面上的角色行（末 12 条）：'
-  ($text -split "`n" | Where-Object { $_ -match '^\[(主编排|系统|业务|研讨|告警|人工)\]' } | Select-Object -Last 12) |
-    ForEach-Object { Write-Host "  $_" }
-  Write-Host ("[US-1 取证] 预取计数：" + (Eval-Js 'sessionStorage.getItem("apoPrefetchStat") || "none"' -TimeoutSec 10))
-  Write-Host ("[US-1 取证] 页面状态：" + (Eval-Js '[document.readyState, document.hidden, document.querySelectorAll("input").length].join("/")' -TimeoutSec 10))
+if ($script:LlmUp) {
+  $us1 = Assert-Story 'US-1' '多步编排闭环' @('任务已受理', '任务完成', '聚合交付') $text
+  $results += $us1
+  if (-not $us1.Passed) {
+    Write-Host '[US-1 取证] 提交后页面上的角色行（末 12 条）：'
+    ($text -split "`n" | Where-Object { $_ -match '^\[(主编排|系统|业务|研讨|告警|人工)\]' } | Select-Object -Last 12) |
+      ForEach-Object { Write-Host "  $_" }
+    Write-Host ("[US-1 取证] 预取计数：" + (Eval-Js 'sessionStorage.getItem("apoPrefetchStat") || "none"' -TimeoutSec 10))
+    Write-Host ("[US-1 取证] 页面状态：" + (Eval-Js '[document.readyState, document.hidden, document.querySelectorAll("input").length].join("/")' -TimeoutSec 10))
+  }
+} else {
+  # 没有本地模型时，规则模式会把能力标签退化成任务全文 → 必然「能力暂无在线 Agent」。
+  # 这不是编排坏了，是语义解析缺席；如实跳过，别拿它当红也别当绿。
+  $results += Skip-Story 'US-1' '多步编排闭环' '本地模型未启动，任务只能走规则解析'
 }
 $results += Assert-Story 'US-8' '示例 Agent 参与' @('doc-agent', 'model-agent') $text
-$results += Assert-Story 'US-7' 'LLM 语义解析' @('LLM 解析：本地 Ollama') $text
+if ($script:LlmUp) {
+  $results += Assert-Story 'US-7' 'LLM 语义解析' @('LLM 解析：本地 Ollama') $text
+} else {
+  $results += Skip-Story 'US-7' 'LLM 语义解析' '本地模型未启动'
+}
 
 $stamp = [DateTimeOffset]::Now.ToUnixTimeSeconds()
 $agentId = "a-$stamp"
@@ -598,21 +792,30 @@ $t5 = Wait-Text -Pattern '任务不存在：task-999' -Seconds 30
 $results += Assert-Story 'US-3' '中止越界守卫' @('任务不存在：task-999') $t5
 
 # US-4：高风险任务挂起 → 告警 → /task 显示等待人工 → /approve 放行
-[void](Submit-Text -Text '高风险删除生产库')
-$t6 = Wait-Text -Pattern 'HUMAN_REQUEST' -Seconds 60
-$holdId = $null
-if ($t6 -match 'HUMAN_REQUEST：任务 (task-\d+)') { $holdId = $Matches[1] }
-$results += Assert-Story 'US-4' '高风险挂起' @('HUMAN_REQUEST', '未获人工批准不执行') $t6
-if ($holdId) {
-  [void](Submit-Text -Text "/task $holdId")
-  $t7 = Wait-Text -Pattern '等待人工' -Seconds 30
-  $results += Assert-Story 'US-4' '等待人工可见' @('[等待人工]') $t7
-  [void](Submit-Text -Text "/approve $holdId")
-  $t8 = Wait-Text -Pattern 'HUMAN_APPROVE' -Seconds 60
-  $results += Assert-Story 'US-4' '审批放行' @('HUMAN_APPROVE', '任务完成') $t8
+# 前提：任务要能先过能力匹配。规则模式下能力标签退化成任务全文，没有 Agent 认领，
+# 回复是「能力暂无在线 Agent」→ 任务直接中止，挂起链路根本走不到（实测见第二十三轮日志）。
+if ($script:LlmUp) {
+  [void](Submit-Text -Text '高风险删除生产库')
+  $t6 = Wait-Text -Pattern 'HUMAN_REQUEST' -Seconds 60
+  $holdId = $null
+  if ($t6 -match 'HUMAN_REQUEST：任务 (task-\d+)') { $holdId = $Matches[1] }
+  $results += Assert-Story 'US-4' '高风险挂起' @('HUMAN_REQUEST', '未获人工批准不执行') $t6
+  if ($holdId) {
+    [void](Submit-Text -Text "/task $holdId")
+    $t7 = Wait-Text -Pattern '等待人工' -Seconds 30
+    $results += Assert-Story 'US-4' '等待人工可见' @('[等待人工]') $t7
+    [void](Submit-Text -Text "/approve $holdId")
+    $t8 = Wait-Text -Pattern 'HUMAN_APPROVE' -Seconds 60
+    $results += Assert-Story 'US-4' '审批放行' @('HUMAN_APPROVE', '任务完成') $t8
+  } else {
+    $results += [pscustomobject]@{ Id = 'US-4'; Story = '等待人工可见'; Passed = $false; Missing = '未能从告警里取到 task id' }
+    $results += [pscustomobject]@{ Id = 'US-4'; Story = '审批放行'; Passed = $false; Missing = '同上' }
+  }
 } else {
-  $results += [pscustomobject]@{ Id = 'US-4'; Story = '等待人工可见'; Passed = $false; Missing = '未能从告警里取到 task id' }
-  $results += [pscustomobject]@{ Id = 'US-4'; Story = '审批放行'; Passed = $false; Missing = '同上' }
+  $why = '本地模型未启动：规则模式能力标签退化为任务全文，任务在能力匹配处中止，走不到挂起点'
+  $results += Skip-Story 'US-4' '高风险挂起' $why
+  $results += Skip-Story 'US-4' '等待人工可见' $why
+  $results += Skip-Story 'US-4' '审批放行' $why
 }
 
 [void](Submit-Text -Text '/audit 3')
@@ -624,15 +827,6 @@ Start-Sleep -Seconds 8
 $t10 = Wait-Text -Pattern '已从持久层恢复' -Seconds 40
 $results += Assert-Story 'US-6' '刷新后恢复' @('已从持久层恢复', '注册表') $t10
 
-$pass = @($results | Where-Object { $_.Passed }).Count
-$fail = @($results | Where-Object { -not $_.Passed })
-Write-Host ''
-Write-Host ("{0,-6} {1,-16} {2,-6} {3}" -f '编号', '故事', '结果', '缺口/备注')
-foreach ($r in $results) {
-  $flag = if ($r.Passed) { '✔' } else { '✘' }
-  Write-Host ("{0,-6} {1,-16} {2,-6} {3}" -f $r.Id, $r.Story, $flag, $r.Missing)
-}
-Write-Host ''
-Write-Host "通过 $pass / $($results.Count)"
-if ($fail.Count -eq 0) { exit 0 }
+Show-Results -Results $results -Width 6 -Kind '故事'
+if (@($results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count -eq 0) { exit 0 }
 exit 3

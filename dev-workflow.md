@@ -23,7 +23,7 @@
    （UI 纯函数与装配层用例只在那里编得过），差异要能解释，不能「反正多了几个」。
 3. **UI 逐故事验收**：`scripts/ui_story_check.ps1 -All`（16 条）/ `-Edge`（13 条边界）/
    `-Overlap`（异步不阻塞）。这一层依赖真浏览器与静态服务，见第 4 节。
-4. **`bash scripts/quality_gate.sh`**：九道门禁一次跑完（G1–G9），任何一道红都别往下走。
+4. **`bash scripts/quality_gate.sh`**：十道门禁一次跑完（G1–G10，G10 需 `UI_GATE=1`），任何一道红都别往下走。
 5. **回写文档**：`spec/apo-orchestrator/tasks.md` 登记任务、`quality-log.md` 记判断与缺陷、
    `TESTING.md §8` 改「待补齐」、`README.md` 改使用语义、`测试系统落地报告-apo.html` 加一节。
    文档不回写等于这轮没做完——下一轮会照着旧边界做错决定。
@@ -42,8 +42,9 @@
 | G7 | 覆盖率采集 + 摘要 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
 | G8 | `scripts/trace_matrix.sh --enforce` | 需求—实现—用例三点对不上（missing / orphaned / untested） |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | spec 的 10 条 Edge 与真实用例不一一对应 |
+| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（`UI_GATE=1`） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警（环境缺席记「跳过」，不算通过） |
 
-一次全跑约 3–4 分钟；`release` 与覆盖率是大头。
+一次全跑约 3–4 分钟；`release` 与覆盖率是大头。加 `UI_GATE=1` 再约 4 分钟（G10 自己起静态服务与无头 Edge，跑完自己收场；只跑这一道用 `--ui-only`）。
 
 ## 3. 提交纪律
 

@@ -586,7 +586,38 @@
       <tr><td>门禁</td><td>G1–G9 全绿，覆盖率 <b>93.0%</b></td></tr>
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>「改了什么」现在可以被 <code>git diff</code> 回答，提交前会被 fmt 与零告警两道挡住。基线随后已推到 <code>github.com/walkzzz/apo.mbt</code>（<code>origin/main</code> 与本地 <code>c7991a7</code> 一致，首次推送的是空仓）。仍然没做的是：远端 CI / Pages 是否按预期跑绿没有验证（本轮绿灯全部来自本地 <code>quality_gate.sh</code>），钩子里的检查只覆盖快门槛，四目标测试/覆盖率/release 依旧靠门禁脚本与 CI 自觉执行。</div>
+    <section>
+    <h2><span class="n">27</span>「等人先起服务」这一步，本身就是一条没被门禁看见的依赖（2026-12-15）</h2>
+    <p>从第十六轮起，每一轮的「诚实边界」都写着同一句话：GUI 断言不能无人值守跑，所以 FR-027 / SC-009 挂白名单。这句话被写了七轮，说明它不是一个说明，而是一个<strong>结构性缺口</strong>——验收脚本把「准备好环境」推给了操作者，于是环境准备这一步既不在脚本里、也不在门禁里，只能靠人记得。这一轮把它收回脚本，并让它以 G10 的身份进入门禁表。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>只起缺的那个</td><td><code>Test-Port</code> 探 8790 / 9240，缺哪个起哪个，已有就打印「复用」</td><td>冷启动与「改一行重跑」是两种节奏。每次都强制重启，反而让人不愿意跑</td></tr>
+      <tr><td>pid 落盘而非 <code>try/finally</code></td><td>每起一个进程立刻写 <code>_build\ui-gate.pids.json</code>，<code>-Teardown</code> 按文件收</td><td>脚本有十几个 exit 分支（探索 / 篡改 / 边界 / 故事各自早退），包 <code>finally</code> 要动所有分支；落盘 + 显式收更难漏。代价是忘了收会留进程，所以文件里写明是谁起的</td></tr>
+      <tr><td>环境缺席判「跳过」</td><td>探 <code>localhost:11434/api/tags</code>，离线时把 US-1 / US-4 / US-7 共 5 条记 <code>Skipped</code></td><td>环境没到位既不是产品缺陷（不该判红），也不能算证据（不该记绿）。三档汇总让人一眼看出这次到底跑了几条</td></tr>
+      <tr><td>G10 默认不阻断</td><td><code>UI_GATE=1</code> 才跑、<code>UI_GATE_ENFORCE=1</code> 才阻断、<code>--ui-only</code> 单跑</td><td>L4 的规矩是先告警再阻断。它要本机浏览器 + python + 本地模型，CI 上没有；直接阻断会让门禁在 CI 上恒红，红久了就没人看</td></tr>
+      <tr><td>白名单不急着摘</td><td>FR-027 / SC-009 仍在白名单，但理由改成「已可无人值守跑，差的是还没进默认阻断路径」，并写明摘白条件</td><td>「能跑一次」和「每次都会被跑」是两件事。用一次绿灯去摘白，就是拿一次偶然当常态</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据（冷启动全无人值守）：</b>先杀掉 8790 与 9240 上的进程，再跑 <code>bash scripts/quality_gate.sh --ui-only</code>：<code>[自启] 静态服务 8790</code> → <code>[自启] 无头浏览器</code> → <code>[自启] 页面已就绪</code> → <b>通过 16 / 16</b> → <code>[收场] 已停 http</code> / <code>[收场] 已停 browser</code>。门禁打印 <code>✓ 通过 16 / 16</code>，端口复归干净。</div>
+    <div class="callout warn"><b>反向取证（不做假绿）：</b>停掉 <code>ollama</code> 后同一条命令，脚本给出 <code>通过 11 / 16（跳过 5，失败 0）</code> 且 exit 0，门禁打印 <code>! UI 断言跑绿但证据不完整：通过 11 / 16（跳过 5，失败 0）</code>；恢复模型后回到 16/16。跳过既不会把红洗成绿，也不会把环境问题记成产品缺陷。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D28</td><td>冷启动必抛「找不到 msedge」，而 Edge 明明装着</td><td><code>"$env:ProgramFiles(x86)\…"</code> 里 PowerShell 把 <code>(x86)</code> 当字面量，拼出 <code>C:\Program Files(x86)\…</code>（少一个反斜杠），<code>Test-Path</code> 恒假</td><td>改用 <code>${env:ProgramFiles(x86)}</code>，并补 <code>LOCALAPPDATA</code> 与 <code>Get-Command msedge</code> 兜底</td></tr>
+      <tr><td>D29</td><td><code>-Bootstrap</code> 调 <code>Get-Page</code> 报「无法识别为 cmdlet」</td><td>PowerShell 顺序执行：模式分派写在文件前半，函数定义在后半</td><td>把分派整段挪到全部函数定义之后，并注明为什么不能往前放</td></tr>
+      <tr><td>D30</td><td>新开页面后第一条断言就红：<code>TypeError: Illegal invocation</code></td><td>新 target 先是 about:blank 过渡态，<code>querySelector('input')</code> 为 <code>null</code>；WebIDL 对 <code>setter.call(null, …)</code> 抛的是「Illegal invocation」，看着像脚本写坏</td><td>键入表达式先判空返回 <code>no-input</code>；自举结束前轮询等页面挂载出输入框</td></tr>
+      <tr><td>D31</td><td>门禁重定向到日志后中文全是乱码</td><td>PowerShell 默认按本地代码页写重定向流</td><td>脚本开头统一 <code>[Console]::OutputEncoding</code> / <code>$OutputEncoding</code> 为 UTF-8</td></tr>
+    </table>
+    <div class="callout"><b>顺带看清的一条产品边界：</b>本地模型离线时，高风险任务走不到人工挂起点——规则解析把能力标签退化成任务全文，任务在能力匹配处就被「能力暂无在线 Agent：高风险删除生产库」中止（任务树里三条同类任务全 <code>[已中止]</code>）。「未审批不执行」这条约束在无模型时是被满足的（中止同样没执行），但<strong>人工审批链路本身没被走到</strong>。所以 US-4 的三条断言在无模型时也如实记「跳过」。要不要把高风险判定提到能力匹配之前，是产品语义问题，留待决策。</div>
+    <table>
+      <tr><th>证据项</th><th>读数</th></tr>
+      <tr><td>冷启动</td><td>自起 8790 + 无头 Edge，<b>16/16</b>，收场后端口干净</td></tr>
+      <tr><td>模型离线</td><td><b>11/16（跳过 5，失败 0）</b>，门禁告警「证据不完整」</td></tr>
+      <tr><td>门禁</td><td>G1–G10 全绿；G10 默认关闭时如实打印「未启用」</td></tr>
+      <tr><td>测试 / 覆盖率</td><td>js <b>254/254</b>、其余三目标 <b>242/242</b>；覆盖率 <b>93.0%</b></td></tr>
+      <tr><td>三点对齐</td><td>closed 36 / pending 2（白名单理由已重写，写明摘白条件）</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>GUI 断言第一次能像别的门禁一样被机器跑，也能自己收场。仍然没做到的是：G10 默认不阻断、未接 CI（要本机浏览器 + python + 本地模型）；16/16 只在本地模型热着时成立，模型离线时是 11/16 + 5 跳过；<code>-Bootstrap</code> 只认 Edge、端口写死 8790/9240；忘了 <code>-Teardown</code> 会留进程，而下一次自举会把它当「已在线」复用——这是刻意的便利，也是新的假绿入口。</div>
   </section>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
