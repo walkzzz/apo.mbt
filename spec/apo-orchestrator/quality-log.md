@@ -710,6 +710,48 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 
 **门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt、G2 native `--deny-warn`、G3 四目标 check、G4 `test --target all` 242/242（js 254/254）、G5 release 同绿、G6 `moon info`（`probe_network_watch` / `probe_network_kick` / `prefetch_stat` 已生成接口）、G7 覆盖率 93.0%、G8 / G9 矩阵 enforce 均 exit 0。
 
+### 2026-12-15（第二十二轮）— 基线不是「备份一次」，是让「改了什么」从此可被机器回答
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 254（js）/ 242（其余三目标） | 不变（本轮只动版本库与流程） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.0% | 持平 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变 |
+| 缺陷密度 d | 产品缺陷 0；流程缺陷 2（钩子形同虚设、文档张冠李戴） | 见下表 |
+| 逃逸率 e | 0 | — |
+
+**本轮判断**：仓库此前 **0 提交、全部 untracked**。这意味着二十一轮的「本轮改了什么、为什么改」全靠质量日志叙述，`git diff` 回答不了任何问题；也意味着任何一次误操作都没有回退点。这轮建基线，并把「提交前必须过什么」接进钩子——但只接**快且必须过**的两道，不把分钟级的四目标测试塞进 pre-commit（那样人会直接 `--no-verify`，钩子就废了）。
+
+| 决策 | 做法 | 理由 |
+| --- | --- | --- |
+| 入库判据是「能否重建」 | 忽略 `_build/` `dist/` `desktop-dist/` `.mooncakes/` `.repos/` `.deveco/` `.workbuddy/` `moonbit-docs.zip` | 能由脚本重建的不进库：`.deveco/` 53MB（node_modules）、`.repos/` 12.5MB（依赖缓存）都是环境而非项目 |
+| 钩子强制 LF | 新增 `.gitattributes`：`.githooks/**`、`*.sh` 用 `eol=lf` | Windows 上 `core.autocrlf=true` 会把 shebang 变成 `#!/bin/sh\r`，钩子**根本不执行**——这不是「检查没通过」，是「检查没发生」，最难发现 |
+| pre-commit 只跑两道 | `moon fmt --check` + `moon check --target native --deny-warn` | 十几秒能接受；分钟级的检查会被常态化绕过，而一旦「反正要 --no-verify」，钩子就等于没有 |
+| 重写 dev-workflow.md | 旧版是 `image.mbt` 的流程（`check_*.mjs`、11 环发版），照做会引用不存在的命令 | 文档张冠李戴比没有文档更坏：它会让下一个人按错的顺序验证，然后怀疑产品 |
+| 反向验证钩子 | 故意加未格式化文件，确认 `git commit` 被拦 | 「配了 hooksPath」不等于「钩子会跑」；只有一次被拦下的提交才能证明它真的在链路上 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 首个基线提交 | `3429ad9`，162 个文件，最大 0.27MB；提交过程中钩子自动跑过并通过 | `git log --oneline`；提交输出 `pre-commit: OK` |
+| 钩子正向 | 干净工作区提交：`fmt --check` → `check --deny-warn` → `OK` | 同上 |
+| 钩子反向 | 加 `core/types/hook_probe.mbt`（未格式化）→ `git commit` 被拦、未产生新提交 | `pre-commit 拦截：存在未格式化文件`，exit 1 |
+| 清理 | 删探针文件、`git reset`，`git status` 0 变更、`moon fmt --check` exit 0 | 两条命令读数 |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D26 | `.githooks/pre-commit` 内容只有一行 `moon check`，等于既不拦格式化也不拦告警（`moon check` 默认不 deny-warn） | 钩子来自模板，从未按本项目门禁改写；而 `core.hooksPath` 当时也没配，所以双重失效 | 重写为 `fmt --check` + `check --deny-warn`，配 `core.hooksPath`，并用「故意弄脏 → 被拦」反向验证 |
+| D27 | `dev-workflow.md` 通篇是 `image.mbt` 的流程与脚本名 | 文档从别的项目复制，只在顶上加了迁移提示；提示是诚实，但正文仍会误导 | 按 APO 实际流程重写：迭代顺序、九道门禁、提交纪律、外部服务验收前提、Windows 坑、四种假绿 |
+
+**诚实边界**：
+
+1. 钩子只保证「格式化 + native 零告警」；四目标测试、覆盖率、release、G8/G9 矩阵都不在其中——这些靠 `quality_gate.sh` 与 CI。
+2. `--no-verify` 永远能绕过。钩子拦的是疏忽，不是故意。
+3. 本轮没有远端：基线只在本地 `main`，没有 push（也还没有远端仓库）。
+4. 覆盖率与用例数本轮未变，因为改的是版本库与流程，不是产品代码。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt、G2 native `--deny-warn`、G3 四目标 check、G4 `test --target all` 242/242（js 254/254）、G5 release 同绿、G6 `moon info`、G7 覆盖率 93.0%、G8 / G9 矩阵 enforce 均 exit 0；另有 pre-commit 正反两向实测。
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。
