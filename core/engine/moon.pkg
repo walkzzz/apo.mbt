@@ -1,0 +1,18 @@
+// APO sync event-driven engine: submit (slash-command vs natural-language
+// dispatch) → execute → Array[EngineEvent]; 16 slash-command parser,
+// query/task ops, human-in-the-loop ops, session restore.
+// Implemented in T016/T017/T019/T023.
+
+import {
+  "walkzzz/apo/core/types",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/messaging",
+  "walkzzz/apo/core/registry",
+  "walkzzz/apo/core/task",
+  "walkzzz/apo/core/collab",
+  "walkzzz/apo/core/orchestration",
+  "walkzzz/apo/core/audit",
+  "walkzzz/apo/core/llm",
+  "moonbitlang/core/json",
+  "moonbitlang/core/debug",
+}

@@ -1,0 +1,147 @@
+name: check
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: |
+          moon version --all
+
+      - name: moon update
+        run: |
+          moon update
+
+      - name: moon check (four targets, deny-warn)
+        run: |
+          moon check --target native --deny-warn
+          moon check --target js --deny-warn
+          moon check --target wasm --deny-warn
+          moon check --target wasm-gc --deny-warn
+
+      - name: format diff
+        run: |
+          moon fmt
+          git diff --exit-code
+
+      - name: moon info (interface gate)
+        run: |
+          moon info
+          git diff --exit-code
+
+      - name: moon test (four targets)
+        run: |
+          moon test --target all
+
+      - name: moon test --release (four targets)
+        run: |
+          moon test --target all --release
+
+  escape-watch:
+    name: escape-rate (outer loop)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 外环观测：统计逃逸缺陷数与逃逸率 e。默认只告警不阻断；
+      # 累计 ≥3 条真实回写时输出告警，提示回到 quality-log.md 做归因与补强。
+      - name: escape rate watch
+        run: bash scripts/escape_watch.sh
+
+  traceability:
+    name: requirement-trace (three-point alignment)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # 覆盖率只回答「代码有没有被执行」；本 job 回答「每条 FR/SC 有没有人守着」：
+      # 规范编号 → 代码锚点 → 用例锚点。白名单缺口必须在脚本里显式声明。
+      - name: trace matrix (enforce)
+        run: bash scripts/trace_matrix.sh --enforce
+
+      # Edge Cases 同样是规范承诺：清单条目数须与 TESTING.md §4.2 矩阵行数一致，
+      # 且矩阵引用的用例名必须真实存在（防止「表格腐化成注释」）。
+      - name: edge-case matrix (enforce)
+        run: bash scripts/check_edge_matrix.sh --enforce
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: moon version
+        run: |
+          moon version --all
+
+      - name: moon update
+        run: |
+          moon update
+
+      - name: moon test --enable-coverage
+        run: |
+          moon test --enable-coverage
+
+      # report summary 紧邻采集步骤，确保基于新鲜 trace 输出（与本地 G7 同源）。
+      # 2026-12-07 对照实验：collect→report 与 collect→analyze→report 均得
+      # Total: 1920/2074，故原顺序并非缺陷；此处调整仅为缩短数据链路。
+      - name: coverage summary
+        run: |
+          moon coverage report -f summary > coverage-summary.txt
+          cat coverage-summary.txt
+
+      - name: coverage threshold (align with local G7)
+        env:
+          COV_WARN_THRESHOLD: "90"
+          COV_ENFORCE: "0"
+        run: |
+          LINE=$(grep -E '^Total:' coverage-summary.txt | tail -1)
+          FRAC=$(printf '%s' "$LINE" | grep -oE '[0-9]+/[0-9]+' | head -1)
+          if [ -z "$FRAC" ]; then
+            echo "::error::无法从 coverage-summary.txt 解析 Total 行"
+            exit 1
+          fi
+          PCT=$(awk -F/ '{ printf "%.1f", $1 * 100 / $2; exit }' <<< "$FRAC")
+          echo "覆盖率 ${PCT}%，告警线 ${COV_WARN_THRESHOLD}%"
+          if awk "BEGIN { exit !($PCT < $COV_WARN_THRESHOLD) }"; then
+            echo "::warning::覆盖率 ${PCT}% 低于告警线 ${COV_WARN_THRESHOLD}%"
+            if [ "$COV_ENFORCE" = "1" ]; then
+              echo "::error::覆盖率阻断已开启（COV_ENFORCE=1）"
+              exit 1
+            fi
+          else
+            echo "覆盖率 ${PCT}% ≥ 告警线 ${COV_WARN_THRESHOLD}% ✓"
+          fi
+
+      - name: moon coverage analyze
+        run: |
+          moon coverage analyze > uncovered.log
+          cat uncovered.log
+
+      - name: upload coverage artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            uncovered.log
+            coverage-summary.txt

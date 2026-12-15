@@ -1,0 +1,46 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/agents/demo"
+
+import {
+  "moonbitlang/core/debug",
+  "walkzzz/apo/core/engine",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub const DEMO_DISCUSSION_TASK : String = "撰写评审文档"
+
+pub const DEMO_PIPELINE_TASK : String = "撰写技术方案"
+
+pub fn events_await_human(Array[@types.EngineEvent]) -> Bool
+
+pub fn events_contain_text(Array[@types.EngineEvent], String) -> Bool
+
+pub fn install_demo_team(@engine.Engine, DemoAgent, DemoAgent) -> Array[@types.EngineEvent]
+
+pub fn reattach_demo_team(@engine.Engine, DemoAgent, DemoAgent) -> Unit
+
+// Errors
+
+// Types and methods
+pub(all) struct DemoAgent {
+  agent_id : String
+  name : String
+  capabilities : Array[String]
+  deliverable_kind : String
+  outline : Array[String]
+  behavior : DemoBehavior
+}
+pub fn DemoAgent::doc(DemoBehavior) -> Self
+pub fn DemoAgent::modeling(DemoBehavior) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DemoBehavior {
+  Normal
+  Timeout
+  Conflict
+}
+
+// Type aliases
+
+// Traits

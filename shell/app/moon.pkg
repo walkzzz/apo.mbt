@@ -1,0 +1,19 @@
+// T026 装配层（US-9）：把「引擎 + 示例团队 + 本地 Ollama + rabbita UI」接成一个可跑应用。
+//
+// 纯装配、不放业务逻辑：命令执行、面板快照、默认配置都在这里，
+// 但全部是对 core/* 的调用，本包不新增规则。
+
+import {
+  "walkzzz/apo/core/engine",
+  "walkzzz/apo/core/types",
+  "walkzzz/apo/core/llm",
+  "walkzzz/apo/agents/demo",
+  "walkzzz/apo/shell/js",
+  "walkzzz/apo/shell/ui",
+  "moonbit-community/rabbita",
+  "moonbit-community/rabbita/cmd",
+  "moonbit-community/rabbita/sub",
+  "moonbitlang/core/json",
+}
+
+supported_targets = "js"

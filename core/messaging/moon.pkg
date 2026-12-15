@@ -1,0 +1,10 @@
+// APO message protocol: 17-field common envelope, sign-before-send /
+// verify-before-receive pipeline over CryptoSuite, anti-replay validation
+// (seq + timestamp + session nonce). Implemented in T006.
+
+import {
+  "walkzzz/apo/core/types",
+  "walkzzz/apo/core/crypto",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
+}

@@ -1,0 +1,80 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/collab"
+
+import {
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub fn run_leader_slave(@types.AgentId, Array[CollabStep], String) -> LeaderSlaveResult
+
+pub fn run_pipeline(Array[CollabStep], String) -> PipelineResult
+
+// Errors
+
+// Types and methods
+pub struct CollabStep {
+  agent_id : @types.AgentId
+  run : (String) -> Result[String, @types.CollabError]
+}
+pub fn CollabStep::make(@types.AgentId, (String) -> Result[String, @types.CollabError]) -> Self
+
+pub struct GroupSession {
+  group_id : @types.GroupId
+  members : Array[@types.AgentId]
+  speaking_policy : @types.SpeakingPolicy
+  max_rounds : Int32
+  timeout_ms : Int64
+  disagreement_threshold : Int32
+  started_ms : Int64
+  mut converge : @types.ConvergeStatus
+  mut current_round : Int32
+  mut disagreement_count : Int32
+  mut turn_index : Int32
+  last_vote : Map[String, Bool]
+  mut spoken_this_round : Map[String, Bool]
+  utterances : Array[GroupUtterance]
+}
+pub fn GroupSession::disagreements(Self) -> Int32
+pub fn GroupSession::history(Self) -> Array[GroupUtterance]
+pub fn GroupSession::judge(Self) -> @types.ConvergeStatus
+pub fn GroupSession::needs_escalate(Self) -> Bool
+pub fn GroupSession::new(@types.GroupId, Array[@types.AgentId], @types.SpeakingPolicy, Int32, Int64, Int32, Int64) -> Self
+pub fn GroupSession::round(Self) -> Int32
+pub fn GroupSession::speak(Self, @types.AgentId, String, Bool, Int64) -> Unit raise @types.CollabError
+pub fn GroupSession::state(Self) -> @types.GroupState
+
+pub struct GroupUtterance {
+  agent_id : @types.AgentId
+  text : String
+  round : Int32
+}
+
+pub struct LeaderSlaveResult {
+  leader_id : @types.AgentId
+  outcomes : Array[WorkerOutcome]
+  arbitration : String
+  all_failed : Bool
+}
+
+pub struct PipelineResult {
+  traces : Array[PipelineTrace]
+  final_output : String
+  failed_agent : @types.AgentId?
+}
+
+pub struct PipelineTrace {
+  agent_id : @types.AgentId
+  input : String
+  output : String
+}
+
+pub struct WorkerOutcome {
+  agent_id : @types.AgentId
+  output : String
+  failed : Bool
+}
+
+// Type aliases
+
+// Traits

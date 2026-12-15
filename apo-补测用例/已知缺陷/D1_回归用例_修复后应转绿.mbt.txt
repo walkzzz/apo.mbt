@@ -1,0 +1,43 @@
+///|
+// D1 回归用例（缺陷已确认，修复前预期为红——即「失败用例即缺陷凭证」）。
+// 缺陷：吊销凭证后，同一 agent 可重新 /register 成功，且复用同一凭证号，
+// 生命周期状态仍为 Revoked，注册表不校验凭证状态（见报告 D1）。
+// 修复方向：注册前校验 lifecycle.verify_allowed / 已吊销主体拒绝重注册；
+// track 的 IllegalTransition 不应被静默吞掉。
+// 用法：修复 D1 后，把本文件改名为 core/engine/d1_lifecycle_test.mbt 并跑 moon test。
+
+///|
+/// 注册表是否仍有该 Agent（找不到会 raise）。
+fn d1_has(registry : @registry.Registry, aid : @types.AgentId) -> Bool {
+  let _ = registry.find(aid) catch {
+    _ => return false
+  }
+  true
+}
+
+///|
+test "D1_revoked_credential_must_not_re_register" {
+  let engine = Engine::new(0L)
+  let _ = engine.execute(submit("/register a-1 文档Agent doc"))
+  let aid = @types.AgentId("a-1")
+  let entry = engine.registry.find(aid) catch {
+    _ => abort("首次注册应成功")
+  }
+  let cid = entry.summary.credential_id
+  engine.lifecycle.revoke_and_sync(engine.registry, aid, cid, 1_000L)
+  // 吊销后重注册：期望被拒绝
+  let events = engine.execute(submit("/register a-1 文档Agent doc"))
+  let mut rejected = false
+  for e in events {
+    match e {
+      @types.EngineEvent::MessageShown(role, text) => {
+        if role == @types.MsgRole::Alert && text.contains("注册失败") {
+          rejected = true
+        }
+      }
+      _ => ()
+    }
+  }
+  assert_true(rejected)
+  assert_false(d1_has(engine.registry, aid))
+}

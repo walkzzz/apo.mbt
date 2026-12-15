@@ -1,0 +1,8 @@
+// APO demo agents: sample document/modeling agents used by the built-in demo
+// and blackbox tests. Implemented in T024 (US-8).
+
+import {
+  "walkzzz/apo/core/engine",
+  "walkzzz/apo/core/types",
+  "moonbitlang/core/debug",
+}

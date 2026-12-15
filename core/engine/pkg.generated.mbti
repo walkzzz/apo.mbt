@@ -1,0 +1,137 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/engine"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "walkzzz/apo/core/audit",
+  "walkzzz/apo/core/collab",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/llm",
+  "walkzzz/apo/core/messaging",
+  "walkzzz/apo/core/registry",
+  "walkzzz/apo/core/task",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub const DEFAULT_HEARTBEAT_TIMEOUT_MS : Int64 = 60_000
+
+pub fn submit(String) -> CommandParse
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum AdmissionReject {
+  SuitePolicy(String)
+  CredentialBlocked(String)
+  ReplayOrForgery(String)
+}
+pub fn AdmissionReject::text(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum CommandParse {
+  Command(EngineCommand)
+  TaskText(String)
+  Empty
+  Unknown(String)
+}
+
+pub struct Engine {
+  suite : &@crypto.CryptoSuite
+  op_suite : &@crypto.CryptoSuite
+  mut now_ms : Int64
+  mut replay_last_seq : Int64
+  registry : @registry.Registry
+  lifecycle : @registry.CredentialLifecycle
+  tasks : @task.TaskStore
+  mut group_seq : Int32
+  groups : Map[String, @collab.GroupSession]
+  runners : Map[String, (String) -> Result[String, @types.CollabError]]
+  human_ops : Array[@messaging.Message]
+  mut human_seq : Int64
+  audit : @audit.AuditChain
+  audit_suite : &@crypto.CryptoSuite
+  mut storage : &@types.StoragePort?
+  mut llm_config : LlmConfig
+  mut llm : &@llm.LlmAdapter?
+  mut llm_chain : @llm.LlmChain?
+  mut heartbeat_timeout_ms : Int64
+  mut prefetched_parse : @llm.TaskParse?
+  mut prefetched_for : String
+  mut prefetched_source : String
+}
+pub fn Engine::attach_storage(Self, &@types.StoragePort) -> Unit
+pub fn Engine::bring_agent_online(Self, @types.AgentId) -> Bool
+pub fn Engine::capability_vocab(Self) -> Array[String]
+pub fn Engine::clock(Self) -> Int64
+pub fn Engine::enable_llm(Self, &@llm.HttpTransport) -> Bool
+pub fn Engine::execute(Self, CommandParse) -> Array[@types.EngineEvent]
+pub fn Engine::has_prefetched_parse(Self) -> Bool
+pub fn Engine::human_operations(Self) -> Array[@messaging.Message]
+pub fn Engine::llm_enabled(Self) -> Bool
+pub fn Engine::load_llm_config(Self) -> LlmConfig
+pub fn Engine::new(Int64) -> Self
+pub fn Engine::persist_snapshot(Self) -> Unit
+pub fn Engine::prefetch_parse(Self, @llm.TaskParse, String, String) -> Unit
+pub fn Engine::restore(Self) -> Array[@types.EngineEvent]
+pub fn Engine::save_llm_config(Self, LlmConfig) -> Unit
+pub fn Engine::set_clock(Self, Int64) -> Unit
+pub fn Engine::set_heartbeat_timeout_ms(Self, Int64) -> Unit
+pub fn Engine::set_llm(Self, &@llm.LlmAdapter) -> Unit
+pub fn Engine::set_llm_chain(Self, @llm.LlmChain) -> Unit
+pub fn Engine::set_runner(Self, @types.AgentId, (String) -> Result[String, @types.CollabError]) -> Unit
+pub fn Engine::sweep_heartbeats(Self) -> Array[@types.EngineEvent]
+pub fn Engine::sweep_heartbeats_at(Self, Int64) -> Array[@types.EngineEvent]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EngineCommand {
+  Help
+  Exit
+  List
+  Info(@types.AgentId)
+  Register(String)
+  Unload(@types.AgentId)
+  Status
+  Task(@types.TaskId?)
+  Collab(@types.TaskId?)
+  Group(@types.GroupId?)
+  Abort(@types.TaskId)
+  Retry(@types.TaskId)
+  Approve(@types.TaskId)
+  Escalate(@types.TaskId)
+  HumanJoin(@types.GroupId?)
+  Audit(Int32?)
+}
+
+#derive(@json.FromJson, @json.ToJson)
+pub(all) struct LlmConfig {
+  endpoint : String
+  api_key : String
+  model : String
+  local_endpoint : String
+  local_model : String
+}
+pub fn LlmConfig::empty() -> Self
+pub fn LlmConfig::is_configured(Self) -> Bool
+pub fn LlmConfig::make(String, String, String, String, String) -> Self
+
+#derive(@json.FromJson, @json.ToJson)
+type PersistedAudit
+
+#derive(@json.FromJson, @json.ToJson)
+type PersistedConfig
+
+#derive(@json.FromJson, @json.ToJson)
+type PersistedRegistry
+
+#derive(@json.FromJson, @json.ToJson)
+type PersistedSessions
+
+#derive(@json.FromJson, @json.ToJson)
+type PersistedTasks
+
+// Type aliases
+
+// Traits

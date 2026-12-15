@@ -1,0 +1,16 @@
+{
+  "identifier": "walkzzz.apo",
+  "backend": {
+    "path": ".",
+    "package": "desktop/app"
+  },
+  "frontend": {
+    "path": ".",
+    "dist": "dist"
+  },
+  "package": {
+    "product_name": "APO 编排台",
+    "version": "0.1.0",
+    "output": "desktop-dist"
+  }
+}

@@ -1,0 +1,14 @@
+// APO web UI（T025 / US-9）：rabbita Elm 架构，纯函数 Model/Update + View。
+//
+// 设计取舍：本包**不持有引擎**。update 只产出「要执行的命令文本」，
+// 由 T026 装配入口把命令交给 @engine.submit / Engine::execute，再把
+// EngineEvent 数组回灌成本包的 EngineEventReceived —— 于是 UI 逻辑
+// 可在 js 目标下纯函数测试，不需要 DOM、不需要浏览器。
+
+import {
+  "moonbit-community/rabbita/html",
+  "moonbit-community/rabbita/cmd",
+  "walkzzz/apo/core/types",
+}
+
+supported_targets = "js"

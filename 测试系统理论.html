@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>测试系统理论</title>
+<style>
+  :root{
+    --bg:#f4f7f8; --card:#ffffff; --ink:#1c2b33; --sub:#54646e;
+    --brand:#0f766e; --brand2:#4f46e5; --line:#e1e8e9; --soft:#e6f5f2;
+    --ok:#16a34a; --warn:#d97706; --danger:#dc2626; --gold:#b45309;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;
+    background:var(--bg);color:var(--ink);line-height:1.7;}
+  header{background:linear-gradient(135deg,#134e4a,#0f766e 55%,#4f46e5);
+    color:#fff;padding:48px 24px 40px;}
+  header .wrap{max-width:1080px;margin:0 auto;}
+  header h1{margin:0 0 10px;font-size:30px;letter-spacing:.5px;}
+  header p{margin:0;opacity:.93;max-width:800px;font-size:15px;}
+  .badge{display:inline-block;background:rgba(255,255,255,.18);border:1px solid rgba(255,255,255,.35);
+    padding:4px 12px;border-radius:999px;font-size:13px;margin-bottom:14px;}
+  main{max-width:1080px;margin:-24px auto 60px;padding:0 24px;}
+  nav{background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:16px 18px;margin-bottom:22px;box-shadow:0 6px 18px rgba(15,40,45,.05);}
+  nav b{font-size:14px;color:var(--sub);}
+  nav ul{list-style:none;padding:8px 0 0;margin:0;display:flex;flex-wrap:wrap;gap:8px;}
+  nav a{text-decoration:none;color:var(--brand);font-size:13.5px;background:var(--soft);
+    padding:6px 12px;border-radius:8px;transition:.15s;}
+  nav a:hover{background:var(--brand);color:#fff;}
+  section{background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:24px 26px;margin-bottom:20px;box-shadow:0 6px 18px rgba(15,40,45,.04);}
+  h2{font-size:21px;margin:0 0 6px;display:flex;align-items:center;gap:10px;}
+  h2 .n{background:var(--brand);color:#fff;width:30px;height:30px;border-radius:9px;
+    display:inline-flex;align-items:center;justify-content:center;font-size:15px;}
+  .lead{color:var(--sub);font-size:14.5px;margin:0 0 16px;}
+  h3{font-size:16.5px;margin:20px 0 8px;color:#115e59;}
+  p{margin:8px 0;}
+  ul,ol{margin:8px 0;padding-left:22px;}
+  li{margin:4px 0;}
+  table{width:100%;border-collapse:collapse;margin:14px 0;font-size:14px;}
+  th,td{border:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top;}
+  th{background:var(--soft);color:#115e59;font-weight:600;}
+  tr:nth-child(even) td{background:#fafdfc;}
+  code{background:#102a2a;color:#b7f5e6;padding:2px 6px;border-radius:6px;font-size:13px;}
+  .formula{background:#0f2d2c;color:#d5f6ee;padding:12px 16px;border-radius:10px;
+    font-size:14px;margin:12px 0;overflow-x:auto;white-space:nowrap;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin-top:12px;}
+  .mini{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:#fcfffe;}
+  .mini h4{margin:0 0 6px;font-size:15px;color:var(--brand);}
+  .mini p{margin:0;font-size:13.5px;color:var(--sub);}
+  .flow{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch;margin:14px 0;}
+  .step{flex:1 1 150px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;
+    background:linear-gradient(180deg,#effaf7,#fff);position:relative;min-width:150px;}
+  .step .idx{font-size:12px;color:var(--brand2);font-weight:700;}
+  .step h4{margin:4px 0 6px;font-size:14.5px;}
+  .step p{margin:0;font-size:13px;color:var(--sub);}
+  .callout{border-left:4px solid var(--brand2);background:#eef2ff;padding:12px 16px;
+    border-radius:0 10px 10px 0;margin:14px 0;font-size:14px;}
+  .callout.warn{border-color:var(--warn);background:#fffbeb;}
+  .callout.ok{border-color:var(--ok);background:#f0fdf4;}
+  .callout.gold{border-color:var(--gold);background:#fffbeb;}
+  .tag{display:inline-block;font-size:12px;padding:2px 9px;border-radius:999px;margin:2px 4px 2px 0;}
+  .t-teal{background:#ccfbf1;color:#115e59;}
+  .t-blue{background:#dbeafe;color:#1e40af;}
+  .t-amber{background:#fef3c7;color:#92400e;}
+  .t-red{background:#fee2e2;color:#991b1b;}
+  footer{max-width:1080px;margin:0 auto 40px;padding:0 24px;color:var(--sub);font-size:13px;text-align:center;}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <span class="badge">系统论 · 控制论 · 信息论 · 双环反馈</span>
+    <h1>测试系统理论</h1>
+    <p>把零散的测试活动提升为一门可描述、可度量、可控制、可进化的系统理论：定义测试系统的要素与公理，揭示双环耦合的动力学，给出支配系统行为的定律、状态度量、控制机制与失效模式。</p>
+  </div>
+</header>
+
+<main>
+  <nav>
+    <b>目录导航</b>
+    <ul>
+      <li><a href="#s1">1. 理论的出发点</a></li>
+      <li><a href="#s2">2. 基本概念与公理</a></li>
+      <li><a href="#s3">3. 系统结构：四层模型</a></li>
+      <li><a href="#s4">4. 系统动力学：双环耦合</a></li>
+      <li><a href="#s5">5. 支配定律</a></li>
+      <li><a href="#s6">6. 系统状态与度量</a></li>
+      <li><a href="#s7">7. 控制机制</a></li>
+      <li><a href="#s8">8. 失效模式与反脆弱</a></li>
+      <li><a href="#s9">9. 成熟度模型</a></li>
+      <li><a href="#s10">10. 应用指南与落地清单</a></li>
+    </ul>
+  </nav>
+
+  <section id="s1">
+    <h2><span class="n">1</span>理论的出发点</h2>
+    <p class="lead">为什么需要「系统」视角？因为单个测试用例、单次构建、单个 Bug 都无法回答一个根本问题：<b>我们凭什么相信当前的质量是可接受的？</b></p>
+    <p>传统做法把测试理解为「写用例 → 跑用例 → 修 Bug」的线性活动。但线性活动没有记忆、没有自我修正、无法积累经验。当规模扩大、变更频繁时，它会退化为：测试越跑越慢、缺陷越修越多、团队对红灯麻木、上线靠运气。</p>
+    <p>本理论把测试重新定义为一个<b>闭环控制系统</b>，它同时吸收两份前置方法论：</p>
+    <div class="grid">
+      <div class="mini"><h4>① 控制骨架（来自《代码测试的系统控制方法》）</h4><p>标准 → 度量 → 门禁 → 反馈。回答「如何把测试变成可量化、可拦截、可改进的工程控制」。</p></div>
+      <div class="mini"><h4>② 进化引擎（来自《反馈驱动的软件迭代方法》）</h4><p>用户反馈 + 测试反馈双引擎，六步闭环。回答「如何用反馈持续校准方向与质量」。</p></div>
+      <div class="mini"><h4>③ 系统统一（本理论）</h4><p>把控制骨架嵌入进化引擎，形成一个既有「稳定内核」又有「适应能力」的活系统。</p></div>
+    </div>
+    <div class="callout">一句话概括：<b>测试的目标不是「证明没有 Bug」，而是在给定成本下，把关于质量的不确定性压缩到可接受的水平。</b>测试系统是完成这一压缩的闭环装置。</div>
+  </section>
+
+  <section id="s2">
+    <h2><span class="n">2</span>基本概念与公理</h2>
+    <p class="lead">任何理论都需要明确的研究对象和不可再追问的起点。以下给出测试系统的形式化定义与三条公理。</p>
+
+    <h3>2.1 核心定义</h3>
+    <div class="formula">测试系统 TS = ⟨ O, R, M, G, F, θ ⟩</div>
+    <ul>
+      <li><b>O（Object）</b>：被测对象与环境，包括代码、依赖、数据与运行环境。</li>
+      <li><b>R（Rules）</b>：规则集，即标准层——测试分层、覆盖要求、准入准出判据。</li>
+      <li><b>M（Measurement）</b>：观测与度量，把 O 的运行转化为可比较的数字信号。</li>
+      <li><b>G（Gate）</b>：决策与门禁，依据 θ 对度量结果做放行 / 拦截 / 告警判定。</li>
+      <li><b>F（Feedback）</b>：反馈回路，把决策结果与线上信号回流，修正 R、M、G 与 θ。</li>
+      <li><b>θ（Policy）</b>：控制策略与阈值，是系统的「可调参数」，决定系统行为。</li>
+    </ul>
+    <p>其中，<b>反馈 F 是区分「测试活动」与「测试系统」的关键</b>。没有 F，其余要素只是一次性工具的组合。</p>
+
+    <h3>2.2 三条公理</h3>
+    <table>
+      <tr><th>公理</th><th>表述</th><th>直接推论</th></tr>
+      <tr><td><b>A1 可观测性</b></td><td>不可被观测或度量的质量属性，就无法被控制。</td><td>先建度量，再谈门禁；没有数据的质量判断是主观臆测。</td></tr>
+      <tr><td><b>A2 不完备性</b><br>（Dijkstra）</td><td>测试只能证明缺陷存在，不能证明缺陷不存在。</td><td>测试是抽样观测，输出的是<b>置信度</b>而非确定性；因此要结合风险与覆盖多维度逼近。</td></tr>
+      <tr><td><b>A3 闭合性</b></td><td>没有反馈回路的测试不构成系统，只是重复劳动。</td><td>每次缺陷、每次线上问题必须回流为用例、规则或阈值调整。</td></tr>
+    </table>
+    <div class="callout gold">由 A1 + A2 + A3 可得系统的目标函数：<b>最小化「质量不确定性 × 剩余风险 × 反馈延迟」</b>，而不是追求绝对零缺陷。这决定了后续所有控制策略的取舍逻辑。</div>
+  </section>
+
+  <section id="s3">
+    <h2><span class="n">3</span>系统结构：四层模型</h2>
+    <p class="lead">测试系统在纵向上分为四层，每层有明确的输入、处理与输出；层间单向依赖，并跨层存在反馈通路。</p>
+    <table>
+      <tr><th>层</th><th>名称</th><th>输入 → 处理 → 输出</th><th>对应的工程实践</th></tr>
+      <tr><td>L1</td><td><b>规范层</b><br>（Standard）</td><td>需求 / 风险 → 定义分层规范与判据 → 可执行的「合格定义」</td><td>测试策略、准入准出标准、覆盖要求</td></tr>
+      <tr><td>L2</td><td><b>观测层</b><br>（Measure）</td><td>代码运行 → 插桩、采样、统计 → 质量状态向量</td><td>覆盖率、通过率、缺陷密度、逃逸率</td></tr>
+      <tr><td>L3</td><td><b>决策层</b><br>（Gate）</td><td>状态向量 + 阈值 θ → 比较与判定 → 放行 / 拦截 / 告警</td><td>CI 卡点、代码评审、安全与性能门禁</td></tr>
+      <tr><td>L4</td><td><b>进化层</b><br>（Feedback）</td><td>决策结果 + 线上信号 → 归因与学习 → 更新 R、M、G、θ</td><td>缺陷闭环、RCA、迭代复盘、阈值调参</td></tr>
+    </table>
+    <div class="flow">
+      <div class="step"><div class="idx">L1</div><h4>规范层</h4><p>定目标：测什么、算什么算合格</p></div>
+      <div class="step"><div class="idx">L2</div><h4>观测层</h4><p>看现状：用数据替代主观判断</p></div>
+      <div class="step"><div class="idx">L3</div><h4>决策层</h4><p>做拦截：不合格不得进入下一阶段</p></div>
+      <div class="step"><div class="idx">L4</div><h4>进化层</h4><p>再校准：让系统越跑越准</p></div>
+    </div>
+    <div class="callout">结构完整性原理：<b>任一层缺失，系统就降级</b>。缺 L1 → 测试无标准、各自为政；缺 L2 → 凭感觉决策；缺 L3 → 标准形同建议；缺 L4 → 重复踩坑、能力不增长。</div>
+  </section>
+
+  <section id="s4">
+    <h2><span class="n">4</span>系统动力学：双环耦合</h2>
+    <p class="lead">系统不是静止的分层结构，而是两个不同节奏的反馈回路在耦合运转。理解双环，才能理解「为什么测试既要守住质量，又要跟上产品」。</p>
+
+    <h3>4.1 内环：质量控制环（快环）</h3>
+    <p class="lead">周期以分钟到天计，作用于开发流水线内部。</p>
+    <div class="flow">
+      <div class="step"><div class="idx">1</div><h4>规范</h4><p>分层规范 + 阈值 θ</p></div>
+      <div class="step"><div class="idx">2</div><h4>开发</h4><p>左移写测试、静态扫描</p></div>
+      <div class="step"><div class="idx">3</div><h4>观测</h4><p>覆盖率 / 通过率 / 缺陷</p></div>
+      <div class="step"><div class="idx">4</div><h4>门禁</h4><p>拦截、放行、告警</p></div>
+      <div class="step"><div class="idx">5</div><h4>修正</h4><p>改代码 / 补用例 → 回到观测</p></div>
+    </div>
+
+    <h3>4.2 外环：价值校准环（慢环）</h3>
+    <p class="lead">周期以周到月计，作用于产品迭代层面。</p>
+    <div class="flow">
+      <div class="step"><div class="idx">1</div><h4>双源反馈</h4><p>用户反馈 + 测试反馈</p></div>
+      <div class="step"><div class="idx">2</div><h4>分析转化</h4><p>归类、聚类、根因分析</p></div>
+      <div class="step"><div class="idx">3</div><h4>决策排序</h4><p>RICE / 风险优先</p></div>
+      <div class="step"><div class="idx">4</div><h4>迭代交付</h4><p>小批量、灰度发布</p></div>
+      <div class="step"><div class="idx">5</div><h4>验证沉淀</h4><p>指标对比 → 校准目标与阈值</p></div>
+    </div>
+
+    <h3>4.3 耦合接口与稳定条件</h3>
+    <ul>
+      <li><b>内环 → 外环</b>：输出质量信号（逃逸率、缺陷趋势、回归频次、性能劣化），触发外环的质量/技术债专项决策。</li>
+      <li><b>外环 → 内环</b>：注入资源分配与目标调整（提高某模块覆盖阈值、为高风险路径增加集成测试、放宽低价值区域的门禁）。</li>
+      <li><b>稳定条件</b>：内环周期必须显著短于外环周期。内环越快，外环拿到的质量信号越新鲜；若内环慢于外环，质量债务会快于偿还速度累积，最终导致外环被缺陷淹没。</li>
+    </ul>
+    <div class="callout ok">双环的意义：<b>内环保证「做得对」，外环保证「做对的事」</b>。只有内环 → 高效地生产没人要的东西；只有外环 → 方向正确但质量崩塌。两者耦合，才是可持续的迭代。</div>
+  </section>
+
+  <section id="s5">
+    <h2><span class="n">5</span>支配定律</h2>
+    <p class="lead">以下七条定律描述测试系统的典型行为规律，是制定策略与解释现象的理论依据。</p>
+    <table>
+      <tr><th>定律</th><th>表述</th><th>实践含义</th></tr>
+      <tr><td><b>L1 反馈延迟定律</b></td><td>纠偏成本随反馈延迟近似指数增长：<code>C ≈ C₀·e^(k·Δt)</code></td><td>缩短反馈周期是第一杠杆；左移、小批量、快速构建都在此列。</td></tr>
+      <tr><td><b>L2 分层经济定律</b></td><td>单位缺陷发现成本随测试层级上升而陡增，反馈速度则反向递减。</td><td>底层用例多而快、顶层少而精；避免脆弱的「倒金字塔」。</td></tr>
+      <tr><td><b>L3 覆盖必要不充分定律</b></td><td>高覆盖率不蕴含无缺陷；低覆盖率必然蕴含高风险。</td><td>覆盖率是下界约束（必要条件），必须与变异测试、风险分析互补。</td></tr>
+      <tr><td><b>L4 门禁适配定律</b></td><td>门禁强度超过团队成熟度时，会被绕过而失效。</td><td>先告警、再阻断，渐进收紧；豁免必须有审计与到期时间。</td></tr>
+      <tr><td><b>L5 信噪比定律</b></td><td>系统决策质量 ∝ 有效信号 / 噪声。Flaky 用例与重复反馈是噪声。</td><td>治理不稳定用例、去重归类反馈，红灯才值得信任。</td></tr>
+      <tr><td><b>L6 逃逸守恒定律</b></td><td>缺陷逃逸率衡量的是测试系统对真实缺陷的召回能力，是系统自身的健康指标。</td><td>不要把逃逸简单归咎于「代码差」；它提示测试策略与门禁存在盲区。</td></tr>
+      <tr><td><b>L7 闭环增值定律</b></td><td>每次缺陷若沉淀为回归用例与门禁规则，系统能力单调递增。</td><td>「缺陷 → 用例 → 回归集 → 门禁」是质量资产的复利来源。</td></tr>
+    </table>
+  </section>
+
+  <section id="s6">
+    <h2><span class="n">6</span>系统状态与度量</h2>
+    <p class="lead">依据 A1，系统必须用状态向量描述，而不是用「感觉还行」描述。</p>
+
+    <h3>6.1 状态向量</h3>
+    <div class="formula">S(t) = ( p, c<sub>Δ</sub>, d, e, τ, t<sub>fb</sub>, f )</div>
+    <table>
+      <tr><th>分量</th><th>含义</th><th>类型</th><th>健康方向</th></tr>
+      <tr><td>p</td><td>测试通过率</td><td>领先指标</td><td>越高越好（但需防用例失效）</td></tr>
+      <tr><td>c<sub>Δ</sub></td><td>变更覆盖率（Diff Coverage）</td><td>领先指标</td><td>越高越好，最实用</td></tr>
+      <tr><td>d</td><td>缺陷密度（每千行缺陷数）</td><td>滞后指标</td><td>越低越好</td></tr>
+      <tr><td>e</td><td>缺陷逃逸率（上线后缺陷占比）</td><td>滞后指标</td><td>越低越好，系统有效性核心</td></tr>
+      <tr><td>τ</td><td>缺陷平均修复时长 MTTR</td><td>滞后指标</td><td>越低越好</td></tr>
+      <tr><td>t<sub>fb</sub></td><td>构建 / 测试反馈时长</td><td>领先指标</td><td>越低越好（对应 L1）</td></tr>
+      <tr><td>f</td><td>不稳定用例率（Flaky Rate）</td><td>噪声指标</td><td>越低越好（对应 L5）</td></tr>
+    </table>
+
+    <h3>6.2 健康度与控制目标</h3>
+    <div class="formula">H = w₁·p + w₂·c<sub>Δ</sub> − w₃·d − w₄·e − w₅·τ − w₆·t<sub>fb</sub> − w₇·f</div>
+    <ul>
+      <li><b>控制目标</b>：H 单调不降，且所有分量不越过硬约束（如阻断级缺陷数 = 0）。</li>
+      <li><b>推荐门禁组合</b>：变更覆盖率 ≥ 80% + 全量分支覆盖不下降 + 0 个阻断级缺陷。</li>
+      <li><b>领先 vs 滞后</b>：领先指标预测未来质量，用于日常拦截；滞后指标验证系统有效性，用于周期性校准。只看前者会「指标好看但线上崩」，只看后者则永远在救火。</li>
+    </ul>
+    <div class="callout warn">Goodhart 警告：<b>当指标变成目标，它就不再是好指标</b>。用单一覆盖率驱动，会得到大量「只执行不断言」的僵尸用例。必须用逃逸率等滞后指标反向校准领先指标。</div>
+  </section>
+
+  <section id="s7">
+    <h2><span class="n">7</span>控制机制</h2>
+    <p class="lead">控制论给出三类基本控制方式，测试系统对应地组合使用。</p>
+    <div class="grid">
+      <div class="mini"><h4>① 前馈控制（Feedforward）</h4><p>在缺陷发生前干预：测试左移、风险驱动测试、变更影响分析、契约先行。对应「预防成本低于修复成本」。</p></div>
+      <div class="mini"><h4>② 反馈控制（Feedback）</h4><p>在缺陷发生后拦截与回流：质量门禁、缺陷闭环、RCA、监控告警与自动回滚。对应「不让问题流到下游」。</p></div>
+      <div class="mini"><h4>③ 自适应控制（Adaptive）</h4><p>根据系统状态动态调整 θ：逃逸率上升则提高变更覆盖阈值、增加集成层用例；Flaky 率上升则隔离用例。让系统自己调节参数。</p></div>
+    </div>
+
+    <h3>7.1 控制律示例</h3>
+    <table>
+      <tr><th>触发条件（观测）</th><th>控制动作（决策）</th><th>预期效果</th></tr>
+      <tr><td>逃逸率 e 连续两周高于基线</td><td>提高 c<sub>Δ</sub> 阈值；增加集成层测试；启动 RCA</td><td>补齐测试盲区，恢复召回能力</td></tr>
+      <tr><td>某模块缺陷密集</td><td>提高该模块变更覆盖要求；安排重构专项</td><td>降低局部风险密度</td></tr>
+      <tr><td>回归问题频发</td><td>做变更影响分析，精准选回归集；降低耦合</td><td>抑制架构腐化</td></tr>
+      <tr><td>反馈时长 t<sub>fb</sub> 过长</td><td>分层执行：单测秒级、E2E 夜间；拆小流水线</td><td>缩短内环周期（L1）</td></tr>
+      <tr><td>Flaky 率 f 偏高</td><td>隔离到 quarantine 区，限期修复</td><td>提升信噪比（L5）</td></tr>
+      <tr><td>线上崩溃集中于某版本</td><td>触发回滚 / 热修复，优先于新需求</td><td>控制线上影响面</td></tr>
+    </table>
+  </section>
+
+  <section id="s8">
+    <h2><span class="n">8</span>失效模式与反脆弱</h2>
+    <p class="lead">系统也会生病。识别典型失效模式，是让系统长期健康的前提。</p>
+    <table>
+      <tr><th>失效模式</th><th>症状</th><th>根因</th><th>对策</th></tr>
+      <tr><td><b>反馈断裂</b></td><td>做完不知道有没有用</td><td>缺验证环节，闭环未合拢</td><td>指标前后对比 / A-B 验证 / 反馈回应</td></tr>
+      <tr><td><b>结构倒挂</b></td><td>E2E 脆弱、单测稀少</td><td>分层失衡（L2 定律）</td><td>补底层、削顶层、稳定用例</td></tr>
+      <tr><td><b>门禁虚设</b></td><td>集体绕过 CI、红灯无人管</td><td>强度失配（L4 定律）</td><td>渐进收紧 + 豁免审计</td></tr>
+      <tr><td><b>指标操纵</b></td><td>覆盖达标但缺陷频发</td><td>单一 KPI 驱动（Goodhart）</td><td>多指标组合 + 逃逸率校准</td></tr>
+      <tr><td><b>噪声淹没</b></td><td>告警疲劳、红构建被忽略</td><td>Flaky 与重复反馈（L5 定律）</td><td>隔离治理、去重归类</td></tr>
+      <tr><td><b>局部最优</b></td><td>单测全绿但集成崩溃</td><td>只见树木不见契约</td><td>契约测试 + 关键 E2E 主链路</td></tr>
+    </table>
+    <div class="callout ok">反脆弱设计：<b>让系统从故障中获益</b>。每次线上问题都强制走完「缺陷 → 回归用例 → 门禁规则 → 阈值校准」；再通过混沌工程主动注入故障，在受控环境中暴露弱点，把「意外的打击」变成「主动的演习」。</div>
+  </section>
+
+  <section id="s9">
+    <h2><span class="n">9</span>成熟度模型</h2>
+    <p class="lead">系统的进化可以分级。每个等级都有明确的跃迁条件，避免盲目照搬高阶实践。</p>
+    <table>
+      <tr><th>级别</th><th>名称</th><th>特征</th><th>跃迁条件</th></tr>
+      <tr><td><span class="tag t-red">L1</span></td><td>随机型</td><td>无统一标准，靠个人经验；测试 = 手工点点点</td><td>建立分层规范与准入准出标准</td></tr>
+      <tr><td><span class="tag t-amber">L2</span></td><td>规范型</td><td>有测试分层和流程，但主要手工执行，数据零散</td><td>引入覆盖率与通过率度量，接入 CI</td></tr>
+      <tr><td><span class="tag t-blue">L3</span></td><td>度量型</td><td>覆盖率、通过率可见，CI 有基础门禁</td><td>打通缺陷闭环与 RCA，量化逃逸率</td></tr>
+      <tr><td><span class="tag t-teal">L4</span></td><td>闭环型</td><td>双环运转，逃逸率驱动改进，测试反馈参与迭代决策</td><td>实现阈值动态调整与分层自适应</td></tr>
+      <tr><td><span class="tag t-teal">L5</span></td><td>自适应型</td><td>质量可预测，测试组合自主优化，故障注入常态化</td><td>持续演进</td></tr>
+    </table>
+    <div class="callout warn">跃迁原则：<b>先补缺失的层，再提升层的强度</b>。在 L2 就上 L4 的自适应门禁，只会得到被绕过的形同虚设的规则（L4 定律）。</div>
+  </section>
+
+  <section id="s10">
+    <h2><span class="n">10</span>应用指南与落地清单</h2>
+    <p class="lead">理论的价值在于指导行动。以下按「建层 → 控环 → 调参 → 进化」给出落地顺序。</p>
+    <div class="grid">
+      <div class="mini"><h4>① 建规范层（L1）</h4><p>制定分层测试规范与准入准出标准，明确「测到什么程度算过」。</p></div>
+      <div class="mini"><h4>② 建观测层（L2）</h4><p>接入变更覆盖率、通过率、逃逸率、反馈时长，让质量可见。</p></div>
+      <div class="mini"><h4>③ 建决策层（L3）</h4><p>先告警后阻断，把静态扫描与单测接入 CI，渐进上门禁。</p></div>
+      <div class="mini"><h4>④ 稳住内环</h4><p>优先自动化冒烟与接口回归；分层执行，缩短反馈时长。</p></div>
+      <div class="mini"><h4>⑤ 接通外环</h4><p>缺陷分级 + SLA + RCA；测试反馈进入迭代排序，质量与价值并排。</p></div>
+      <div class="mini"><h4>⑥ 自适应进化</h4><p>用逃逸率校准阈值，用 Flaky 率治理噪声，用故障注入检验韧性。</p></div>
+    </div>
+
+    <h3>10.1 在 MoonBit 项目中的应用示例</h3>
+    <p>以本项目（<code>apo.mbt</code>）为例，可按四层模型落地：</p>
+    <ul>
+      <li><b>L1 规范</b>：<code>core/</code> 各包用白盒测试覆盖关键逻辑与错误分支，明确公共 API 的契约测试要求。</li>
+      <li><b>L2 观测</b>：用 <code>moon test</code> + <code>moon coverage analyze</code> 生成覆盖率报告，重点看变更覆盖率而非全量历史覆盖。</li>
+      <li><b>L3 门禁</b>：提交前跑 <code>moon fmt</code> + <code>moon info</code> + <code>moon test</code>，检查 <code>.mbti</code> 接口差异是否符合预期，再允许合并。</li>
+      <li><b>L4 反馈</b>：每个 Bug 修复必须新增回归测试；快照输出变化用 <code>moon test --update</code> 显式更新并复核差异。</li>
+    </ul>
+    <div class="callout">总结：<b>标准是纲，度量是尺，门禁是闸，反馈是轮，双环是引擎</b>。五者合一，测试就从一堆散落的用例，升级为一个可控、可衡量、能自我进化的系统。</div>
+  </section>
+</main>
+
+<footer>
+  测试系统理论 · 由《代码测试的系统控制方法》与《反馈驱动的软件迭代方法》融合提炼 · 可与二者配套使用
+</footer>
+</body>
+</html>

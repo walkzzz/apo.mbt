@@ -1,0 +1,6 @@
+// APO LlmAdapter port: OpenAI-compatible / Ollama / rule-fallback / mock
+// adapters with auto-degradation chain (T022).
+
+import {
+  "moonbitlang/core/json",
+}

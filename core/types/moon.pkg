@@ -1,0 +1,8 @@
+// APO domain types: 7 entities (AgentSummary/AgentCredential/TaskNode/CollabPlan/
+// GroupState/AuditRecord/EngineEvent), 13-state task machine enum, 10 message types,
+// 6 role colors, 4 crypto suites, speaking/convergence enums, ApError family,
+// StoragePort port + MemStorage. Implemented in T003.
+
+import {
+  "moonbitlang/core/json",
+} for "test"

@@ -1,0 +1,759 @@
+# 质量状态日志（测试系统 L4 反馈层）
+
+> 每轮迭代记录状态向量 `S(t)` 与缺陷闭环。规范见根目录 `TESTING.md`。
+
+## 状态向量定义
+
+```
+S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸率 e, MTTR τ, 警告数 w )
+```
+
+## 轮次记录
+
+### 2026-12-07 — T023 收口 / 测试系统落地
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 184（js）/ 182（native） | `moon test --target all` |
+| 通过率 p | 100% | 修复前 178/184 = 96.7% |
+| 变更覆盖率 cΔ | 91.3%（1893/2074） | 2026-12-07 首轮采集；本轮已数字化为门禁基线，见下轮 |
+| 缺陷密度 d | 6 例（均为测试侧） | 0 例实现缺陷 |
+| 逃逸率 e | 0（本轮） | 缺陷在提交前门禁发现 |
+| MTTR τ | < 1 迭代 | 同轮定位并修复 |
+| 警告数 w | 0 | `--deny-warn` 清理 18 处后归零 |
+
+**根因分布**（闭环增值定律的沉淀）：
+
+| 分类 | 数量 | 对策（已落入规范/门禁） |
+| --- | --- | --- |
+| 断言错配（角色） | 4 | TESTING.md §1：新增测试须对齐实现事件角色 |
+| 编码误用（Int64→JSON string） | 1 | TESTING.md §6：手工构造快照须遵循类型编码约定 |
+| 语义错配（收敛阈值） | 1 | TESTING.md §6：断言真实稳定信号，禁止臆测路径 |
+| 规范漂移（dev-workflow） | 1 | TESTING.md §7：单一真值源 + 迁移提示 |
+| 警告累积 | 18 | quality_gate.sh G2：`--deny-warn` 强制拦截 |
+
+**闭环确认**：6/6 缺陷均附回归用例进入回归集；T023 状态由未完成改为完成。
+
+### 2026-12-07（第二轮）— 覆盖率基线数字化 / 白盒不变量 / 门禁健壮化
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 188（js）/ 186（native/wasm/wasm-gc） | 本轮新增 4 例 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **91.5%（1898/2074）** | 基线 91.3%（1893/2074）→ 提升 5 行 |
+| 缺陷密度 d | 0 例新缺陷 | 4 例新增用例均一次通过（白盒 1 次断言修正属用例自身） |
+| 逃逸率 e | 0（本轮） | 无上线后缺陷回写 |
+| MTTR τ | < 1 迭代 | 环境性门禁问题当轮排除 |
+| 警告数 w | 0（四目标） | 新增清理 js 目标 10 处空占位包导入 |
+
+**覆盖率热点（按数据修正待办）**：`commands_audit` 80%、`remote` 80.5%、`execution` 82.3%、`kem` 84.2% 为真实低覆盖区；旧待办指向的 `audit` 已达 98%，故本轮白盒改投 `kem`/`policy` 边界与 `audit` 创世哨兵不变量。
+
+**本轮闭环沉淀**：
+
+| 动作 | 落入位置 |
+| --- | --- |
+| 覆盖率告警线 90%、`COV_ENFORCE=1` 可选阻断 | `quality_gate.sh` G7 + TESTING.md §3/§4 |
+| 4 例不变量/边界测试（风险标签、KEM m/ct 长度、审计链创世哨兵） | `policy_test` / `crypto_test` / `audit_wbtest` |
+| Windows `.ast` 文件锁仅对 `Permission denied` 重试，不掩盖真实错误 | `quality_gate.sh` `run_retry` |
+| js 空占位包 `shell/ui`、`cmd/main` 清理未使用导入 | 各自 `moon.pkg` |
+
+**门禁证据**：`bash scripts/quality_gate.sh` → G1–G7 全绿，exit 0（日志 `_build/gate_full.log`）。
+
+### 2026-12-07（第三轮）— 低覆盖热点错误路径补强
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 194（js）/ 192（native/wasm/wasm-gc） | 本轮新增 6 例 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **92.6%（1920/2074）** | 较第二轮 +22 行；`remote` +15、`commands_audit` +5、`execution` +2 |
+| 缺陷密度 d | 2 例（均为用例自身假设错误） | `description` 必填字段遗漏、`TopologyHint` 未实现 Eq —— 均当轮修正 |
+| 逃逸率 e | 0 | 无上线后缺陷回写 |
+| MTTR τ | < 1 迭代 | 编译期/断言期即发现 |
+| 警告数 w | 0（四目标） | 无新增 |
+
+**按数据选择投入**：从覆盖率 caret 报告逐行判断未覆盖分支的业务语义——
+
+| 文件 | 修复前 | 修复后 | 补测内容 |
+| --- | --- | --- | --- |
+| `commands_audit` | 80%（20/25） | **100%** | `engine_wbtest` 构造签名抹除：ChainBroken 头部断裂点 + 无签名分页文案 |
+| `remote` | 80.5%（103/128） | 92.2%（118/128） | `remote_wbtest` 4 例：chat 响应 6 类格式错误诊断、任务解析 hint 错误、capabilities 混合数组过滤、收敛判定字段错误 |
+| `execution` | 82.3%（223/271） | 83.0%（225/271） | `collab_error_text` 三变体文案全覆盖（超轮次/僵局/超时） |
+
+**主动停止点（覆盖必要不充分定律）**：`execution` 剩余未覆盖多为源码注释明确标注「理论上不可达」的防御兜底（如 `rule_breakdown` 的 `None` 分支）与 `Err(_) => ()` 静默容错。继续补这类分支只是抬数字、不增信号，故不追——把边际投入留给真实逃逸缺陷。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿（G1–G7），js 194/194、其余目标 192/192。
+
+### 2026-12-07（第四轮）— CI 同源 / 逃逸率外环自动化
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 194（js）/ 192（其余） | 本轮无功能改动，用例数不变 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 92.6%（1920/2074） | 无生产代码改动，基线不变 |
+| 缺陷密度 d | 1 例（认知偏差） | 误判 CI 覆盖率顺序为缺陷——对照实验证伪 |
+| 逃逸率 e | 0 | 无上线后缺陷回写 |
+| MTTR τ | < 1 迭代 | 同一轮内用对照实验自我纠正 |
+| 警告数 w | 0（四目标） | 无新增 |
+
+**证据驱动的自我纠正**：初判 `stable_check.yml` 存在「analyze 先于 report 导致无数据」缺陷。对照实验——`collect→report` 与 `collect→analyze→report` 均得 `Total: 1920/2074`——**证伪**该假设：首次失败源于 trace 被前序门禁消耗，非顺序因果。据此把 CI 注释改为客观描述，不写入错误的因果断言（纪律：基于证据、不臆测）。
+
+**本轮闭环沉淀**：
+
+| 动作 | 落入位置 | 理论层 |
+| --- | --- | --- |
+| CI 补 `moon info` 接口门禁（+ git diff） | `.github/workflows/stable_check.yml` check job | L3 决策 |
+| CI 覆盖率阈值检查（告警线 90%，`COV_ENFORCE` 阻断） | coverage job threshold 步骤 | L3 决策 |
+| CI 覆盖率摘要紧邻采集、顺序说明改为证据描述 | coverage job 注释 | L1 规范 |
+| 逃逸率自动判读脚本（三态：静默/告警/阻断，实测通过） | `scripts/escape_watch.sh` | L4 反馈 |
+| CI 新增 `escape-watch` job（非阻断外环观测） | `stable_check.yml` | L4 反馈 |
+| 本地/CI 门禁同源对照表 | `TESTING.md` §5 | L1 规范 |
+
+**门禁证据**：阈值片段本地实测（92.6% 通过、89.5% 检出、开启阻断 exit 1）；逃逸脚本三态实测（e=0 静默、3 条告警、阻断 exit 1）；CI YAML 结构审阅无误。
+
+### 2026-12-07（第五轮）— 补测用例落地 / D1 阻断缺陷修复 / D2 契约接线
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 210（js）/ 208（其余三目标） | 原 194 + 补测 14 + D1 + D2 回归 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **93.9%（1956/2084）** | 较上轮 92.6% 提升；代码行数因修复增至 2084 |
+| 缺陷密度 d | 1 例阻断（D1）+ 2 例契约缺口（D2） | D1 已修，D2 修 1/4，余 3 处列待办 |
+| 逃逸率 e | 0（本轮） | D1 在提交前由评估报告 + 探针发现，未上线 |
+| MTTR τ | < 1 迭代 | 探针取证 → 定位 → 修复 → 回归，单轮完成 |
+| 警告数 w | 0（四目标） | D1 用例曾误放黑盒文件触发 3 处 `test_unqualified_package`，改白盒后归零 |
+
+**输入来源**：`apo-测试系统评估报告.md`（18:41 冻结快照）+ `apo-补测用例/`（5 个用例 + 2 个缺陷凭证）。评估报告基于旧快照，其部分结论已过时（凭证复用、CI 未跑、6 处 warning）——逐条按当前仓库代码取证，不照搬。
+
+**补测用例落地**（README 预期 200/197 基于旧快照；当前 API 更新，5 个文件全部一次跑通）：
+
+| 文件 | 用例数 | 覆盖目标 |
+| --- | --- | --- |
+| `cmd_guard_test.mbt` | 6 | 16 命令参数守卫矩阵 + audit limit 边界 |
+| `human_op_wbtest.mbt` | 3 | FR-020 篡改/未签名人工报文拒绝且不入审计链 |
+| `leader_slave_failure_test.mbt` | 2 | FR-008/011 部分失败继续仲裁、全员失败不伪造结果 |
+| `remote_wbtest.mbt` | +2（合并去重） | 正常响应断言 + 端到端非 JSON content 降级（原有诊断用例保留） |
+| `encapsulate_wbtest.mbt` | 1 | FR-009 封装时跳过已卸载成员 |
+
+**D1 修复（阻断级，SC-006 绕过）**：探针实测 `after_revoke_registry=removed` → `re_register_after_revoke=接入成功` → `lifecycle_status=Revoked` → `registry_state=registered`，状态矛盾复现。根因三处中「凭证复用」在当前仓库已不成立（`issue_credential` 按 agent_id+now_ms 派生），但「注册不校验生命周期」仍在。修复：新增 `CredentialLifecycle::identity_revoked(identity_code)` 按身份码查历史吊销记录，`cmd_register` 前置校验拒绝重注册。回归 `d1_lifecycle_wbtest.mbt` 转绿。
+
+**D2 契约接线（4 处中修 1 处）**：`check_nested_depth` 此前只在单测被调用——已接入 `Engine::execute_plan` 唯一执行入口，超深计划（depth > MAX_PLAN_DEPTH）直接拒绝。回归 `wb_execute_plan_enforces_nested_depth_in_production_path` 经生产路径验证。剩余 3 处（validate_message / enforce_suite_policy+audit_suite / verify_allowed）接线范围涉及消息管道改造，风险高，列为外环待办，不盲目接线引入回归。
+
+**门禁健壮化**：
+- G7 采集前清理 `_build/moonbit_coverage_*.txt`——改代码行后旧 trace 的 counter 长度与新产物不符会导致 `counter length mismatch` 假失败（本轮清 75 个陈旧 trace 后恢复）。
+- `escape_watch.sh` 缺陷自查：本轮日志单元格写「1 例阻断（D1）+ 2 例契约缺口（D2）」时，原 `gsub(/[^0-9]/,"")` 把 D1/D2 编号也拼入，得出 `blocked_count=1131` 假值。改为「只取首个数字串」后回到 10，三态告警复核仍有效。这是外环监控自身的缺陷——由监控输出异常反查发现，同样走「取证→修复→复核」闭环。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G7 全绿（exit 0），js 210 / 其余 208，覆盖率 93.9%。
+
+### 2026-12-14（第六轮）— 准入链接线收口 / D7 生命周期落盘 / D5 参数守卫
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 221（js）/ 219（其余三目标） | 原 210/208 + 准入链 7 例 + 映射/旧快照/嵌套 3 例 + D5 1 例 |
+| 通过率 p | 100% | 四目标全绿（`moon test --target all`） |
+| 覆盖率 cΔ | **93.7%（2052/2191）** | 源码 +107 行（准入链/生命周期快照），覆盖 2052 行；告警线 90% |
+| 缺陷密度 d | 1 例存量（D7 凭证不落盘）+ 1 例低危（D5 参数守卫） | 均为接线过程取证发现 |
+| 逃逸率 e | 0（本轮） | 两例都在提交前被新一轮用例/回归逼出 |
+| MTTR τ | < 1 迭代 | 接线 → 回归变红 → 取证 → 修复 → 回归转绿，同轮完成 |
+| 警告数 w | 0（四目标） | `moon check --target {native,js,wasm,wasm-gc} --deny-warn` 全 0 |
+
+**本轮主题**：第五轮把 D2 修到 1/4，剩三处因为「涉及消息管道改造」被挂起。这一轮的回答是——**不是改造管道，而是补上本来就缺的那一段管道**：引擎没有任何报文准入点，所以三处契约无处可挂。新增 `core/engine/admission.mbt` 作为唯一准入链，把「套件策略 → 凭据状态 → 验签/防重放」三段串起来，挂在人工指令入口与执行调度入口上。
+
+| 契约 | 原状 | 现状（生产路径） | 拒绝形态 |
+| --- | --- | --- | --- |
+| `validate_message` | 仅单测 | 人工通道每条指令过验签 + 会话随机数 + seq 水位 + 时间戳窗口 | 重放/跨会话/过期 → 告警 + 审计 `ADMISSION_REJECT` |
+| `enforce_suite_policy` | 仅单测 | 人工通道改 HYBRID_1（L3 合规），准入首段判定套件下限 | L3 + LEGACY → 直接拒绝，不再进入验签 |
+| `verify_allowed` | 仅单测 | `execute_plan` 调度准入，递归覆盖嵌套子计划 | 冻结/吊销 → 拒绝调度 → 逐级上报 WAIT_HUMAN |
+
+**D7（接线逼出来的存量缺陷）**：`verify_allowed` 一上线，`interrupted_task_marked_retryable_after_restore` 立刻变红——恢复后的引擎里注册表有 Agent、生命周期却没有档案，因为**凭证生命周期从来不落盘**。也就是说，在此之前「刷新页面」等于把所有冻结/吊销状态清零，SC-006 只在进程内成立。修复：`CredentialLifecycle::snapshot/restore/status_of` + 注册表快照新增 `credentials`（Optional，旧快照照常恢复，按「未登记」容忍，不把历史 Agent 全判死）。
+
+**D5（参数守卫语义）**：`/audit 1.9` 截断成 1、`/audit 1e20` 溢出后照跑。`parse_limit` 由「JSON 数字 + 取整」改为逐字符严格整数解析，含 Int32 上限；`/audit 2147483647` 仍合法。
+
+**本轮闭环沉淀**：
+
+| 动作 | 落入位置 | 理论层 |
+| --- | --- | --- |
+| 消息准入链（三段式、拒绝原因可上屏可留痕） | `core/engine/admission.mbt` | L3 决策 |
+| 人工通道套件升级 + 风险分级映射 | `commands_human.mbt` / `admission.mbt` | L3 决策 |
+| 调度准入（含嵌套递归） | `execution.mbt` → `schedulable_issue` | L3 决策 |
+| 凭证生命周期落盘与兼容读盘 | `credential_lifecycle.mbt` / `persist.mbt` | L2 观测 + L3 决策 |
+| 严格整数参数守卫 | `engine.mbt` → `parse_limit` | L1 规范 |
+| 10 例回归用例（含旧快照兼容与嵌套用例） | `admission_wbtest.mbt` / `cmd_guard_test.mbt` | L1 + L4 |
+
+**门禁证据**：`moon check --target {native,js,wasm,wasm-gc} --deny-warn` 四目标 exit 0；`moon test --target all` 219/219（其余三目标）、221/221（js）；`moon fmt --check` 与 `moon info` 通过；覆盖率摘要 `Total: 2052/2191`（93.7%，≥ 90% 告警线）；`admission.mbt` 66/75、`credential_lifecycle.mbt` 81/88，余下为防御兜底与未知套件分支。
+
+**诚实边界**：`enforce_audit_suite` 仍未接线——归档套件在 `Engine::new` 里静态创建，套件标识没有任何输入口，现在接线只会得到恒真的装饰性判断；等审计套件导入/协商路径出现再接。D6（无 LLM 时降级链「不断但不交付」、边界拒绝后根任务滞留）仍待规范先行。
+
+### 2026-12-14（第七轮）— 把理论执行到全项目：三点对齐门禁 + 审计套件接线收口
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 222（js）/ 220（其余三目标） | 新增 1 例（审计套件拒绝恢复） |
+| 通过率 p | 100% | 四目标全绿 |
+| 覆盖率 cΔ | **93.6%（2060/2201）** | 源码 +10 行（审计套件校验） |
+| 需求对齐 | **34/38 闭环，4 例白名单** | 无 missing / orphaned / untested |
+| 缺陷密度 d | 1 例标注缺陷（FR/SC 锚点错位） | `MsgType` 标注 FR-018（报文）实为 FR-019（消息类型） |
+| 逃逸率 e | 0 | 外环脚本判读 e=0 |
+
+**本轮判断**：第六轮把「契约有没有接到生产路径」补上了，但还缺一个维度——**用例很绿，不代表它验的就是规范要求的那件事**。覆盖率只回答「代码被执行了吗」，回答不了「这条 FR/SC 有没有人守着」。于是本轮把 `spec.md` 的 38 条 FR/SC 当作锚点，做了一次全项目体检，并把体检变成可复跑的门禁。
+
+**体检结果（首跑，未修锚点前）**：closed 16 / untested 8 / orphaned 3 / missing 9。逐条取证后发现，missing 里没有一条是「需求没做」，全部是**锚点缺失**：实现和用例都在，只是没有编号可追溯。唯一真实的实现缺口是 US-9（前端 / Pages / proton），共 4 条，进白名单并写明原因。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 新增 `scripts/trace_matrix.sh` | 按 spec 编号核对「代码锚点 × 用例锚点」，输出矩阵与缺口；`--enforce` 阻断 | `_build/trace-matrix.txt` |
+| 门禁接入 | `quality_gate.sh` G8 + CI `traceability` job | 本地 exit 0；G8 在 G7 覆盖率之后 |
+| 白名单显式化 | FR-001 / FR-003 / FR-027 / SC-009（均属 US-9），脚本内写原因 | 不静默通过 |
+| 锚点回补 | 12 处代码锚点 + 12 处用例锚点，逐条先核对「实现存在、用例存在」再落 | 34 条 closed |
+| 标注错位修复 | `MsgType` 由「十种（FR-018）」改正为 FR-019；报文结构仍锚 FR-018 | 追溯性缺陷，非代码缺陷 |
+| `enforce_audit_suite` 接线 | 判定点落在「从存储恢复审计链」：快照套件声明必须是 ARCHIVE，否则拒绝恢复并告警；旧快照无该字段按 ARCHIVE 兼容 | `wb_audit_snapshot_with_non_archive_suite_rejected` |
+
+**最后一个 D2 契约为什么这样接**：审计套件在引擎里是静态创建的，没有输入口，硬接只会得到恒真判断。但**存储是可改写的**——恢复审计链时读到的套件声明属于外部输入，这就是真实判定点：篡改者若把声明换成 LEGACY，签名链就失去归档语义，此时必须拒绝恢复，而不是照着恢复。
+
+**残留风险（说清楚）**：三点对齐只能证明「锚点存在」，证明不了「锚点写得对」。把编号粘到不相干文件上同样能骗过脚本——机器能守的是「有没有人认领这条需求」，认领得对不对仍需代码评审。这一条写进 TESTING.md §4，作为门禁的解释边界，而不是掩盖。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G8 全绿 exit 0（含 release 双目标与新增对齐门禁）；四目标 `moon check --deny-warn` exit 0；`moon test --target all` 220/220（js 222/222）；`moon fmt --check`、`moon info` 通过；覆盖率 `Total: 2060/2201`（93.6%）；`trace_matrix.sh --enforce` exit 0（closed=34 pending=4）；`escape_watch.sh` e=0。
+
+### 2026-12-14（第八轮）— US-8 示例 Agent 落地：把「异常上报」变成可复跑的演示
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 227（js）/ 225（其余三目标） | 新增 5 例黑盒（`agents/demo/demo_test.mbt`） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **93.6%（2090/2233）** | 新增源码 32 行，全部被黑盒用例覆盖 |
+| 需求对齐 | **34/38 闭环，4 例白名单** | 新增锚点：FR-008 / FR-010 / SC-004 / SC-005 |
+| 缺陷密度 d | 1 例观测层缺陷（D8） | 研讨超轮次时把 `CollabError.RoundLimitExceeded` 枚举名直接上屏 |
+| 逃逸率 e | 0 | `escape_watch.sh` blocked_count 11 → 12 |
+
+**本轮判断**：三点对齐门禁证明了「每条需求都有人认领」，但仍有一个空洞——**规范里写着的「异常必须逐级上报」，此前只有函数级用例，没有一条从用户视角走完全程的证据**。于是按 `tasks.md` 推进 T024，用两个示例 Agent 把 US-8 的整条链路串起来：注册 → 能力检索 → 子任务 → 结构化交付 → 回传 → 研讨 → 异常上报。示例 Agent 只模拟「执行体」，其余全是生产路径，所以它既是演示载体，也是端到端回归载体。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 新增 `agents/demo/demo.mbt` | `DemoAgent`（文档 Agent / 建模 Agent）+ `DemoBehavior`（正常/超时/冲突）+ `install_demo_team`（走真实 `/register` 并挂 runner） | 注册事件含「Agent 已接入」与身份码 |
+| 交付物形态 | 固定字段：【交付物】/ 责任 Agent / 任务输入 / 结构要点（编号）/ 质量自检 | 可被下游解析，不是散文 |
+| 黑盒三模式 | 正常 → 流水线两段交付 + 研讨收敛；超时 → 节点失败即终止上报；冲突 → 持续异议 → 不收敛上报 | 5 例全绿，四目标一致 |
+| 语义边界写明 | 规则模式下能力标签按任务全文匹配，故 `DEMO_PIPELINE_TASK` / `DEMO_DISCUSSION_TASK` 与能力声明一致；接 LLM 后按语义匹配 | 代码注释 + 本条日志 |
+| **D8 修复** | 研讨发言在「进入下一轮超上限」时由会话层抛错，原实现取 `Error.to_string()` 直接上屏，用户看到 `walkzzz/apo/core/types.CollabError.RoundLimitExceeded`；改为按变体翻译成与循环兜底一致的「达到轮次上限 N 未收敛」 | 原有用例 `llm_convergence_false_keeps_baseline_deadlock` 的断言从「包含 RoundLimitExceeded」改为「包含达到轮次上限且不包含 CollabError」 |
+
+**D8 为什么算缺陷而不是文案洁癖**：这条理论上属于 L2 观测层的失效——**系统确实上报了，但上报内容对人不构成信息**。更麻烦的是它会被用例固化：第七轮之前的用例正断言「告警里包含 `RoundLimitExceeded`」，等于把「机器可读、人不可读」写成了验收标准。修的时候没有只改字符串，而是把 `session.speak` 的失败收敛成带类型的 `Result[Unit, CollabError]`，按变体决定文案——这样以后再新增错误变体，编译器会提醒补文案，而不是默默漏出枚举名。
+
+**故意没做的事**：US-9 仍未启动（T025 前端 / T026 装配 / T027 部署 / T028 proton），4 条白名单照旧；D6（无 LLM 时降级链边界拒绝后根任务滞留 INIT）仍等 SC-008 补规范，不先动实现。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G8 全绿 exit 0；四目标 `moon check --deny-warn` exit 0；`moon test --target all` 225/225（js 227/227）、release 同绿；`moon fmt --check`、`moon info` 通过；覆盖率 `Total: 2090/2233`（93.6%）；`trace_matrix.sh --enforce` exit 0（closed=34 pending=4，缺口 0）；`escape_watch.sh` escape_count=0 / blocked_count=12 / e=0.000。
+
+### 2026-12-14（第九轮）— 本机 Ollama 接入：HTTP 200 不等于可用（D9）
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 229（js）/ 227（其余三目标） | 新增 2 例（思考开关 + 空 content 归因） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **93.6%（2102/2245）** | 新增源码 7 行（请求体字段 + 空内容分支） |
+| 需求对齐 | 34/38 闭环，4 例白名单 | 无新增缺口 |
+| 缺陷密度 d | 1 例兼容性缺陷（D9） | 本地 thinking 模型 content 恒空，被判「非合法 JSON」 |
+| 逃逸率 e | 0 | `escape_watch.sh` e=0.000 |
+
+**本轮判断**：环境本身也是输入。本机有 `qwen3:8b` / `deepseek-r1:8b` 等模型后，第一反应是「端点通了就能用」——实测把这个假设打掉了：`POST /v1/chat/completions` 返回 **200**，`usage.completion_tokens` 正常增长，但 `message.content` 是空字符串，全部输出落在 `message.reasoning`。APO 的适配器只读 `content`，于是空串被判「content 非合法 JSON」，用户看到的是格式错误，真实原因是「模型在思考、没开始回答」。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 本机取证 | 同一提示 `max_tokens=64/256` 两次实测：17.3s / 18.2s，`content=""`、`finish_reason=length`、`reasoning` 有长文 | 直接读响应 `message` 字段 |
+| 对照实验 | 加 `think:false` 7.9s 返回「你好」；加 `reasoning_effort:"none"` 3.9s 返回「你好」 | 选后者（OpenAI 兼容层字段） |
+| 适配器修复 | `chat_json` 新增 `reasoning_effort` 参数：本地 Ollama 传 `Some("none")`，远程 OpenAI 传 `None`（非推理模型会拒绝该参数） | `remote.mbt` |
+| 空内容归因 | `content` 为空时按是否带 `reasoning` 分两种文案：带 → 「需关闭思考（reasoning_effort=none）」，不带 → 「检查 token 预算或提示词」 | `empty_content_from_thinking_model_reports_actionable_cause` |
+| 环境探测脚本 | `scripts/ollama_probe.sh`：端点 → 模型 → **按适配器真实请求体**取非空 content，三步任一失败即非零退出 | 本机实跑 PASS，返回 `{\"ok\": true}` |
+| 协议体实测 | 带 `response_format:json_object` + `reasoning_effort:none` 的任务解析提示词，5.1s 返回合法 JSON（`hint: sequential`） | 与 `chat_json` 请求体逐字段一致 |
+
+**D9 为什么值得记**：这是「只看状态码」的典型误判——HTTP 层全绿，语义层全空。它同时说明**探测脚本必须复用生产请求体**：如果脚本只发一个最简 `{"model","messages"}`，就会得到 200 并宣布可用，而真实适配器仍然拿到空串。`ollama_probe.sh` 因此刻意复制 `chat_json` 的字段集，并显式断言「content 首字符不是结束引号」。
+
+**诚实边界**：`ollama_probe.sh` 依赖本机服务与已拉取模型，**不进 CI、不进质量门禁**，只作为接入前的手工体检；`deepseek-r1:8b` 按同类 thinking 模型推断形态相同，但本轮未实测，不写成结论。前端 T025（rabbita）仍未开始，第九轮没有推进它——先把「本地模型能用」这个前置条件做扎实，T026 装配时才有可信的 `enable_llm` 路径。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G8 全绿 exit 0；四目标 `moon check --deny-warn` exit 0；`moon test --target all` 227/227（js 229/229）、release 同绿；`moon fmt --check`、`moon info` 通过；覆盖率 `Total: 2102/2245`（93.6%）；`trace_matrix.sh --enforce` exit 0（closed=34 pending=4）；`escape_watch.sh` escape_count=0 / blocked_count=13 / e=0.000。
+
+### 2026-12-14（第十轮）— US-9 前端落地：FR-001 / FR-003 从白名单转闭环
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 238（js）/ 227（其余三目标） | 新增 9 例 UI 纯函数测试（js 目标专用包） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **93.6%（2102/2245）** | UI 为 js-only 包，未计入 native 覆盖率分母（诚实边界） |
+| 需求对齐 | **36/38 闭环，2 例白名单** | FR-001、FR-003 出白名单转 closed；剩 FR-027、SC-009（部署/分发） |
+| 缺陷密度 d | 0 例新增缺陷 | 本轮为功能落地 |
+| 逃逸率 e | 0 | `escape_watch.sh` e=0.000 |
+
+**本轮判断**：前端是「呈现层」，最容易写成「看着像就行」。本轮把它当成**可测的纯函数系统**来做：`shell/ui` 不持有引擎，`apply(model, msg)` 只返回「新模型 + 待执行命令文本」，引擎事件由装配层回灌。于是 UI 的六类着色、十三态文案、待人工提示、命令下发都能在 `moon test` 里断言，不需要浏览器、不需要 DOM 快照。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| `shell/ui/ui.mbt` | `UiModel` / `UiMsg` / `apply`：四类消息（输入、提交、引擎事件、侧栏快照）纯函数推进 | 9 例测试 |
+| 六类角色着色 | 角色 → `apo-role-*` 类，样式表逐类定义（系统青/主编排蓝/业务绿/研讨黄/告警红/人工紫），测试断言六类互不相同且 CSS 确有定义 | `six_roles_map_to_distinct_css_classes` |
+| 十三态文案 | UI 自己维护映射（不复用引擎私有函数，避免呈现口径绑死实现），测试断言 13 条中文文案唯一 | `task_status_text_covers_13_states_uniquely` |
+| 待人工红色提示 | `AwaitHuman` 事件 → 顶部红条 + 输入区上方提示，文案取引擎原文；提交后清空以待新裁决 | `engine_events_update_stream_tasks_and_awaiting` |
+| 侧栏四面板 | Agent 列表 / 任务树与状态 / 协同组 / 审计日志，内容由装配层灌入查询文本，UI 不解析人读文案 | `panels_refresh_replaces_snapshot` |
+| 无载荷事件不造假 | `RegistryChanged` / `AuditAppended` 只作信号，不生成假消息（测试断言不新增行） | `payload_free_events_do_not_fabricate_lines` |
+| 三点对齐 | FR-001、FR-003 从白名单移除，锚点（代码 3/6 处、用例各 2 处）自动转 closed | `trace-matrix.txt`：closed=36 / pending=2 / 缺口 0 |
+
+**为什么 UI 不自己判断「斜杠命令 vs 任务文本」**：FR-001 的判定权在引擎的 `submit`。UI 若也判一次，就出现两套语法口径——引擎改了前缀规则，UI 还在按旧规则分流。所以 `apply` 把用户输入**原样**作为待执行命令，装配层统一交给 `@engine.submit`，UI 只负责显示「已提交」。
+
+**诚实边界**：① UI 包 `supported_targets = "js"`，不进入 native/wasm 覆盖率分母，93.6% 这个数字**不代表 UI 被覆盖**——UI 的覆盖率证据是那 9 例行为断言，不是行覆盖率；② 本轮的 View 只做「能构造、不崩」的冒烟断言，**没有视觉验收**：配色、布局、滚动行为需要 T026 装配后在浏览器里人工确认；③ 装配入口（T026）、Pages 部署（T027）、proton 封装（T028）仍未开始，FR-027 / SC-009 继续挂白名单。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G8 全绿 exit 0；四目标 `moon check --deny-warn` exit 0；`moon test --target all` 227/227（js 238/238）、release 同绿；`moon fmt --check`、`moon info` 通过；覆盖率 `Total: 2102/2245`（93.6%）；`trace_matrix.sh --enforce` exit 0（closed=36 pending=2）；`escape_watch.sh` escape_count=0 / blocked_count=14 / e=0.000。
+
+### 2026-12-14（第十一轮）— US-9 装配入口打通：两个「假绿」被浏览器推翻
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 新增 4 例（词表注入 2 + 词表兜底 2），改 2 例（边界收终态） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | **93.7%（2159/2305）** | 新增源码 60 行（装配层 js-only + 引擎词表/兜底） |
+| 需求对齐 | 36/38 闭环，2 例白名单 | T026 转 `[x]`；FR-027、SC-009 仍白名单 |
+| 缺陷密度 d | 2 例新缺陷（D10、D11） | 均在浏览器真实运行中暴露，门禁未拦住 |
+| 逃逸率 e | 0 | 属开发期发现，未上线，故不进逃逸通道 |
+
+**本轮判断**：T026 装配层第一次把引擎放进真实浏览器跑，`moon check` 全绿、页面首屏漂亮，但**任务一提交就露出两处假绿**——这正是「单元测试绿 ≠ 系统可用」的教科书样本。两处都不在类型系统能管的地方：一处是 FFI 返回值越界，一处是语义契约错配。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 装配层落地 | `shell/app`（引擎槽位 + 命令执行 + 侧栏快照 + `SyncTransport` + rabbita `update`/`mount`）、`cmd/main`、`assets/index.html`、`scripts/build_web.sh` | `moon build --target js --release` → `dist/main.js` 1.44 MB，`python -m http.server 8787` 首屏通过 |
+| 首屏真实渲染 | 标题「APO 编排台」、系统就绪/恢复/LLM/接入两 Agent 共 5 条消息、输入框 + 提交、右侧四面板（Agent 列表 / 任务树 / 协同组 / 审计链 4 条校验通过） | 内置浏览器 AX + 截图 |
+| **D11** 同步桥接元组失效 | `http_post_json_sync` 返回 `(Bool, String)`，JS 宿主里解构出 `undefined` → `!ok` 恒真 → **每次 LLM 调用都被判"不可用"，静默降级到规则**；而网络面板显示 `POST 200`（此前还记录过 `OPTIONS 200`），极易误判为"链路正常" | 控制台实证：`LLM 同步请求失败…｜响应=undefined` |
+| D11 修法 | extern 改单字符串协议：`"1\n"+响应体` / `"0\n"+原因`，失败原因原样进 `LlmError::Unreachable` 文案；顺带把 HTTP 状态码带进错误串 | `shell/js/js.mbt`、`shell/app/transport.mbt`；修完提示从「已自动降级」变为「LLM 解析：本地 Ollama（qwen3:8b）」 |
+| **D10** LLM 语义路由缺失 | 修完 D11 后 LLM 真生效，却解析出**自造能力标签**（方案设计 / 技术分析 / 文档编写），注册表里是「撰写技术方案 / 撰写评审文档」→ 边界判「以下能力暂无在线 Agent」，任务直接拒收 —— 比降级更糟：模型能用，任务跑不起来 | 浏览器消息流实证 |
+| D10 修法（一）词表注入 | `LlmAdapter` 新增 `parse_task_with_vocab`；OpenAI/Ollama 把注册表能力词表写进提示词（"必须逐项从中选择，不得新造"），`LlmChain` 逐级透传，Mock/Rule 忽略词表 | `wb_parse_task_with_vocab_injects_registry_vocabulary`（抓包断言提示词含词表）、`wb_parse_task_with_vocab_empty_vocabulary_keeps_plain_prompt` |
+| D10 修法（二）规则兜底 | 模型仍给出词表外标签时，用规则分解重试一次，命中即继续执行并如实写「（LLM 能力标签未命中已注册能力，已回退规则解析）」 | `llm_vocab_miss_falls_back_to_rule_breakdown`、`llm_vocab_hit_runs_without_fallback_note` |
+| **D6 收口** 拒绝留孤儿 | 边界拒绝（空注册表 / 能力缺口）时根任务已建却停 INIT，任务树里越堆越多"无状态任务"。先补规范（spec.md Edge 两条），再显式收终态 `ABORTED` + `TASK_REJECT` 审计 + `TaskStatusChanged`/`AuditAppended` 事件 | `/task task-21` 实测返回「[已中止]」；`execute_task_text_empty_registry_shows_boundary_prompt`、`execute_task_text_capability_gap_and_ready` 改断言 |
+| 端到端三链路 | ① 顺序拓扑：受理 → 两 Agent 虚拟执行 → 聚合交付；② 交叉校验：拓扑 `|`、协同组 g-1 建组 → 2 轮 → 已收敛（异议 0）→ `[共识]` 聚合；③ 语义路由：任务「对两个模块的技术方案做交叉评审，指出分歧并汇总」由 qwen3:8b 自行判为 CrossCheck | 浏览器消息流 + 侧栏协同组面板 |
+
+**为什么 D11 必须记一笔**：它是典型的**跨界返回值假设**——MoonBit 侧写 `(Bool, String)`，JS 侧返回 `[bool, string]`，看起来天经地义，实际桥接层解构失败却不报错，只是把 `undefined` 当 `false` 用。悲观默认值把"失败"伪装成"正常降级"，于是系统**功能全在、能力全丢**，日志里还写着"降级适配器"这种听起来很合理的话。教训：跨语言边界要断言"成功路径真的拿到数据"，而不是只看有没有崩。
+
+**D10 的架构含义**：LLM 一旦接入，能力标签就变成两套词汇表之间的翻译问题——模型说的是"方案设计"，注册表说的是"撰写技术方案"。不把注册表词表喂给模型，语义路由就退化成"模型自说自话 + 边界全员拒收"。而词表注入之外还必须留规则兜底，因为提示词约束永远只是概率性的，**不能把可用性押在模型听话上**。
+
+**诚实边界**：① `SyncTransport` 用同步 `XMLHttpRequest`，请求期间阻塞主线程（qwen3:8b 实测 4–5s/次），V1 单用户本地演示可接受，改异步需引擎侧支持异步适配器，已登记待办；② `dist/` 为构建产物，是否入库需 `.gitignore` 决议；③ 视觉验收仅覆盖首屏与消息流配色（截图 + AX），滚动、窄屏、长文本折行未系统验证；④ T027（Pages 部署）、T028（proton 封装）未开始，FR-027 / SC-009 继续挂白名单；⑤ 浏览器验收期间本机 Ollama 曾停止服务，表现为 `ERR_CONNECTION_REFUSED` → 正确降级；恢复服务后同一请求即走 LLM，说明降级链与恢复路径都真实可用。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G8 全绿 exit 0；四目标 `moon check --deny-warn` 0 error / 0 warning；`moon test --target all` 231/231（js 242/242）、release 同绿；`moon fmt --check`、`moon info` 通过；覆盖率 `Total: 2159/2305`（93.7%）；`trace_matrix.sh --enforce` exit 0（closed=36 pending=2，缺口 0）；`escape_watch.sh` escape_count=0 / blocked_count=14 / e=0.000。
+### 2026-12-14（第十二轮）— 分发链：Pages 发布打通，桌面端只给「可验证的那一半」
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 无新增用例（分发链属脚本/配置，不属被测代码） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.7%（2159/2305） | 无变化：本轮未改 MoonBit 源码 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | T027 转 `[x]`；FR-027 / SC-009 仍白名单（桌面产物未生成） |
+| 缺陷密度 d | 0 例新增缺陷 | 反向验证发现 1 处「断言太弱」隐患，已在设计阶段避免 |
+| 逃逸率 e | 0 | `escape_watch.sh` e=0.000 |
+
+**本轮判断**：分发链最容易做成「配置文件写了就算完成」。本轮给自己定了条硬线：**没跑过的路径不许写成已支持**。于是 T027 真正跑通（构建脚本、产物体检、artifact 直传、deploy），T028 只落装配脚本与文档，并在脚本里让「缺工具链」以 exit 3 明确失败——不产假桌面包，也不把 T028 勾上。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| Pages 工作流 | `pages-deploy.yml` 从占位改为实名链路：checkout → setup-moonbit → `bash scripts/build_web.sh` → 产物体检 → `upload-pages-artifact` → `deploy-pages`；`permissions`（pages/id-token）与 `concurrency: pages` 齐备 | YAML 解析通过（jobs=build/deploy，步骤顺序符合预期） |
+| 单一构建源 | CI 不写第二套构建命令，直接调本地同一个 `build_web.sh`；`.nojekyll` 也由该脚本产出 | 本地 `bash scripts/build_web.sh` 产出 1,440,287 bytes |
+| 产物断言收口 | 新增 `scripts/check_pages_bundle.sh`：index.html 必须引用 `./main.js`；main.js 必须含 IndexedDB / 同步 XHR / 样式注入三类胶水；体积下限 200KB | 正向：`✓ Pages 产物完整`；反向：临时目录塞 20 字节 stub → `✗ main.js 缺少 IndexedDB 胶水`，exit 1 |
+| 反向验证的意义 | 「空壳产物」是分发链最典型的假绿：页面能开、引擎跑不起来，线上才发现。断言必须在 CI 之前就把这种产物拦下 | 见上反向实测 |
+| proton 装配脚本 | `scripts/proton/package.sh`：先跑 Pages 产物体检，再装配 `build/proton/{assets,proton.json}`；`--build` 才尝试调 `proton package` | 实跑：装配 3 个文件成功（main.js 1,440,287 bytes）；`--build` → `✗ 未找到 proton 工具链…` exit 3 |
+| 产物目录治理 | `.gitignore` 增补 `dist/`、`build/`；构建产物不入库，仓库只留源码与脚本 | `.gitignore` 末两行 |
+| 白名单理由更新 | FR-027 / SC-009 的白名单说明改为「Pages 已就绪、桌面产物未验证」，白名单不再是「尚未开始」的笼统话 | `trace_matrix.sh --enforce` exit 0，closed=36 pending=2 |
+
+**为什么 T028 不勾选**：装配脚本能跑，但它只证明「输入能装好」，不证明「桌面窗口能起来、IndexedDB 能持久化、LLM 能访问」。`--build` 分支在本机无工具链，任何「已支持桌面端」的表述都是无证据断言。`scripts/proton/README.md` 因此把状态写成三档：✅ 装配可用 / ❌ 产物未生成 / ⚠️ `proton.json` 字段未与真实 schema 对齐。**下一步只需在一台装了 proton 的机器上跑一次 `--build` 并人工点一遍，就能把 T028 收口。**
+
+**Pages 的诚实边界**：GitHub Pages 是 https 源，浏览器会拦截它向 `http://localhost:11434` 的请求（mixed content）。所以**线上页面默认走规则解析，LLM 不可用提示会正常出现**——这不是缺陷，是协议层约束；要接本机模型，用本地 `http://localhost:8787` 起服务。这条已写进工作流注释与 README，避免上线后被当成 bug 报。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G8 全绿 exit 0；四目标 `moon check --deny-warn` 0 error / 0 warning；`moon test --target all` 231/231（js 242/242）、release 同绿；`moon fmt --check`、`moon info` 通过；覆盖率 `Total: 2159/2305`（93.7%）；`trace_matrix.sh --enforce` exit 0（closed=36 pending=2）；`escape_watch.sh` escape_count=0 / blocked_count=14 / e=0.000。
+### 2026-12-14（第十三轮）— Edge 清单自己也需要门禁：T030 反成「矩阵而非用例」，T029 收口
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 无新增用例：取证结论是 10 条 Edge 已被既有用例覆盖，再写同义用例只抬高维护成本 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.7%（2159/2305） | 无变化：本轮未改 MoonBit 源码，只加脚本与文档 |
+| Edge 覆盖 | 10/10 条有用例对应 | 由新门禁 G9 机器校验（行数一致 + 用例名真实存在） |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变（FR-027 / SC-009 待桌面产物） |
+| 缺陷密度 d | 0 例新增缺陷 | 反向验证抓到 1 处脚本自身误报（`--include` 漏掉 `*_wbtest.mbt`），已修 |
+| 逃逸率 e | 0 | 无新增逃逸 |
+
+**本轮判断**：T030 的任务名是「Edge Cases 逐项加固复核」，最容易的交付方式是新建 `core/engine/edge_test.mbt` 再抄 10 个同义用例——**那是把用例数量当质量**。取证先做：逐条比对既有用例，10 条全部已有对应断言（重复注册在 `registry_test` / `credential_test`，全员离线与执行中卸载在 `commands_human_test`，审计分页在 `audit_test` + `cmd_guard_test`，LLM 非法输出在 `llm_test` / `remote_wbtest`，页面关闭恢复在 `persist_test`，重放在 `admission_wbtest`，边界收终态与词表回退在 `engine_test` / `config_test`）。真正缺的不是用例，**是「清单与用例之间的绑定」——没人保证下一条新 Edge 会有人守**。于是本轮把规范清单变成可执行门禁。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| Edge 清单取证 | spec.md 10 条 Edge 逐条定位到既有用例，10/10 命中；其中「全员离线」与「执行中卸载」由同一集成用例覆盖（同一场景的两面） | `TESTING.md §4.2` 矩阵 10 行 |
+| 矩阵落文档 | 新增 §4.2「Edge Cases 覆盖矩阵」：`EDGE-MATRIX` 标记区内一张表，列 Edge 场景 / 用例 / 层级 | 标记区可被脚本稳定解析 |
+| 防腐化脚本 | `scripts/check_edge_matrix.sh` 三重校验：spec 条目数 == 矩阵行数；矩阵反引号内的用例名须是「小写标识符」形态；每个名字须真实存在于 `*test.mbt`（`_test` 与 `_wbtest` 都算） | 正向 `✓ Edge Cases 矩阵与 spec 对齐、且每个用例真实存在`；spec 10 条 / 矩阵 10 行 / 引用 9 个用例（第 5、6 行共用） |
+| 反向实测 A | 把某行用例名改成 `..._renamed` → `✗ 矩阵引用的用例在仓库里不存在` exit 1 | 证明「改名即红」，表格不会烂成注释 |
+| 反向实测 B | spec.md 临时插一条无人守的 Edge → `✗ Edge 条数与矩阵行数不一致：spec=11 矩阵=10` exit 1 | 证明「新增 Edge 必须同时补矩阵」 |
+| 脚本自身缺陷 | 首版只 glob `*_test.mbt`，把 `admission_wbtest.mbt` 里的重放用例误判为不存在；改为 `*test.mbt`；另把 `TASK_REJECT` 这类常量反引号误报用「小写开头」过滤 | 修后 10/10 全部命中，0 误报 |
+| 门禁接线 | `quality_gate.sh` 新增 G9（紧跟 G8），CI `traceability` job 增加 `edge-case matrix (enforce)` 步骤 | `gate exit=0`，G9 行输出 ✓；CI 与本地同源 |
+| T029 fmt 收口 | `moon fmt` 幂等（0 改动）、`moon info` no work to do | 两次 exit 0 |
+| T029 接口基线 | 本仓 61 个包（不含 `.repos` 依赖），57 份 `pkg.generated.mbti` **内容哈希前后完全一致（0 diff）** | `_build/mbti-before.txt` 与 `_build/mbti-after.txt` 逐行比对无差异 |
+| T029 跨后端 | `moon info --target all` exit 0：无后端矛盾，只把 4 个 js-only 包的接口增量列出来 | 缺 `.mbti` 的恰是 `cmd/main`、`shell/app`、`shell/js`、`shell/ui`，四者均 `supported_targets = "js"`；工具链规则是「canonical 后端 = 模块 preferred-backend(native)」，js-only 包本就不产出 canonical `.mbti` |
+
+**诚实边界**（这一轮尤其要写清楚）：
+
+1. **矩阵不证明断言强度**。它只回答「这条 Edge 有用例、且用例名还在」。用例是否真断言了关键行为，仍靠 code review 与覆盖率，矩阵替代不了。反过来，它能挡住另一类更常见的腐化：规范悄悄多了一条、或用例被重构改名后没人回头改文档。
+2. **共用用例是债不是错**。第 5、6 行指向同一用例（`all_offline_discussion_escalates_instead_of_hanging`），因为「全员离线」与「执行中卸载全员」在生产路径上是同一入口的两面。将来该用例若被拆分，矩阵要跟着改一行——这是预期成本。
+3. **57/61 不是遗漏**。js-only 的 4 个包没有 canonical `.mbti`，是 `moon info` 的既定语义（`--target` 只做差异对照、不改变写入后端），不是门禁缺口；G6 在 CI 里比对 `git diff` 仍能保证已有 57 份接口文件不被悄悄改动。
+4. **T030 未新建 `core/engine/edge_test.mbt`**。tasks.md 原写该路径，实际交付改为「矩阵 + 校验脚本」，已在任务行注明变更理由——比留一个只有同义用例的文件更有价值。
+
+**门禁证据**：`bash scripts/quality_gate.sh` G1–G9 全绿 exit 0；`moon check --target native --deny-warn` 0 error / 0 warning，四目标 check 通过；`moon test --target all` 231/231（js 242/242）、`--release` 同绿；`moon fmt --check`、`moon info` 通过（`.mbti` 0 diff）；覆盖率 `Total: 2159/2305`（93.7%，≥ 90% 告警线）；`trace_matrix.sh --enforce` exit 0（closed=36 untested=0 orphaned=0 missing=0 pending=2）；G9 `check_edge_matrix.sh --enforce` exit 0（spec 10 条 = 矩阵 10 行，引用用例全部存在）。
+### 2026-12-14（第十四轮）— 工具链不是「找到就行」：装完必须跑出一条真产物
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 无变化：本轮不改被测代码 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.7%（2159/2305） | 无变化 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 白名单理由改写：从「缺工具链」→「缺 native 入口」 |
+| 缺陷密度 d | 0 例新增缺陷 | 但发现 1 处「文档与事实不符」：包里写的是 `proton package --project`，真实 CLI 是 `proton_cli package` |
+| 逃逸率 e | 0 | 无新增逃逸 |
+
+**本轮判断**：上一轮 `--build` 以 exit 3 失败，理由是「没工具链」。这次把工具链装上了——但装上工具链不等于 T028 完成，也不等于可以改白名单。判据只有一条：**能不能跑出一条真产物**。
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 定位工具链 | 注册表里没有 `protoneer`；真实入口是 `moonbit-community/proton`（运行时绑定 0.11.5）+ `moonbit-community/proton_cli`（开发 CLI） | `moon search proton` / `moon view moonbit-community/proton_cli` |
+| 安装 | `moon install moonbit-community/proton_cli@0.11.5` 成功，落在 `~/.moon/bin/proton_cli.exe` | `proton_cli 0.11.5` |
+| 首次 doctor 是红的 | 运行时已就位，但 `cef_process.exe` 缺失 → 1 error | `<user>\.proton\subprocesses\win32-x64\0.11.5\…` 不存在 |
+| 补齐运行时 | `proton_cli setup`：编译并安装 CEF 子进程 | 再次 `doctor` → `0 errors, 0 warnings, 3 passed`（exit 0） |
+| 冒烟：真产物 | 临时目录 `proton_cli new hello-proton --template minimal` → `build -- --release` → `_build/native/release/build/app/app.exe`；`package --dry-run` 给出计划（formats: app, zip） | 三步全 exit 0，全程在本机真实执行 |
+| 工程结构取证 | 最小工程只有 4 个文件：`moon.mod`（依赖 `moonbit-community/proton@0.11.5` + `moonbitlang/async`）、`proton.project.json`（identifier / backend.package / package）、`app/moon.pkg`（`supported_targets = "native"`、executable）、`app/main.mbt`（`@proton.html(...)` + `load_config()`） | 这正是本仓库缺的东西 |
+| 脚本纠错 | `scripts/proton/package.sh` 原来探测 `proton` / `protoneer` 并调用 `proton package --project`——两个名字都不存在，等于「写了但跑不到」；改为优先 `proton_cli`、先跑 `doctor`、`--build` 缺工程时 exit 4 | 两条分支实测：暂存 exit 0（doctor 全绿随行打印）；`--build` exit 4 |
+| 删掉假配置 | 原 `build/proton/proton.json` 是我们自造的字段（entry / window），与真实 `proton.project.json` schema 无关，容易让人误以为「配置已就绪」 | 已移除，README 写清三样缺失 |
+
+**诚实边界**：工具链好用了，但**本仓库还不是 Proton 工程**——没有 native 入口包，所以没有窗口、没有 IndexedDB 落盘、没有 LLM 出网可验证。T028 保持未勾选，FR-027 / SC-009 仍在白名单，只是理由换成了准确的那一条。下一步不是「再装点什么」，而是写 `desktop/app`（native 入口加载 `build/proton/assets`）+ 根 `proton.project.json`，然后跑一次 `proton_cli build` 与人工点验。
+
+**门禁证据**：`moon test --target all` 231/231（js 242/242）；覆盖率 `Total: 2159/2305`（93.7%）；`trace_matrix.sh --enforce` exit 0（closed=36 pending=2，白名单理由已更新）；`proton_cli doctor` exit 0。
+
+### 2026-12-14（第十五轮）— 桌面端不是「能出 exe」，是「窗口里能跑完一次编排」
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 无变化：本轮只加启动探测与守卫，未新增被测纯函数 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.5%（2159/2310） | −0.2pp：`shell/js` 的 extern 胶水与 `bootstrap` 探测行不可被单元测试覆盖 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | FR-027 / SC-009 仍 pending，但理由从「缺工程」改为「GUI 只能由脚本级验收，未进 G1–G9 自动化」 |
+| 缺陷密度 d | 3 例新缺陷（D12/D13/D14） | 全部在「真窗口里点一次」时才暴露，静态检查与 231 条测试全绿时完全不可见 |
+| 逃逸率 e | 0 | 都在交付前被人工+脚本验收抓住 |
+
+**本轮判断**：T028 的判据不是「`proton_cli build` 退出码 0」，而是**在打包出来的窗口里提交一条任务、走完编排、关掉进程再打开能看到上次的账**。按这条判据，本轮抓到 3 个缺陷。
+
+| 缺陷 | 现象（真窗口实测） | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D12 | 打包应用提交任务后界面永久卡死，CDP 也读不到 DOM；`/api/ps` 空、CPU 空转 | Chromium 的 Local Network Access 检查拦住「`https://proton.localhost` → `http://localhost:11434`」。带 UI 的浏览器会弹授权框，CEF 里无人确认 → 请求永久悬停；引擎侧是同步 XHR → 渲染进程整块卡住 | 启动脚本 `scripts/proton/run_desktop.ps1` 带 `--disable-features=LocalNetworkAccessChecks`；实测同一条 fetch 由「悬停」变 `200 / 312ms`，任务跑出 task-3 并显示「LLM 解析：本地 Ollama（qwen3:8b）」 |
+| D13 | 关掉开关是「卡死」，但双击启动的人不该被罚 | 同上 | `shell/js` 加 `probe_network`（启动 3s 超时探测）+ `http_post_json_sync` 前置守卫：探测判不可达就直接返回失败，降级规则模式。实测无开关启动提交任务**不再卡死**，秒回「以下能力暂无在线 Agent」 |
+| D14 | 页面刷新能恢复，进程重启后恢复成「注册表 0 项｜审计链 1 条」 | Proton 只在应用拥有单实例路由时才把浏览器数据目录指到 `<UserData>/browser`（`resolve_browser_data_dir` 的 `instance_identifier is Some` 守卫）；否则给原生临时 profile | `desktop/app/main.mbt` 加 `app.single_instance(enabled=true)`；重启后实测恢复「注册表 2 项｜任务 2 条｜审计链 13 条」（SC-007 在桌面端成立） |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 建 Proton 工程 | `desktop/app/main.mbt`（`@proton.asset("dist/index.html")`）+ `desktop/app/moon.pkg`（native/executable）+ 根 `proton.project.json`（identifier `walkzzz.apo`） | `moon check --target native --deny-warn` exit 0；`proton_cli doctor` 4 passed |
+| 出真产物 | `bash scripts/proton/package.sh --release` | `desktop-dist/apo/apo.exe`（2.7MB，自带 `libcef.dll`）+ `desktop-dist/apo.zip`（196MB） |
+| 入口路径踩坑 | 曾把入口写成 `desktop/assets/index.html`，打包后资源里只有 `Resources/dist/`，打包应用取不到入口 | 改为 `dist/index.html`（dev 与打包两处同一相对路径），删除 `desktop/assets`、`build/proton` |
+| 自动化验收 | 新增 `scripts/proton/desktop_smoke.ps1`：CDP 连页面 → 读首屏/持久层 → 原生 setter 赋值 + `Event('input')` → 点提交 → 另开连接轮询至任务落账；退出码 0 完成 / 3 能力缺口 / 4 超时 | 打包应用三条路径实测：完成（exit 0）、能力缺口（exit 3）、无开关不卡死（exit 3） |
+| 启动脚本 | `scripts/proton/run_desktop.ps1 [-DebugPort]`：默认带 LNA 开关启动，`-NoLocalLlm` 可关闭 | 实跑输出 `启动：… apo.exe --disable-features=LocalNetworkAccessChecks --remote-debugging-port=9232` |
+| 打包产物不入库 | `.gitignore` 增 `desktop-dist/`（200MB 级，可重新生成） | — |
+
+**诚实边界**：
+
+1. 桌面端 LLM 依赖 `--disable-features=LocalNetworkAccessChecks`，这是 Chromium 侧行为，仓库内无法用配置取代；不带的场景已保证「不卡死、降级可用」，但语义路由会退化。真正的解法是把 `@llm.HttpTransport` 换成原生 HTTP（异步适配器），属于下一轮议题，已写进 TESTING §8。
+2. `desktop_smoke.ps1` 走 `--remote-debugging-port` 调试端口，属验收手段而非生产启动方式；是否把它写进对外 README 由用户拍板（本轮只写进 `scripts/proton/README.md`）。
+3. 关闭/重启用的是 `Stop-Process`（非优雅退出），本轮 SC-007 证据正是在这种最不利条件下取得的；优雅退出未单独验证。
+4. FR-027 / SC-009 仍未进 G1–G9：GUI 无法在 CI 里无人值守跑，`trace_matrix.sh` 保持 2 例白名单，但理由已改为准确的那条。
+
+**门禁证据**：`moon test --target all` 231/231（js 242/242）、release 同绿；覆盖率 `Total: 2159/2310`（93.5%，≥90% 告警线）；`moon fmt --check` 幂等；`moon info` 后 `.mbti` 无功能性变化；`trace_matrix.sh --enforce` exit 0（closed=36 untested=0 orphaned=0 missing=0 pending=2）；`check_edge_matrix.sh --enforce` exit 0；`bash scripts/quality_gate.sh` 全绿 exit 0。
+### 2026-12-14（第十六轮）— US-9 收尾：判据不是「点过一遍」，是「脚本每次都能重跑出同一组断言」
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 无变化：本轮只读契约与真实页面，未新增被测纯函数 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.5%（2159/2310） | 持平 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | FR-027 / SC-009 仍 pending，理由不变 |
+| 缺陷密度 d | 产品缺陷 0；验收脚本缺陷 2（D15/D16） | 两个都出在「驱动真实页面」这一层，产品侧没有新问题 |
+| 逃逸率 e | 0 | 本轮新断言全部先取原文、再写断言，未出现「先写断言再让实现去凑」 |
+
+**本轮判断**：T034 的判据不是「人点过一遍都正常」，而是**同一个脚本每次能重跑出同一组断言**。所以本轮把每条断言都建立在实测输出原文上，任务 id 从告警里动态抓（`HUMAN_REQUEST：任务 (task-\d+)`），不硬编码 `task-1`。
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D15 | `-All` 探针全部超时，读到的 DOM 是「我们正在同步你的浏览数据」 | `Invoke-RestMethod` 把 `/json/list` 的 JSON 数组当作**单个**管道对象返回，`$list \| Where-Object {…}` 的过滤条件恒真，于是连到了 `edge://sync-confirmation-dialog/` 这个 target | 先落到变量再 `Where-Object`，并在脚本里写明原因（这是 PowerShell 里会反复踩的坑） |
+| D16 | 断言「已提交」，实际页面读到旧模型：输入框空着、点提交无效 | 框架的 `input` 处理是异步的，同一次 `Runtime.evaluate` 里「赋值 + dispatchEvent + click」读的是旧状态 | 拆两步：set+dispatch → 停 250ms → 单独 click（fire-and-forget，避免同步 XHR 卡渲染进程）；同一修法同步进 `scripts/proton/desktop_smoke.ps1` |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| T031 README | 8 节：环境要求 / 三分钟跑起来 / 16 命令表 / 三条演示路径 / G1–G9 / 部署 / 目录 / 已知边界 | 命令表逐条对照 `core/engine/engine.mbt` 的 `help_event()` 原文；写明 `moon run cmd/main --target js` **不可用**（`ReferenceError: document is not defined`，`cmd/main` 是浏览器入口），本地开发走 `build_web.sh` + 静态服务器 |
+| T032 四目标构建 | `check --deny-warn` 与 `build` 各四条 exit 0 | `_build\t032-check-<target>.log`、`_build\t032-build-<target>.log` |
+| T032 测试矩阵 | `test --target all`：wasm/wasm-gc/native 各 231/231、js 242/242；`--release` 同绿；`--enable-coverage` 231/231 | `moon coverage report -f summary` → `Total: 2159/2310` |
+| T033 部署 | `dist/index.html` 439 B + `dist/main.js` 1,440,940 B + `.nojekyll`；`check_pages_bundle.sh` exit 0 | 静态服务器 8790 下 `/` 与 `/main.js` 均 200 且字节数一致；title `APO 编排台`、`#app`、`<script type=module src=./main.js>` |
+| T034 UI 逐故事 | 新增 `scripts\ui_story_check.ps1`（CDP，四模式 `-Do/-All/-Tamper/-ClearIdb`）；`-All` **16/16 通过** | 编排闭环 `任务已受理→任务完成→聚合交付`；示例 Agent `doc-agent`+`model-agent`；`LLM 解析：本地 Ollama（qwen3:8b）`；注册/卸载/系统状态；`任务不存在：task-999`；高风险 `HUMAN_REQUEST`→`[等待人工]`→`/approve` 放行完成；`/audit 3` 校验通过 + reload 后 `已从持久层恢复`；命令表 16 条 + 六类角色着色齐 |
+| T034 篡改拒绝 | `-Tamper`：改 IDB 审计快照 `subject_id` 后重载 → `审计链校验失败——断裂点 #93（记录哈希不匹配（内容被篡改））：持久层数据可能被篡改，已放弃恢复`，exit 0 | `-ClearIdb` 回到 `校验：通过` 干净态，供下一轮复跑 |
+| 判据纠偏 | 高风险挂起的触发条件是**任务文本含「高风险」**，不是能力标签 | 只写「删除生产库」会正常执行完成（曾被当作缺陷）；`高风险删除生产库` 才进 `HUMAN_REQUEST`。这一条已按单测 `high_risk_task_holds_then_approve_executes` 对齐 |
+
+**诚实边界**：
+
+1. US-2「心跳离线」只验到 `/status` 在线态，离线场景（Agent 超时被摘除）没有在 GUI 造出来——它需要 `DemoBehavior::Timeout` 的 Agent 与等待窗口，属编排层行为，现有单测已覆盖。
+2. US-3「重试」只验了越界守卫（`任务不存在：task-999`），中断态 `/retry` 成功路径未在 GUI 验；原因同上，需要先造出可重试中断态。
+3. 研讨冲突 → 上报/升级这条路在 GUI 未验：需把 `install_demo_team` 的行为枚举改成 `DemoBehavior::Conflict` 再重编，属改代码而非点验，本轮未纳入（单测覆盖）。
+4. GitHub Pages 线上发布仍未验证：仓库 0 提交，CI 未触发；T033 只到「本地静态服务可访问」。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 exit 0 —— G1 fmt 幂等、G2 native check `--deny-warn` 归零、G3 四目标 check、G4 `test --target all` 231/231（js 242/242）、G5 release 同绿、G6 `moon info`、G7 覆盖率 93.5% ≥ 90%、G8 `trace_matrix.sh --enforce` exit 0（closed=36 untested=0 orphaned=0 missing=0 pending=2）、G9 `check_edge_matrix.sh --enforce` exit 0。
+
+### 2026-12-14（第十七轮）— 边界不是「写进诚实边界」就完事：得让它能被一个脚本重跑
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 242（js）/ 231（其余三目标） | 无变化：演示开关是装配层分流，不改被测纯函数 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.5%（2159/2310） | 持平 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变；但 SC-007 的「中断态可恢复」这轮拿到了 GUI 证据（恢复提示明确写「其中 1 条标记为可重试中断态」） |
+| 缺陷密度 d | 产品缺陷 0；断言缺陷 2（D17 等待太短、D18 假红） | 都在验收脚本里，产品行为没有变化 |
+| 逃逸率 e | 0 | — |
+
+**本轮判断**：上一轮把三条路径写进「诚实边界」，理由都是「要改 `install_demo_team` 的行为枚举再重编，属改代码而非点验」。这个理由本身没错，但它把**可验证性**留在了代码里。这一轮把它挪到装配层：`?demo=timeout` / `?demo=conflict` 打开就是那条路径，关掉就回到正常——于是三条边界变成可重跑断言。
+
+| 决策 | 做法 | 为什么不放进命令表 |
+| --- | --- | --- |
+| 演示开关走 URL 参数 | `shell/js.demo_mode()` 读 `?demo=`，`app.bootstrap` 解析后先 `/unload` 旧团队、再按新模式 `install_demo_team` | 加进 16 条斜杠命令等于承认「用户可以命令一个 Agent 假装超时」，那是把验收手段写进产品语义；URL 参数天然是「我这次打开页面就想看这条路径」 |
+| 切模式必须先卸载 | 注册表里存的是凭证 + 能力，**不存 runner 行为**；不卸载就会沿用恢复出来的旧 runner | 实测反证：不卸载时页面提示「已切到超时」，任务却正常完成 |
+| 开关必须自报家门 | 首屏多一条 `演示模式：示例 Agent 已切到「超时/冲突」——这是行为注入，只用于验收上报链路，不是业务能力` | 避免截图/演示时被误读成产品能力 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 新增 `-Edge` 模式 | `ui_story_check.ps1 -Edge` 自动开/复用三张页面（`?demo=timeout`、`?demo=conflict`、正常页），串联 10 条断言，一次 **10/10 通过** | 见下各行 |
+| 超时上报 | `Agent 执行失败：doc-agent——超时：示例 Agent 模拟超时：文档Agent` → `协同失败：……已逐级上报，等待人工介入（/approve <task-id> 批准，/retry <task-id> 重试）` → 任务树 `[等待人工]` | Edge-2 / Edge-3 |
+| 中断态重试 | `/retry task-N` → `任务重试：task-N——以原请求重新提交（新任务）`；在超时模式下重试会再次失败（符合预期），换正常页面重试已中止任务则真的跑完并出 `【交付物】` | Edge-4 / Edge-9 / Edge-10 |
+| 研讨不收敛 → 升级 | 冲突模式 + `整理并交叉评审季度报告` → 10 轮 `[研讨]…不同意该方案：…` → `协同组 g-1 达到轮次上限 10 未收敛——已逐级上报` | Edge-6 |
+| 全员离线保护 | 等待人工态下把两个 Agent 都 `/unload` 再 `/approve` → `研讨组全员离线（doc-agent,model-agent）：按失败上报处理，不挂死等待` | Edge-7 |
+| 离线边界 | 注册表为空时提交任务 → `注册表为空：请先注册 Agent（提供能力标签），再提交任务` | Edge-8 |
+| 恢复态可见 | 重开页面提示 `已从持久层恢复：注册表 0 项｜任务 10 条（其中 1 条标记为可重试中断态）｜审计链 92 条…` | 段落 C 前置 |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D18 | 回归跑 `-All` 时 US-7 首屏断言变红：期望「LLM：已接入本地 Ollama」，实际「LLM：已按既有配置接入（远程/本地降级链）」 | 断言把「首次装配」的文案当成了唯一文案；profile 里已有配置时走的是另一条分支（本来就是对的） | `Assert-Story` 支持 `re:` 前缀正则断言，这条改为 `re:LLM：(已接入本地 Ollama|已按既有配置接入)`——**假红和假绿一样要修** |
+| D17 | 探索模式 `-Do` 提交后经常读到「只有我发的那句、没有回复」 | 固定 `Start-Sleep 3` 对同步 XHR 的本地模型调用（4–5s/次）太短，命令还没回来就读了 DOM | 加 `-DoWait`（默认 3，边界场景传 12），并把「等多久」显式交给调用方，而不是藏在函数里 |
+
+**诚实边界**：
+
+1. 演示开关是**验收设施**，不进 G1–G9：它需要「静态服务器 + 调试端口浏览器」两件外部前提，CI 里仍跑不了；FR-027 / SC-009 的白名单理由因此不撤回。
+2. 超时是**注入的行为**，不是真的等 30 秒超时；真超时依赖执行器的计时窗口，本轮未改计时器。
+3. 「心跳离线」在本仓库没有独立的心跳计时器，能验到的是它的语义等价物：`/unload` 后能力缺口拒绝 + 研讨组全员离线时「按失败上报、不挂死」。真正的周期心跳属下一轮议题。
+4. `-Edge` 依赖历史任务的存在（段落 C 要在恢复的任务树里找已中止任务）；空库首跑会在 Edge-9/Edge-10 报缺口而非假绿。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 exit 0 —— G1 fmt 幂等、G2 native check `--deny-warn` 归零、G3 四目标 check、G4 `test --target all` 231/231（js 242/242）、G5 release 同绿、G6 `moon info`（`shell/js` 新增 `demo_mode` 已生成接口）、G7 覆盖率 93.5%、G8 `trace_matrix.sh --enforce` 与 G9 `check_edge_matrix.sh --enforce` 均 exit 0。
+
+
+### 2026-12-14（第十八轮）— 心跳：从「语义等价物」做成判定，顺带被自己的验收脚本骗了两次
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 246（js）/ 235（其余三目标） | +4：`core/engine/heartbeat_test.mbt` |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.1%（较上轮 -0.4pt） | 分母随新增代码变大，绝对值仍在告警线之上 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变；SC-007 的「离线可判定」这轮从语义等价物升为真判定 |
+| 缺陷密度 d | 产品缺陷 0；断言缺陷 2（D19 复活入口错、D20 复用页面假绿） | 都出在验收侧 |
+| 逃逸率 e | 0 | — |
+
+**本轮判断**：上一轮把「心跳只有语义等价物」写进诚实边界，这轮把它补成判定。但补的时候发现一件事：**心跳能不能判出来，取决于时钟走不走**。引擎时钟是构造时注入的固定值，浏览器页面开一小时也不动表——不校准则「超时」永远不成立，即时的 `sweep` 也只是空转。
+
+| 决策 | 做法 | 理由 / 反证 |
+| --- | --- | --- |
+| 双入口扫描 | `sweep_heartbeats()` 用引擎时钟、`sweep_heartbeats_at(now_ms)` 用宿主墙钟 | 单测要可控时间，页面要真实时间；两件事不共用一条路径 |
+| 每次交互前校准 | `shell/app.run_command` 先 `engine().set_clock(@js.now_ms())` 再 sweep；`bootstrap` 启动也校准一次 | 实测不校准：`/status` 时钟恒为 1797258072078，注册后静置再查仍是「在线」 |
+| 绑 runner 的 Agent 豁免 | `sweep` 跳过 `self.runners.contains(id)` 的 Agent | 进程内示例团队「活着」等价于页面活着，它没有独立进程给自己发 HEARTBEAT；不豁免则页面静置一分钟演示团队集体「离线」，演示直接不可用。这条**是本轮的设计取舍，不是缺陷** |
+| 阈值走 URL | `?hb=<秒>`，`set_heartbeat_timeout_ms`，≤0 语义化为「立即判离线」（内部传 -1 给 registry，不改 registry 的 `>` 判据） | 与 `?demo=` 同一条纪律：验收设施别混进产品命令表 |
+| 恢复要标回在线 | `bring_agent_online(id)` + `@demo.reattach_demo_team` | 恢复出来的 runner 只挂回执行器、不注册，条目会带着旧心跳留在注册表里——不回填就会「runner 在、条目却判离线」，既是误判也会退化成虚拟执行 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 心跳判定单测 | 4 例：超时标离线 / 自定义阈值生效 / 离线后 `/status` 与能力检索跳过 / 重复注册不复活 | `heartbeat_test.mbt`，四目标全绿 |
+| `/status` 读数 | `系统状态：Agent 2 个（在线 2｜离线 0，心跳阈值 60s）｜任务 0 个｜时钟 1797259820207` | `-All` US-2「心跳/系统状态」 |
+| 阈值压到 4s 实测 | 注册无 runner 的 `a-hb*` 静置 9s 后 `/status` → `[告警]Agent 心跳超时：a-hb*（超过 4 秒未心跳，已标记离线——能力检索与派单会跳过它）`，计数变 `在线 2｜离线 3` | `-Edge` Edge-12 |
+| 边界套件扩到 12 条 | `ui_story_check.ps1 -Edge` **12/12**（新增 Edge-11 读数含阈值、Edge-12 心跳超时判离线） | 一次跑通 exit 0 |
+| 故事套件回归 | `-All` **16/16**，清场起步（注册表 0 项）后断言不再受历史数据干扰 | exit 0 |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D19 | 想在单测里给「离线条目」造一次心跳复活，结果 `/register` 同 id 直接失败 `RegistryError.DuplicateRegistration` | 复活入口在 registry 层（`heartbeat`），引擎层没有也不该有；把「重注册」当成「心跳」是概念混用 | 断言改为「重复注册不复活离线、状态仍离线」，复活本身由 registry 既有用例覆盖 |
+| D20 | `-Edge` 的 C 段连红两轮：断言说没看到 `任务重试：task-1`，手工提交也一样静默 | 两层假象叠加：① `[已中止]` 是终态、`/retry` 对它**一句都不回**，用它做场景本身就错；② 复用的旧页面里已有历史消息，`Wait-Text` 一上来就命中旧文本，拿到的「超时任务 id」其实是上一轮的 task-1 | ① 场景换成 A 段抓到的「等待人工」任务，先等回声行再等 `【交付物】`（页面里本来就有历史交付物，直接等会假绿）；② 每段开头关掉同源旧页、新开一张（`Clean-New-Page`），`-Edge` 起步先清库（`注册表 0 项`），把「历史残留」从断言前提里摘掉 |
+
+**诚实边界**：
+
+1. 扫描挂在**交互节奏**上：每次命令前校准时钟 + sweep，页面不交互就不会自己报警。真正的后台守护定时器（`setInterval` + 独立告警）仍未做。
+2. 绑 runner 的 Agent 受豁免，所以演示页面上「示例团队」永远不会被判超时；这条豁免是为演示可用性做的取舍，真实远端 Agent 走 `register`（无 runner）才受判定。
+3. `?hb=` 与 `?demo=` 一样是验收设施，不进 G1–G9、不进命令表。
+4. `-Edge` 现在自带清库前置，会抹掉本地持久层（任务/审计/注册表）；想保留历史数据的验收请先跑 `-All` 再跑 `-Edge`。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt 幂等、G2 native `--deny-warn` 归零、G3 四目标 check、G4 `test --target all` 235/235（js 246/246）、G5 release 同绿、G6 `moon info`（`heartbeat_timeout_ms` 相关接口已生成）、G7 覆盖率 93.1%（≥90%）、G8 `trace_matrix.sh --enforce`（closed=36 untested=0 orphaned=0）、G9 `check_edge_matrix.sh --enforce` 均 exit 0。
+
+
+
+
+### 2026-12-14（第十九轮）— 定时器接上去，心跳才从「碰巧被扫到」变成「自己会报」
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 247（js）/ 235（其余三目标） | +1：`heartbeat_tick_is_a_pure_signal` |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.1% | 持平 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变；SC-007「离线可判定」补齐最后一段：不交互也能判 |
+| 缺陷密度 d | 产品缺陷 0；断言缺陷 1（D21 清场被自己阻塞） | 验收侧 |
+| 逃逸率 e | 0 | — |
+
+**本轮判断**：上一轮把心跳做成判定，但扫描挂在交互节奏上——「页面放着不动也会报警」这句话当时写进了诚实边界。这轮把它接成定时器：rabbita 的订阅（`@sub.every`）+ 一条纯信号消息 `UiMsg::HeartbeatTick`，装配层收到后校准时钟、扫注册表，只有真产出「新判离线」才回投事件。
+
+| 决策 | 做法 | 理由 |
+| --- | --- | --- |
+| 时钟信号走消息，不走引擎引用 | `shell/ui` 只加一个变体，`apply` 里返回 `(self, [])`；扫描在 `shell/app.update` 里做 | 守住上一轮定的边界「UI 不持有引擎」，UI 依旧可纯函数测试 |
+| 节拍 1s | `HEARTBEAT_TICK_MS = 1000` | 注册表只有个位数十几个 Agent，一次扫描是几十次整数比较；1s 让 `?hb=4` 的验收在 5 秒内出结果 |
+| 空扫描不重渲染 | `events.is_empty()` 直接返回 `@cmd.none` | 每秒都重渲染一次会让页面「看起来在闪」，也没意义 |
+| 先验定时器本身 | `-Eval` 两段式：`window.__i` 计数，4 秒后读回 4 | 后台标签的定时器会被节流到分钟级——不先排除这个，告警不出来时根本分不清是节流还是没接线 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 后台心跳接线 | 一秒一跳；静置 5 秒后页面自己出现告警 | Edge-12 |
+| 静置也报警 | 注册无 runner 的 `a-hb*` 后**不再提交任何命令**，仅读 DOM → `[告警]Agent 心跳超时：a-hb*（超过 4 秒未心跳，已标记离线——能力检索与派单会跳过它）` | `-Edge` Edge-12 通过 |
+| 读数一致 | 随后 `/status` → `在线 2｜离线 n，心跳阈值 4s` | Edge-13 |
+| 套件扩到 13 条 | `-Edge` **13/13**；`-All` **16/16** 回归 | 两次 exit 0 |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D21 | `-All` 的清场步骤报「清库后仍有残留」，紧跟 `TypeError: Illegal invocation` 全跑不动 | ① `?hb=` 那张页面还开着同一个库的连接，`deleteDatabase` 被 blocked，数据其实没删；② 重载后旧的执行上下文失效，仍拿着旧 target 求值 | 清场前先关掉同源页面再删库；重载后用「重新取页面 + 重试读数」的循环等 `注册表 0 项`，把竞态挡在一个地方 |
+
+**诚实边界**：
+
+1. 定时器活在页面里：页面关掉、或标签被浏览器冻结，节拍就停——它不是服务端守护进程。
+2. 离线上报只有「上屏告警 + 审计 `AGENT_OFFLINE`」，没有外部通知通道（邮件 / IM / webhook）。
+3. 示例团队仍按设计豁免判定（绑了 runner 的 Agent 视为随页面存活）。
+4. `-Watch` / `-Eval` 是给验收用的只读工具，不进 G1–G9。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt、G2 native `--deny-warn`、G3 四目标 check、G4 `test --target all` 235/235（js 247/247）、G5 release 同绿、G6 `moon info`（`subscriptions` / `heartbeat_tick` / `HEARTBEAT_TICK_MS` 已生成接口）、G7 覆盖率 93.1%、G8 / G9 矩阵 enforce 均 exit 0。
+### 2026-12-15（第二十轮）— 把最贵的那次往返挪出主线程，顺带发现「来源名」是会被丢的
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 254（js）/ 242（其余三目标） | +7：`core/llm/prefetch_test.mbt` 5 例、`core/engine/prefetch_test.mbt` 2 例 |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.0% | -0.1（新分支多于新用例；仍高于 90% 告警线） |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变 |
+| 缺陷密度 d | 产品缺陷 1（来源名被丢）；断言缺陷 1（Edge-8 等错句式） | 见下表 |
+| 逃逸率 e | 0 | — |
+
+**本轮判断**：前几轮的诚实边界一直写着同一句话——「真正的结构性问题仍是同步 XHR：桌面端 LNA 开关、长请求挂界面、GUI 断言进不了 CI，三件事同一个根因」。这轮不吹「根治」，只做其中**能提前做的唯一一次调用**：任务解析。它发生在引擎拿到任务之后、派单之前，是整条链上最贵的一次网络往返；把它预取走，界面在解析期间就能继续吃命令。收敛判断仍在引擎内部同步调用（一次任务里可能出现多次，拆它要动编排循环），边界如实保留。
+
+| 决策 | 做法 | 理由 |
+| --- | --- | --- |
+| 只预取「进引擎之前」的那一次 | `shell/app` 在提交任务文本时先发 `fetch`，成功才把解析结果放进引擎槽位 | 收敛判断在编排循环里，同一任务可能调多次；拆它要改编排状态机，不是本轮范围 |
+| 槽位带文本指纹 | `prefetched_for` 必须与收到的任务文本**完全相等**才消费 | 连提两个任务时，先回来的解析属于第一个任务——不做指纹就会张冠李戴 |
+| 解码与传输分开放 | 请求成形 `*_parse_request` + 响应解码 `decode_parse_body` 都在 `core/llm`，`fetch` 只在 `shell/js` | 解码逻辑可 native 单测（5 例），不依赖浏览器 |
+| 失败不占位 | 网络失败 / 解码失败一律不放槽位，回投 `TaskReady` 让引擎走原降级链 | 「假装解析过」会让降级链永远不触发，也会让审计链记错来源 |
+| 来源名一路带下去 | `prefetch_parse(parsed, text, source)`，受理提示写「（LLM 解析：本地 Ollama（qwen3:8b））」 | 预取没走适配器，`chain.last_source()` 是空的——不补这一手，文案就退化成「（LLM 解析：）」 |
+| 先证「界面不阻塞」再谈性能 | 新增 `-Overlap`：提交任务→只等输入框清空→立刻交 `/status`，比两行在页面上的先后 | 「异步了」这种话不能靠代码结构自证，只能靠页面上的次序 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 预取命中时不再调适配器 | `prefetched_parse_skips_adapter_call`：`parse_calls()==0` 且任务跑到完成、槽位清空 | `moon test --target native` 242/242 |
+| 不预取时原路径不变 | `without_prefetch_engine_still_calls_adapter`：`parse_calls()==1` | 同上（防止「加个槽位把原路径绕掉」） |
+| 真页面跑通 | `任务已受理：…（LLM 解析：本地 Ollama（qwen3:8b））` → 两 Agent 交付 → `任务完成` | 无头 Edge + 8790 + 本机 Ollama |
+| 解析在途界面仍应答 | `[人工]/status` → `[主编排]系统状态：…` 出现在该任务的 `任务已受理` **之前** | `ui_story_check.ps1 -Overlap` exit 0 |
+| 回归 | `-Edge` 13/13、`-All` 16/16 | 两次 exit 0 |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D22 | 预取路径下受理提示变成「（LLM 解析：）」，来源名是空的 | 预取没走 `LlmAdapter`，`chain.last_source()` 自然为空；原文案只认链上的来源 | 引擎加 `prefetched_source`，`prefetch_parse` 收来源名（本地/远程分支各自成形），无来源时退化为「（LLM 解析）」；`-Overlap`/`-Do` 复验文案带 `qwen3:8b` |
+| D23 | `-Edge` Edge-8 报「离线边界拒绝 ✘ 注册表为空：请先注册 Agent」 | 断言只等「注册表为空」四个字，而 `/list` 的空表提示里也有这四个字；预取让真正的边界提示晚一次往返才上屏，于是命中旧行（假失败） | 等待改等完整句式 `注册表为空：请先注册 Agent`；`-Edge` 复跑 13/13 |
+| D24 | 首次 GUI 验证任务退化成规则解析（能力标签=任务全文） | 页面在 Ollama 未起时加载，`probe_network` 3 秒超时置 `__apoNetProbe===2`，此后 fetch 与同步 XHR 一起短路 | 起 `ollama serve` 并**重开页面**；这条写进 README 使用前提与下面诚实边界 |
+
+**诚实边界**：
+
+1. 只把**一次**往返（任务解析）挪出主线程；收敛判断、`?demo=` 路径里的重复研讨仍在引擎内部同步调用，长任务仍会卡界面。
+2. `probe_network` 只在页面 bootstrap 跑一次：Ollama 未起时加载页面，会把 fetch 与同步 XHR 一起短路，直到重载——这不是 bug 是取舍（宁可不发请求，也不要在桌面上反复撞 LNA），但必须写在使用说明里。
+3. 桌面端 loopback 仍靠 `--disable-features=LocalNetworkAccessChecks`；根治要把 `@llm.HttpTransport` 换成原生 HTTP。
+4. 预取结果不落盘：页面刷新后槽位为空，恢复的任务走原同步路径。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt、G2 native `--deny-warn`、G3 四目标 check、G4 `test --target all` 242/242（js 254/254）、G5 release 同绿、G6 `moon info`（`ChatRequest` / `prefetch_parse` / `prefetched_source` 已生成接口）、G7 覆盖率 93.0%、G8 / G9 矩阵 enforce 均 exit 0。
+
+### 2026-12-15（第二十一轮）— 「先开页面、后起服务」不该是死路；顺带发现过松的等待条件
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 254（js）/ 242（其余三目标） | 不变（本轮改动全在 JS 宿主侧，native 单测覆盖不到） |
+| 通过率 p | 100% | 四目标 + release 全绿 |
+| 覆盖率 cΔ | 93.0% | 持平 |
+| 需求对齐 | 36/38 闭环，2 例白名单 | 不变 |
+| 缺陷密度 d | 产品缺陷 1（探针一次性判定）、断言缺陷 1（D25 过松等待） | 见下表 |
+| 逃逸率 e | 0 | — |
+
+**本轮判断**：上一轮把「服务没起就加载页面会让 `fetch` 与同步 XHR 一起短路」写进了使用前提，等于承认了一个**顺序错误就把整个 LLM 能力废掉、只能靠重载页面救**的状态。使用顺序错误不该由用户背——尤其是桌面端「先开壳、后起 Ollama」本来就是常态。这轮把探针做成会自愈的，并给预取加看门狗，让「任务不会被静默丢掉」变成结构保证。
+
+| 决策 | 做法 | 理由 |
+| --- | --- | --- |
+| 探针带退避自愈 | `probe_network_watch`：3s 起、翻倍、封顶 12s，命中即停 | 本地端点重试成本可忽略，但也不必每 3 秒撞一次已确定不通的目标 |
+| 补探不重置标记 | `probe_network_kick` 只后台探一次，成功翻 1，失败留 2 | 把标记重置为 0 会让并发的**同步** XHR 通过守卫，在 CEF 里撞 LNA 悬停等于界面卡死 |
+| 异步路径不认陈旧标记 | `fetch_post_json_async` 去掉 `=== 2` 短路，改 `AbortController` + 超时 | 保险丝是给同步 XHR 的；异步有超时兜底，吃旧标记只会造出「服务起来了页面还说不可达」 |
+| 预取必须有出口 | 双定时器看门狗（`timeout_ms` 中止 + `+2s` 兜底回调），`settled` 只允许结算一次 | 「回调没回来」不能等于「任务消失」——兜底回调一定回投 `TaskReady`，让引擎按降级链走 |
+| 失败顺手补探 | 预取 `on_err` 里 `probe_network_kick` | 用户刚点提交，正是「服务刚起/刚断」的高概率时刻 |
+| 计数进 `sessionStorage` | `prefetch_stat` 记 `req/ok/err/ready` | `-All` 中途会重载页面，`globalThis` 上的计数会被抹掉，读数必须能跨重载 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 停机加载 → 退化 | 页面在 Ollama 停机时加载：探针 `2/1`，提交任务得 `以下能力暂无在线 Agent：<任务全文>`（规则兜底） | `-Eval` 读 `__apoNetProbe/__apoNetRetries` |
+| 服务恢复 → 不重载即恢复 | 起 `ollama serve` 后**同一页面**再提交：`任务已受理：…（LLM 解析：本地 Ollama（qwen3:8b））`，此时探针仍是 `2` | `-Do` 输出 |
+| 自愈后停表 | 成功后再读：`1/stopped` | `-Eval` |
+| 故事回归稳定 | `-All` 连跑 **3/3 全 16/16**（修 D25 前 5 次里 4 次 14/16） | 三次 exit 0 |
+| 边界与交错 | `-Edge` 13/13、`-Overlap` exit 0 | 两次 exit 0 |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D25 | `-All` 的 US-1/US-7 间歇双红，`-All` 只在 60s 内结束，读数 `req=1/ok=0/err=0/ready=0` 看起来像请求挂死 | US-1 的等待条件是 `'任务完成\|能力暂无在线\|中止'`，而 `/help` 的命令表里就有「/abort <task-id> 中止任务」；T038 让任务不再在 250ms 内跑完，于是这个过松的模式每次都先命中帮助文本——**断言在任务还没回来时就早退了** | 等待条件改成任务专属句式 `'任务已受理：撰写技术方案\|能力暂无在线\|任务已中止'`；US-1 失败时打印角色行 + 预取计数，把「挂死」与「早退」区分开 |
+
+**诚实边界**：
+
+1. 探针自愈只在页面活着时有效：页面关掉、标签被冻结，退避循环就停。
+2. 同步 XHR 那条路仍只认 `__apoNetProbe`：服务刚断时它可能先按「可达」去撞一次再失败；它没改成异步，就是因为同步契约还在引擎里。
+3. 收敛判断依旧同步调用；`?demo=` 路径里的重复研讨同样。
+4. 本轮没有新增单测：改动全在 JS 宿主侧（探针/超时/看门狗），native 测试环境里没有 `fetch`。证据只能来自真页面读数，这一点不粉饰。
+
+**门禁证据**：`bash scripts/quality_gate.sh` 全绿 —— G1 fmt、G2 native `--deny-warn`、G3 四目标 check、G4 `test --target all` 242/242（js 254/254）、G5 release 同绿、G6 `moon info`（`probe_network_watch` / `probe_network_kick` / `prefetch_stat` 已生成接口）、G7 覆盖率 93.0%、G8 / G9 矩阵 enforce 均 exit 0。
+
+## 逃逸缺陷回写通道（L4 外环）
+
+定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。
+`e = 逃逸缺陷数 / 全部缺陷数`（按迭代统计）。本通道使 `e` 从理论量变成可记录量。
+
+回写四步：
+
+1. **发现即登记**：任何人在生产/用户侧发现问题 → 在下表追加一行（只追因，不追责）。
+2. **归因到层**：标记「本应拦截的层」——L1 规范缺失 / L2 未观测 / L3 门禁漏判 / L4 反馈缺失。
+3. **补强才算闭环**：必须产出一条门禁或规范变更 **且** 一条回归用例，否则状态保持「待闭环」。
+4. **迭代回算**：周期末更新状态向量 `e` 与本表趋势，进入外环校准。
+
+| ID | 发现日期 | 环境 | 症状 | 本应拦截层 | 补强措施 | 回归用例 | 状态 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| — | — | — | （暂无逃逸缺陷） | — | — | — | — |
+
+> 当前 `e = 0`：两轮累计 6 例缺陷均在提交前门禁发现，无上线后暴露。
+
+## 待办（外环校准项）
+
+- [x] 覆盖率基线数字化：基线 91.5%，告警线 90%，阻断开关 `COV_ENFORCE=1`。
+- [x] 逃逸率回写机制：通道已建立（待首条真实缺陷验证闭环）。
+- [x] 白盒与不变量用例补强：累计 10 例（`audit_wbtest`、`engine_wbtest`、`remote_wbtest` 等）。
+- [x] 低覆盖热点补强：`commands_audit` 100%、`remote` 92.2%、`execution` 83.0%；剩余为不可达兜底，主动停止。
+- [x] 逃逸率趋势自动化：`scripts/escape_watch.sh` + CI `escape-watch` job，默认 ≥3 条告警、非阻断，`ESCAPE_ENFORCE=1` 可阻断；三态实测通过。
+- [x] CI 与本地门禁同源：补 `moon info` 接口门禁、覆盖率阈值检查，同源对照表见 `TESTING.md` §5。
+- [x] 覆盖率告警线渐进收紧：基线升至 93.9%，仍维持 90% 告警线（留 3.9pt 波动余量）；继续观察若干迭代再上调。
+- [ ] 异步 LLM 适配器：`SyncTransport` 同步 XHR 阻塞主线程（4–5s/次），需引擎侧支持异步执行后再替换为 fetch。
+- [x] 逃逸告警阈值真实数据验证：`escape_watch.sh` 三态实测通过；待首条真实回写检验 `E-001` ID 约定。
+- [x] D2 剩余三处安全契约接线（第六轮）：`validate_message` → 人工指令准入链、`enforce_suite_policy` → 准入首段 + 人工通道 HYBRID_1、`verify_allowed` → 执行调度准入（递归子计划）。回归 10 例见 §6.3。
+- [x] 评估报告 D5（参数守卫，第六轮）：`parse_limit` 严格整数解析，`/audit 1.9`、`1e20`、超 Int32 上限一律用法错误。
+- [x] `enforce_audit_suite` 接线（第七轮）：判定点落在「从存储恢复审计链」，快照套件声明非 ARCHIVE 一律拒绝恢复；回归 `wb_audit_snapshot_with_non_archive_suite_rejected`。
+- [x] 三点对齐门禁（第七轮）：`scripts/trace_matrix.sh` + G8 + CI `traceability` job，34 条闭环、4 条白名单显式声明。
+- [x] T024 示例 Agent（第八轮）：文档/建模双 Agent + 正常/超时/冲突三模式，5 例黑盒走完整链路；顺带修掉观测层缺陷 D8。
+- [x] T025 rabbita 前端（第十轮）：纯函数 Model/Update/View，六类着色、十三态文案、待人工提示、四面板；FR-001/FR-003 出白名单。
+- [x] T026 装配入口（第十一轮）：`shell/app` + `cmd/main` + `assets/index.html` + `scripts/build_web.sh`，真实浏览器端到端三链路通过；顺带修掉 D11（同步桥接元组失效）与 D10（能力词表语义路由）、收口 D6（边界拒绝不留 INIT 孤儿）。
+- [x] T027 Pages 部署链（第十二轮）：`pages-deploy.yml` 实名链路（复用 `build_web.sh`、产物体检 `check_pages_bundle.sh`、artifact 直传 + `deploy-pages`）；线上 https → 本机 http 的 mixed content 约束已登记。
+- [ ] T028 proton 桌面产物（第十二轮部分完成）：装配脚本 + README 已落地并实跑，`--build` 缺工具链未实测（exit 3），桌面窗口 / IndexedDB / LLM 未人工验证，故不勾选。
+- [x] 评估报告 D6（第十一轮收口）：先补规范（spec.md Edge：边界拒绝须收终态 ABORTED 并记 `TASK_REJECT`），再让 `run_task_text` 在拒绝路径迁移任务状态；回归 2 例已改断言，`/task` 实测显示「[已中止]」。
+- [x] T029 fmt+info 收口（第十三轮）：`moon fmt` 幂等、`moon info` 后 57 份 `.mbti` 哈希 0 diff、`moon info --target all` 无后端矛盾；js-only 4 包不产 canonical `.mbti` 属工具链设计边界。
+- [x] T030 Edge 加固（第十三轮，交付形态变更）：不写同义用例，改为 `TESTING.md §4.2` 覆盖矩阵 + `scripts/check_edge_matrix.sh` 三重校验 + `quality_gate.sh` G9 + CI 步骤；反向两测（用例改名 / spec 新增 Edge）均 exit 1。
+
+
+
+
+
+

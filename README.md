@@ -1,0 +1,251 @@
+# walkzzz/apo · APO 可信多智能体编排
+
+一个用 MoonBit 写的多智能体编排框架：**能力匹配 → 协同拓扑 → 多 Agent 交付 → 审计留痕**，
+三种交付形态共用同一份业务代码（本地 / GitHub Pages / Proton 桌面）。
+
+- 本地：`moon run cmd/main --target js` 起开发服务器
+- 页面：`bash scripts/build_web.sh` 出 `dist/`，CI 推送即发布 Pages
+- 桌面：`bash scripts/proton/package.sh --release` 出 `desktop-dist/apo/apo.exe`
+
+---
+
+## 1. 环境要求
+
+| 项 | 版本 / 位置 | 说明 |
+| --- | --- | --- |
+| MoonBit | `moon 0.1.20261126` | `~/.moon/bin/moon.exe` |
+| Git Bash | 任意 | 仓库的 `.sh` 脚本要在 bash 下跑（Windows 下 Bash 工具不可用时用 `bash scripts/xxx.sh`） |
+| Proton CLI（仅桌面） | `proton_cli 0.11.5` | `moon install moonbit-community/proton_cli@0.11.5` + `proton_cli setup` |
+| 本地模型（可选） | Ollama + `qwen3:8b` | 不装也能用：自动降级为规则模式 |
+
+开箱即用的本机模型配置（写在页面配置命名空间，不是环境变量）：
+
+```
+端点：http://localhost:11434/v1/chat/completions
+模型：qwen3:8b（必须 reasoning_effort=none，见 scripts/ollama_probe.sh）
+```
+
+---
+
+## 2. 三分钟跑起来
+
+```bash
+moon check --target js         # 首次会拉依赖到 .mooncakes/
+bash scripts/build_web.sh      # → dist/index.html + dist/main.js
+python -m http.server 8787 --directory dist   # 打开 http://localhost:8787
+```
+
+本地开发**没有**打包器式的热更新：`cmd/main` 是浏览器入口（依赖 `document` / `indexedDB`），
+`moon run cmd/main --target js` 会在 Node 里跑并报 `document is not defined`——改完代码
+重跑 `build_web.sh` 再刷新页面即可；桌面形态的开发回环用 `proton_cli dev --no-frontend`。
+
+页面顶部是消息流，底部是命令输入框：**直接输入任务文本**提交，或 **以 `/` 开头**执行管理命令。
+
+---
+
+## 3. 命令表（16 条斜杠命令）
+
+| 命令 | 作用 |
+| --- | --- |
+| `/help` | 命令表 |
+| `/exit` | 退出会话视图 |
+| `/list` | Agent 列表（含在线状态） |
+| `/info <agent-id>` | Agent 详情 |
+| `/register <agent-id> <name> <caps>` | 接入 Agent（能力用逗号分隔） |
+| `/unload <agent-id>` | 卸载 Agent |
+| `/status` | 系统状态 |
+| `/task [task-id]` | 任务树 |
+| `/collab [task-id]` | 协同方案 |
+| `/group [group-id]` | 协同组 |
+| `/abort <task-id>` | 中止任务 |
+| `/retry <task-id>` | 重试任务 |
+| `/approve <task-id>` | 人工批准 |
+| `/escalate <task-id>` | 强制升级 |
+| `/humanjoin [group-id]` | 人工插话 |
+| `/audit [limit]` | 审计日志 |
+
+参数都是强校验的：`/audit abc`、`/audit 0`、`/unload a b` 这类会返回用法提示，而不是静默吞掉。
+
+---
+
+## 4. 演示脚本（三条路径）
+
+一起手就有两个示例 Agent（`doc-agent` 文档Agent / `model-agent` 建模Agent，能力都是
+`撰写技术方案,撰写评审文档`），安装走的是真实 `/register` 路径（签凭证 + 验签 + 入表）。
+
+**① 正常编排（顺序拓扑）**
+
+```
+撰写技术方案：为跨模块调用链补充可观测埋点
+```
+
+预期：主编排受理 → 建协同组 → 两个 Agent 串行发言 → 聚合交付。装了 Ollama 时提示里会写
+`LLM 解析：本地 Ollama（qwen3:8b）`；没装则是规则模式。
+
+**② 超时上报 → 人工批准**
+
+打开 `http://localhost:8790/?demo=timeout`（演示开关，见下），再提交同一条任务。
+预期：`Agent 执行失败：doc-agent——超时：示例 Agent 模拟超时` →
+`协同失败：……已逐级上报，等待人工介入（/approve <task-id> 批准，/retry <task-id> 重试）`
+→ `/task` 显示 `[等待人工]` → `/approve task-N` 放行，或 `/retry task-N` 以原请求重开。
+
+**③ 研讨冲突（不收敛就升级）**
+
+打开 `http://localhost:8790/?demo=conflict`——两个 Agent 的产出固定包含「不同意」，
+执行侧据此记反对票，研讨轮次用尽仍不收敛即触发上报：
+
+```
+整理并交叉评审季度报告
+```
+
+预期：`[研讨]` 角色下 10 轮 `不同意该方案：…` → `协同组 g-1 达到轮次上限 10 未收敛——
+已逐级上报`；此时把两个 Agent 都 `/unload` 再 `/approve`，会得到
+`研讨组全员离线（doc-agent,model-agent）：按失败上报处理，不挂死等待`（不上报成死等）。
+
+**演示开关（`?demo=`）**：`timeout` / `conflict` 把示例 Agent 的行为切成超时 / 冲突，
+切模式时先 `/unload` 旧团队再按新模式重装（注册表里存的是凭证与能力，不存行为）。
+它是**装配层的行为注入**，故意不放进 16 条斜杠命令：用户不该能命令一个 Agent 假装超时。
+不带参数就是正常模式。
+**心跳阈值（`?hb=<秒>`）**：默认 60 秒。页面上每次输入命令时先校准引擎时钟、
+再扫一遍注册表，把「超过阈值没心跳」的 Agent 标离线——离线条目仍留在 `/list` 里，
+但能力检索与派单会跳过它，`/status` 会写 `[告警]Agent 心跳超时：…` 并更新
+`在线 n｜离线 m` 计数。`?hb=4` 是用来现场看这条判定的（静置 9 秒再 `/status` 即可）。
+两个设计取舍要记住：**绑定了 runner 的 Agent 不参与判定**（进程内示例团队活着等于页面活着，
+它没有独立进程给自己发心跳，否则演示页静置一分钟就集体「离线」）；**扫描有两个触发点**——
+页面里有个 1 秒一跳的定时器（静置也会报警），每次输入命令前也会再扫一遍（保证刚打开就有一致读数）。
+定时器活在页面里：页面关掉或标签被冻结，节拍就停，它不是服务端守护进程。
+
+**LLM 解析预取（`prefetch`）**：提交任务文本时，页面先用 `fetch` 异步把「任务解析」
+这一次往返取回来（本机 Ollama 优先，其次远程），取到了才把任务交给引擎；引擎里留了一个
+按**任务文本指纹**匹配的槽位，文本对不上就作废——连提两个任务不会张冠李戴。收益是界面在
+解析期间还能吃命令：提交一条慢任务后立刻再交 `/status`，状态读数会排在「任务已受理」之前上屏
+（`ui_story_check.ps1 -Overlap` 就是验这一条）。三条要记住的前提：
+
+1. 只预取了**解析**这一次；收敛判断仍在引擎里同步调用（一次任务可能出现多次），长任务仍会卡界面。
+2. 预取失败（网络断、解码失败）不放槽位，引擎按原降级链走并在受理提示里如实写来源，
+   成功时文案是「（LLM 解析：本地 Ollama（qwen3:8b））」这种带来源的形式。
+3. 网络探针会自愈：页面加载时探一次，判定不可达之后再按 3s 起、翻倍、封顶 12s 退避重探，
+   服务起来后**不需要刷新页面**就能恢复（下次提交任务即可走 LLM）。要留意的是反向场景：
+   服务**断掉**时同步那条路要等下一次探针才会重新判定。
+
+---
+
+## 5. 构建与测试
+
+```bash
+moon check --target native --deny-warn   # 单目标零告警
+moon check --target all                  # 四目标（native/js/wasm/wasm-gc）
+moon test --target all                   # 四目标测试
+moon test --target all --release         # 发布态同跑
+moon test --enable-coverage              # 采集覆盖率 trace
+moon coverage report -f summary          # 汇总（G7 用的就是这两条）
+moon fmt && moon info                    # 格式化 + 刷新 .mbti
+```
+
+四项基线（2026-12-15）：native/wasm/wasm-gc **242/242**、js **254/254**，
+覆盖率 **93.0%**（代码增长后小幅回落，告警线 90%）。
+
+一条命令跑完全部门禁：
+
+```bash
+bash scripts/quality_gate.sh
+```
+
+| 门 | 脚本 | 阻断条件 |
+| --- | --- | --- |
+| G1 | `moon fmt --check` | 有未格式化文件 |
+| G2 | `moon check --target native --deny-warn` | 任一 warning |
+| G3 | `moon check --target all` | 任一目标报错 |
+| G4 | `moon test --target all` | 任一失败 |
+| G5 | `moon test --target all --release` | 任一失败 |
+| G6 | `moon info` | 接口文件未同步（人工审阅 diff） |
+| G7 | `scripts/` 覆盖率采集 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
+| G8 | `scripts/trace_matrix.sh --enforce` | missing / orphaned / untested 非零 |
+| G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
+
+其它可单独跑的脚本：
+
+```bash
+bash scripts/trace_matrix.sh --enforce     # 需求—实现—用例三点对齐 → _build/trace-matrix.txt
+bash scripts/check_edge_matrix.sh --enforce # spec 的 Edge 清单 ↔ 真实用例名
+bash scripts/check_pages_bundle.sh         # 产物完整性（缺 IndexedDB / XHR / 样式胶水就红）
+bash scripts/escape_watch.sh               # 逃逸缺陷回写通道巡检
+bash scripts/ollama_probe.sh               # 本机模型三步体检（端点 / 模型 / 真实补全）
+```
+
+**GUI 逐故事验收（T034）**：`scripts/ui_story_check.ps1` 用 CDP 驱动一个已打开的页面，
+需要先起静态服务器并用调试端口打开页面：
+
+```powershell
+python -m http.server 8790 --directory dist
+& "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" `
+  --headless=new --remote-debugging-port=9240 `
+  --user-data-dir="$PWD\_build\edge-profile" http://localhost:8790/
+
+pwsh -File scripts\ui_story_check.ps1 -All        # US-1…US-9 共 16 条断言
+pwsh -File scripts\ui_story_check.ps1 -Tamper     # 篡改审计链 → 必须拒绝恢复
+pwsh -File scripts\ui_story_check.ps1 -ClearIdb   # 清持久层，回到 GENESIS 干净态
+pwsh -File scripts\ui_story_check.ps1 -Do "/task" # 探索：提交一条，看回复
+pwsh -File scripts\ui_story_check.ps1 -Edge       # 边界路径：超时上报 / 研讨升级 / 全员离线 / 重试跑完
+```
+
+---
+
+## 6. 部署
+
+**GitHub Pages**：`.github/workflows/pages-deploy.yml` 在推送主分支时复用
+`scripts/build_web.sh` 构建、`scripts/check_pages_bundle.sh` 断言产物，再 `deploy-pages`。
+`dist/` 是产物目录，不入库。
+
+**本地静态**：`python -m http.server 8787 --directory dist`（`file://` 直开会因 ES module
+跨源策略被浏览器拦住，别用双击）。
+
+**Proton 桌面**：
+
+```bash
+bash scripts/proton/package.sh --release            # → desktop-dist/apo/ + apo.zip
+pwsh -File scripts/proton/run_desktop.ps1           # 启动（带本地 LLM 放行开关）
+pwsh -File scripts/proton/desktop_smoke.ps1 -Probe  # CDP 验收：首屏 / 持久层 / Agent 列表
+```
+
+细节（工程结构、三条实测踩坑、为什么必须 `single_instance`）见
+[`scripts/proton/README.md`](scripts/proton/README.md)。
+
+---
+
+## 7. 目录结构
+
+```
+core/            引擎：编排 / 协同 / 总线 / 安全 / 审计 / 持久化 / LLM 适配（与宿主无关）
+agents/demo/     示例 Agent（正常 / 超时 / 冲突三种行为）
+shell/ui/        纯函数视图层（Model / Update / View，9 例行为断言）
+shell/app/       装配层：引擎槽位、同步传输、启动探测、侧栏快照
+shell/js/        宿主胶水：IndexedDB、同步 XHR、样式注入
+cmd/main/        入口：idb_open → mount("app")
+desktop/app/     Proton native 入口（仅窗口 + 资源加载）
+spec/            规范真值源：spec.md（FR/SC/Edge）/ plan.md / tasks.md / quality-log.md
+scripts/         构建、门禁、桌面打包与验收脚本
+TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭环）
+```
+
+---
+
+## 8. 已知边界
+
+- **LLM 调用只异步化了「解析」这一段**：任务解析已改成 `fetch` 预取（见 §4），解析期间界面
+  仍能应答命令；但收敛判断仍在引擎里同步调用（本地 4–5s/次可接受），长任务仍会卡界面。
+  根治要把 `@llm.HttpTransport` 换成原生 HTTP，记在 `TESTING.md §8`。
+- **探针自愈的边界**：退避重探只在页面活着时跑（页面关掉/标签冻结即停）；服务刚断时，
+  同步 XHR 可能先按旧标记撞一次再失败。异步预取则完全不认旧标记（有超时与看门狗兜底），
+  所以「先开页面、后起服务」不再需要重载。
+- **桌面端 LLM 需要 Chromium 开关**：`https://proton.localhost` → `http://localhost:11434`
+  会被 Local Network Access 拦，`run_desktop.ps1` 已带
+  `--disable-features=LocalNetworkAccessChecks`；不带开关直接启动不会卡死，但只走规则模式。
+- **分发类需求（FR-027 / SC-009）仍在白名单**：GUI 没有可无人值守执行的断言，
+  `trace_matrix.sh` 里写明理由，不静默通过。`ui_story_check.ps1` 已把九条故事变成 16 条
+  可复跑断言，但它依赖「已起的静态服务器 + 开了调试端口的浏览器」，尚未接入 G1–G9。
+- **上一轮未覆盖的 GUI 场景已被收进脚本**：心跳超时判离线、中断态 `/retry` 跑完、研讨冲突→升级，
+  现在由 `?hb=` / `?demo=` 两个 URL 开关造场景、`ui_story_check.ps1 -Edge` 一次断言 13 条。
+- **仍没覆盖的是「无人值守」**：`-All` / `-Edge` 会自己开页面、关旧页、清库，但仍需先手工起
+  静态服务器与带调试端口的浏览器；这一步没进 CI。
+- **持久化按 app 隔离**：dev 与打包应用的 profile 是两份，互不干扰。

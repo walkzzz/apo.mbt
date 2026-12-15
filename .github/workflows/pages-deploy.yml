@@ -1,0 +1,59 @@
+name: pages-deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# T027（FR-027 / SC-009 发布半边）：主分支推送即构建 js 产物并发布 GitHub Pages。
+#
+# 产物来源与本地完全同一条路：`scripts/build_web.sh`（moon build --target js
+# --release → 复制 assets/index.html + cmd/main 的 main.js 到 dist/）。
+# 不用第二条构建脚本，避免「CI 能发、本地不能跑」的双真值源。
+#
+# 诚实边界：GitHub Pages 是 https 源，浏览器会拦截它向 http://localhost:11434
+# 的请求（mixed content）。因此线上页面默认走规则解析，LLM 降级提示可正常观测；
+# 要用本机模型请按测试文档在本地起静态服务（http://localhost:8787）。
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build js bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MoonBit toolchain
+        uses: moonbit-community/setup-moonbit@04293a8a813bfd4b6c2fce22701b52ae1050d100
+
+      - name: Build web bundle (single source with local)
+        run: bash scripts/build_web.sh
+
+      - name: Assert bundle completeness
+        run: bash scripts/check_pages_bundle.sh
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

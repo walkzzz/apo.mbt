@@ -1,0 +1,93 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/crypto"
+
+import {
+  "moonbitlang/core/debug",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub fn archive_suite(Bytes) -> ArchiveSuite
+
+pub fn bytes_to_hex(Bytes) -> String
+
+pub fn derive_seed(Bytes) -> Bytes
+
+pub fn enforce_audit_suite(@types.CipherSuite) -> Result[Unit, String]
+
+pub fn enforce_suite_policy(RiskLevel, @types.CipherSuite) -> Result[Unit, String]
+
+pub fn hex_to_bytes_or(String) -> Result[Bytes, String]
+
+pub fn hmac_sha256(Bytes, Bytes) -> Bytes
+
+pub fn hybrid_suite() -> HybridSuite
+
+pub fn kem_decaps(Bytes, Bytes) -> Bytes raise @types.RegistryError
+
+pub fn kem_encaps(Bytes, Bytes) -> EncapsResult raise @types.RegistryError
+
+pub fn kem_keypair(Bytes, Bytes) -> KemKeyPair raise @types.RegistryError
+
+pub fn legacy_suite() -> LegacySuite
+
+pub fn pq_only_suite() -> PqOnlySuite
+
+pub fn session_nonce(Bytes) -> String
+
+pub fn sha256(Bytes) -> Bytes
+
+pub fn suite_allowed_for(RiskLevel, @types.CipherSuite) -> Bool
+
+// Errors
+
+// Types and methods
+pub(all) struct ArchiveSuite {
+  archive_key : Bytes
+}
+pub impl CryptoSuite for ArchiveSuite
+
+pub(all) struct EncapsResult {
+  shared_secret : Bytes
+  ct : Bytes
+}
+
+pub(all) struct HybridSuite {
+}
+pub impl CryptoSuite for HybridSuite
+
+pub(all) struct KemKeyPair {
+  ek : Bytes
+  dk : Bytes
+}
+
+pub(all) struct LegacySuite {
+}
+pub impl CryptoSuite for LegacySuite
+
+pub(all) struct PqOnlySuite {
+}
+pub impl CryptoSuite for PqOnlySuite
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RiskLevel {
+  L1
+  L2
+  L3
+  L4
+}
+pub fn RiskLevel::equal(Self, Self) -> Bool
+pub fn RiskLevel::label(Self) -> String
+pub fn RiskLevel::not_equal(Self, Self) -> Bool
+
+// Type aliases
+
+// Traits
+pub(open) trait CryptoSuite {
+  fn suite_id(Self) -> String
+  fn generate_key(Self, Bytes) -> Bytes
+  fn public_key(Self, Bytes) -> Bytes
+  fn sign(Self, Bytes, Bytes) -> @types.SignatureBlock
+  fn verify(Self, Bytes, Bytes, @types.SignatureBlock) -> Bool
+  fn archive_hash(Self, Array[Bytes]) -> Bytes
+}

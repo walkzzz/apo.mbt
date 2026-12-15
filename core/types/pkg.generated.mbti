@@ -1,0 +1,384 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/types"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+}
+
+// Values
+pub const GENESIS_PREV_HASH : Bytes = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+
+pub const MAX_PLAN_DEPTH : Int32 = 3
+
+pub const NS_AUDIT : String = "audit"
+
+pub const NS_CONFIG : String = "config"
+
+pub const NS_REGISTRY : String = "registry"
+
+pub const NS_SESSIONS : String = "sessions"
+
+pub const NS_TASKS : String = "tasks"
+
+pub fn capabilities_match(Array[Capability], Array[Capability]) -> Bool
+
+pub fn collab_type_symbol(CollabType) -> String
+
+// Errors
+pub(all) suberror CollabError {
+  RoundLimitExceeded(String)
+  Deadlock(String)
+  Timeout(String)
+}
+
+pub(all) suberror LifecycleError {
+  IllegalTransition(String)
+  CredentialNotFound(String)
+}
+
+pub(all) suberror LlmError {
+  NetworkFailure(String)
+  ParseFailure(String)
+  Timeout(String)
+}
+
+pub(all) suberror RegistryError {
+  DuplicateRegistration(String)
+  AgentNotFound(String)
+  SignFailure(String)
+}
+
+pub(all) suberror TaskError {
+  IllegalTransition(String)
+  TaskNotFound(String)
+}
+
+pub(all) suberror VerifyError {
+  SignatureMismatch(String)
+  ReplayDetected(String)
+  CredentialRevoked(String)
+}
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct AgentCredential {
+  identity_code : String
+  credential_id : CredentialId
+  suite : CipherSuite
+  status : CredentialStatus
+  issued_at_ms : Int64
+  updated_at_ms : Int64
+}
+pub fn AgentCredential::equal(Self, Self) -> Bool
+pub fn AgentCredential::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn AgentCredential::not_equal(Self, Self) -> Bool
+pub fn AgentCredential::to_json(Self) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct AgentId(String)
+pub fn AgentId::equal(Self, Self) -> Bool
+pub fn AgentId::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn AgentId::hash(Self) -> Int32
+pub fn AgentId::not_equal(Self, Self) -> Bool
+pub fn AgentId::text(Self) -> String
+pub fn AgentId::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct AgentSummary {
+  agent_id : AgentId
+  name : String
+  agent_type : String
+  online : OnlineStatus
+  last_heartbeat_ms : Int64
+  capabilities : Array[Capability]
+  identity_code : String
+  credential_id : CredentialId
+  endpoint : String
+}
+pub fn AgentSummary::equal(Self, Self) -> Bool
+pub fn AgentSummary::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn AgentSummary::not_equal(Self, Self) -> Bool
+pub fn AgentSummary::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct AuditRecord {
+  event_type : String
+  timestamp_ms : Int64
+  subject_id : String
+  content_digest : Bytes
+  prev_hash : Bytes
+  record_hash : Bytes
+  signature : SignatureBlock?
+}
+pub fn AuditRecord::equal(Self, Self) -> Bool
+pub fn AuditRecord::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn AuditRecord::is_genesis(Self) -> Bool
+pub fn AuditRecord::not_equal(Self, Self) -> Bool
+pub fn AuditRecord::to_json(Self) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct Capability(String)
+pub fn Capability::equal(Self, Self) -> Bool
+pub fn Capability::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn Capability::hash(Self) -> Int32
+pub fn Capability::not_equal(Self, Self) -> Bool
+pub fn Capability::text(Self) -> String
+pub fn Capability::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum CipherSuite {
+  LEGACY
+  HYBRID_1
+  PQ_ONLY_1
+  ARCHIVE
+}
+pub fn CipherSuite::equal(Self, Self) -> Bool
+pub fn CipherSuite::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn CipherSuite::not_equal(Self, Self) -> Bool
+pub fn CipherSuite::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct CollabPlan {
+  task_id : TaskId
+  collab_type : CollabType
+  participants : Array[AgentId]
+  leader : AgentId?
+  speaking_policy : SpeakingPolicy
+  max_rounds : Int32
+  timeout_ms : Int64
+  disagreement_threshold : Int32
+  sub_plans : Array[CollabPlan]
+}
+pub fn CollabPlan::depth(Self) -> Int32
+pub fn CollabPlan::equal(Self, Self) -> Bool
+pub fn CollabPlan::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn CollabPlan::not_equal(Self, Self) -> Bool
+pub fn CollabPlan::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum CollabType {
+  Pipeline
+  LeaderSlave
+  FreeDiscuss
+  NestedGroup
+}
+pub fn CollabType::equal(Self, Self) -> Bool
+pub fn CollabType::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn CollabType::not_equal(Self, Self) -> Bool
+pub fn CollabType::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum ConvergeStatus {
+  DISCUSSING
+  AGREED
+  DEADLOCK
+}
+pub fn ConvergeStatus::equal(Self, Self) -> Bool
+pub fn ConvergeStatus::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn ConvergeStatus::not_equal(Self, Self) -> Bool
+pub fn ConvergeStatus::to_json(Self) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct CredentialId(String)
+pub fn CredentialId::equal(Self, Self) -> Bool
+pub fn CredentialId::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn CredentialId::hash(Self) -> Int32
+pub fn CredentialId::not_equal(Self, Self) -> Bool
+pub fn CredentialId::text(Self) -> String
+pub fn CredentialId::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum CredentialStatus {
+  Issued
+  Updated
+  Frozen
+  Revoked
+}
+pub fn CredentialStatus::equal(Self, Self) -> Bool
+pub fn CredentialStatus::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn CredentialStatus::not_equal(Self, Self) -> Bool
+pub fn CredentialStatus::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum EngineEvent {
+  MessageShown(MsgRole, String)
+  RegistryChanged
+  TaskStatusChanged(TaskId, TaskStatus)
+  AwaitHuman(TaskId, String)
+  AuditAppended
+  DegradeNotice(String)
+}
+pub fn EngineEvent::equal(Self, Self) -> Bool
+pub fn EngineEvent::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn EngineEvent::not_equal(Self, Self) -> Bool
+pub fn EngineEvent::to_json(Self) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct GroupId(String)
+pub fn GroupId::equal(Self, Self) -> Bool
+pub fn GroupId::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn GroupId::hash(Self) -> Int32
+pub fn GroupId::not_equal(Self, Self) -> Bool
+pub fn GroupId::text(Self) -> String
+pub fn GroupId::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct GroupState {
+  session_id : SessionId
+  group_id : GroupId
+  member_roles : Array[(AgentId, MsgRole)]
+  speaking_policy : SpeakingPolicy
+  converge : ConvergeStatus
+  session_nonce : String
+  current_round : Int32
+  disagreement_count : Int32
+}
+pub fn GroupState::equal(Self, Self) -> Bool
+pub fn GroupState::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn GroupState::not_equal(Self, Self) -> Bool
+pub fn GroupState::to_json(Self) -> @json.Json
+
+pub struct MemStorage {
+  store : Map[String, Map[String, @json.Json]]
+}
+pub fn MemStorage::new() -> Self
+pub impl StoragePort for MemStorage
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct MsgId(String)
+pub fn MsgId::equal(Self, Self) -> Bool
+pub fn MsgId::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn MsgId::hash(Self) -> Int32
+pub fn MsgId::not_equal(Self, Self) -> Bool
+pub fn MsgId::text(Self) -> String
+pub fn MsgId::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum MsgRole {
+  System
+  Orchestrator
+  BusinessAgent
+  Discussion
+  Alert
+  Human
+}
+pub fn MsgRole::equal(Self, Self) -> Bool
+pub fn MsgRole::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn MsgRole::not_equal(Self, Self) -> Bool
+pub fn MsgRole::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum MsgType {
+  REGISTER
+  HEARTBEAT
+  UNREGISTER
+  TASK_ASSIGN
+  GROUP_CHAT
+  RESPONSE
+  ESCALATE
+  HUMAN_REQUEST
+  HUMAN_APPROVE
+  AUDIT_LOG
+}
+pub fn MsgType::equal(Self, Self) -> Bool
+pub fn MsgType::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn MsgType::not_equal(Self, Self) -> Bool
+pub fn MsgType::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum OnlineStatus {
+  Online
+  Offline
+  Revoked
+}
+pub fn OnlineStatus::equal(Self, Self) -> Bool
+pub fn OnlineStatus::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn OnlineStatus::not_equal(Self, Self) -> Bool
+pub fn OnlineStatus::to_json(Self) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct SessionId(String)
+pub fn SessionId::equal(Self, Self) -> Bool
+pub fn SessionId::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn SessionId::hash(Self) -> Int32
+pub fn SessionId::not_equal(Self, Self) -> Bool
+pub fn SessionId::text(Self) -> String
+pub fn SessionId::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct SignatureBlock {
+  algorithm : String
+  signature : Bytes
+}
+pub fn SignatureBlock::equal(Self, Self) -> Bool
+pub fn SignatureBlock::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn SignatureBlock::not_equal(Self, Self) -> Bool
+pub fn SignatureBlock::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum SpeakingPolicy {
+  Auto
+  RoundRobin
+}
+pub fn SpeakingPolicy::equal(Self, Self) -> Bool
+pub fn SpeakingPolicy::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn SpeakingPolicy::not_equal(Self, Self) -> Bool
+pub fn SpeakingPolicy::to_json(Self) -> @json.Json
+
+#derive(Eq, Hash, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct TaskId(String)
+pub fn TaskId::equal(Self, Self) -> Bool
+pub fn TaskId::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn TaskId::hash(Self) -> Int32
+pub fn TaskId::not_equal(Self, Self) -> Bool
+pub fn TaskId::text(Self) -> String
+pub fn TaskId::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct TaskNode {
+  task_id : TaskId
+  parent_id : TaskId?
+  request : String
+  status : TaskStatus
+  plan : CollabPlan?
+  group_id : GroupId?
+  decision_refs : Array[String]
+  deliverable_refs : Array[String]
+}
+pub fn TaskNode::equal(Self, Self) -> Bool
+pub fn TaskNode::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn TaskNode::not_equal(Self, Self) -> Bool
+pub fn TaskNode::to_json(Self) -> @json.Json
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) enum TaskStatus {
+  INIT
+  PLANNING
+  CREATE_GROUP
+  WORKING
+  CONVERGED
+  AGGREGATE
+  COMPLETED
+  CONFLICT_ESCALATE
+  ESCALATE_TO_TOP
+  WAIT_HUMAN
+  HUMAN_RESOLVED
+  ABORTED
+  AUDIT_PERSIST
+}
+pub fn TaskStatus::equal(Self, Self) -> Bool
+pub fn TaskStatus::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn TaskStatus::not_equal(Self, Self) -> Bool
+pub fn TaskStatus::to_json(Self) -> @json.Json
+
+// Type aliases
+
+// Traits
+pub(open) trait StoragePort {
+  fn load(Self, String, String) -> @json.Json?
+  fn save(Self, String, String, @json.Json) -> Unit
+  fn delete(Self, String, String) -> Unit
+  fn list(Self, String) -> Array[(String, @json.Json)]
+  fn count(Self, String) -> Int32
+}

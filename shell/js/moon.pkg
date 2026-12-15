@@ -1,0 +1,13 @@
+// T005 APO JS 宿主绑定：now_ms / fetch_post_json / fetch_post_text /
+// idb_open + idb_load / idb_save / idb_delete / idb_list / idb_count
+// （extern "js" 声明 + 内联 JS 胶水，js 目标专用）；IdbStorage 实现
+// StoragePort（同步镜像桥接异步 IndexedDB）。包经 supported_targets = "js"
+// 实现非 js 目标编译隔离（native/wasm 检查时整包跳过）。
+// T014 将在此包追加 OpenAiCompatAdapter（届时恢复 llm 导入）。
+
+import {
+  "walkzzz/apo/core/types",
+  "moonbitlang/core/json",
+}
+
+supported_targets = "js"

@@ -1,0 +1,37 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/task"
+
+import {
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub fn can_transition(@types.TaskStatus, @types.TaskStatus) -> Bool
+
+pub fn legal_transitions(@types.TaskStatus) -> Array[@types.TaskStatus]
+
+// Errors
+
+// Types and methods
+pub struct TaskStore {
+  tasks : Map[String, @types.TaskNode]
+  mut counter : Int32
+}
+pub fn TaskStore::add_decision_ref(Self, @types.TaskId, String) -> Unit raise @types.TaskError
+pub fn TaskStore::add_deliverable_ref(Self, @types.TaskId, String) -> Unit raise @types.TaskError
+pub fn TaskStore::all(Self) -> Array[@types.TaskNode]
+pub fn TaskStore::attach_group(Self, @types.TaskId, @types.GroupId) -> @types.TaskNode raise @types.TaskError
+pub fn TaskStore::attach_plan(Self, @types.TaskId, @types.CollabPlan) -> @types.TaskNode raise @types.TaskError
+pub fn TaskStore::children_of(Self, @types.TaskId) -> Array[@types.TaskNode]
+pub fn TaskStore::contains(Self, @types.TaskId) -> Bool
+pub fn TaskStore::create_child(Self, @types.TaskId, String) -> @types.TaskNode raise @types.TaskError
+pub fn TaskStore::create_root(Self, String) -> @types.TaskNode
+pub fn TaskStore::find(Self, @types.TaskId) -> @types.TaskNode raise @types.TaskError
+pub fn TaskStore::len(Self) -> Int32
+pub fn TaskStore::new() -> Self
+pub fn TaskStore::restore(Self, Array[@types.TaskNode]) -> Unit
+pub fn TaskStore::transition(Self, @types.TaskId, @types.TaskStatus) -> @types.TaskNode raise @types.TaskError
+
+// Type aliases
+
+// Traits

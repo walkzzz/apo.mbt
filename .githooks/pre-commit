@@ -1,0 +1,38 @@
+#!/bin/sh
+# APO pre-commit：提交前只跑「快且必须过」的两道；重的四目标测试/覆盖率/release 交给 CI 与 quality_gate.sh。
+#
+# 为什么只这两道：
+#   1. fmt —— 提交里混进未格式化代码，之后每次 `moon fmt` 都会把无关文件一起搅动，diff 再也读不出意图。
+#   2. check --deny-warn —— 告警不拦就会累积成「反正一直有 warning」的噪声基线。
+# 两者合计在本机十几秒；`moon test --target all` 已是分钟级，放 CI / quality_gate.sh 更合适。
+#
+# 明知故犯时：`git commit --no-verify`，并在提交说明里写清原因。
+
+set -u
+
+MOON_BIN="${MOON_BIN:-moon}"
+if ! command -v "$MOON_BIN" >/dev/null 2>&1; then
+  echo "pre-commit: 未找到 moon（可用 MOON_BIN 指定绝对路径），跳过检查" >&2
+  exit 0
+fi
+
+fail() {
+  echo "" >&2
+  echo "pre-commit 拦截：$1" >&2
+  echo "  修复：$2" >&2
+  echo "  （确实要带病提交：git commit --no-verify，并在提交说明里写清原因）" >&2
+  exit 1
+}
+
+echo "pre-commit: moon fmt --check"
+if ! "$MOON_BIN" fmt --check >/dev/null 2>&1; then
+  fail "存在未格式化文件" "moon fmt && git add -u"
+fi
+
+echo "pre-commit: moon check --target native --deny-warn"
+if ! "$MOON_BIN" check --target native --deny-warn >/dev/null 2>&1; then
+  fail "native 目标存在错误或告警" "moon check --target native --deny-warn 查看详情"
+fi
+
+echo "pre-commit: OK"
+exit 0

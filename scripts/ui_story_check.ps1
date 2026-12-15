@@ -1,0 +1,638 @@
+#requires -Version 7.0
+<#
+.SYNOPSIS
+  APO 编排台 UI 逐用户故事验证（T034）。通过 CDP 驱动一个真实浏览器页面。
+
+.DESCRIPTION
+  前置：本地静态服务器已起（`python -m http.server 8790 --directory dist`），
+  浏览器以 `--remote-debugging-port` 打开该页面。
+
+  五种用法：
+    -Do "<文本>"     提交一条命令/任务，打印最近消息与任务树（探索用）
+    -All             跑 US-1…US-9 九条故事断言，输出通过/失败表
+    -Tamper          篡改审计链后重载，验证「篡改拒绝」
+    -ClearIdb        删除 IndexedDB 持久层，回到 GENESIS 干净态
+    -Edge            边界路径：超时上报 / 研讨升级 / 全员离线 / 离线边界 / 重试跑完
+                      （需自行打开 `?demo=timeout`、`?demo=conflict` 两张页面，脚本会自动新开）
+
+.PARAMETER Port
+  CDP 端口，默认 9240。
+.PARAMETER Url
+  页面地址，默认 http://localhost:8790/。
+#>
+[CmdletBinding()]
+param(
+  [int]$Port = 9240,
+  [string]$Url = 'http://localhost:8790/',
+  [string]$Do = '',
+  [switch]$All,
+  [switch]$Tamper,
+  [switch]$ClearIdb,
+  [switch]$Edge,
+  [int]$DoWait = 3,
+  [int]$WaitSec = 90,
+  [string]$Watch = '',
+  [int]$WatchSec = 25,
+  [string]$Eval = '',
+  [int]$EvalWait = 0,
+  [switch]$Overlap
+)
+
+$ErrorActionPreference = 'Stop'
+
+function Get-Page {
+  param([int]$Port, [string]$Url)
+  # Invoke-RestMethod 把 JSON 数组当单个管道对象返回（不会自动展开）：
+  # 必须先落到变量再过滤，否则 Where-Object 拿到的是整个数组，过滤条件恒真。
+  $list = Invoke-RestMethod "http://127.0.0.1:$Port/json/list" -TimeoutSec 6
+  $pages = $list | Where-Object { $_.type -eq 'page' -and $_.url -eq $Url }
+  if (-not $pages) { throw "CDP $Port 上找不到页面 $Url（浏览器是否已打开该地址？）" }
+  return @($pages)[0]
+}
+
+function New-Conn {
+  param([string]$WsUrl, [int]$TimeoutSec = 60)
+  $ws = [System.Net.WebSockets.ClientWebSocket]::new()
+  $cts = [System.Threading.CancellationTokenSource]::new()
+  $cts.CancelAfter([TimeSpan]::FromSeconds($TimeoutSec))
+  $ws.ConnectAsync([Uri]$WsUrl, $cts.Token).GetAwaiter().GetResult()
+  return @{ Socket = $ws; Token = $cts.Token }
+}
+
+function Send-Msg {
+  param($Conn, [hashtable]$Message)
+  $json = $Message | ConvertTo-Json -Depth 10 -Compress
+  $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+  [void]$Conn.Socket.SendAsync([ArraySegment[byte]]::new($bytes),
+    [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $Conn.Token).GetAwaiter().GetResult()
+}
+
+function Read-Msg {
+  param($Conn, [int]$Id)
+  $buffer = New-Object byte[] 524288
+  while ($true) {
+    $sb = [System.Text.StringBuilder]::new()
+    do {
+      $res = $Conn.Socket.ReceiveAsync([ArraySegment[byte]]::new($buffer), $Conn.Token).GetAwaiter().GetResult()
+      if ($res.MessageType -eq [System.Net.WebSockets.WebSocketMessageType]::Close) { throw 'CDP 连接被关闭' }
+      [void]$sb.Append([Text.Encoding]::UTF8.GetString($buffer, 0, $res.Count))
+    } while (-not $res.EndOfMessage)
+    $msg = $sb.ToString() | ConvertFrom-Json
+    if ($Id -eq 0 -or $msg.id -eq $Id) { return $msg }
+  }
+}
+
+function Eval-Js {
+  param([string]$Expr, [int]$TimeoutSec = 90, [switch]$NoWait)
+  try { $page = Get-Page -Port $Port -Url $Url } catch {
+  # 页面被上一轮清场关掉了：自己开一张，别让验收卡在「浏览器没开页」
+  [void](Invoke-WebRequest -Method Put -TimeoutSec 10 -Uri (
+      "http://127.0.0.1:$Port/json/new?" + [uri]::EscapeDataString($Url)))
+  Start-Sleep -Seconds 7
+  $page = Get-Page -Port $Port -Url $Url
+}
+  $conn = New-Conn -WsUrl $page.webSocketDebuggerUrl -TimeoutSec $TimeoutSec
+  try {
+    Send-Msg $conn @{
+      id     = 7
+      method = 'Runtime.evaluate'
+      params = @{ expression = $Expr; returnByValue = $true; awaitPromise = $true }
+    }
+    if ($NoWait) { Start-Sleep -Milliseconds 400; return $null }
+    $reply = Read-Msg $conn 7
+    if ($reply.result.exceptionDetails) {
+      throw "页面抛错：$($reply.result.exceptionDetails.exception.description)"
+    }
+    return $reply.result.result.value
+  } finally {
+    try { $conn.Socket.Dispose() } catch { }
+  }
+}
+
+function Get-Text { return (Eval-Js 'document.body.innerText' -TimeoutSec 30) }
+
+function Submit-Text {
+  param([string]$Text)
+  $payload = $Text | ConvertTo-Json -Compress
+  # 两步必须分开：框架的 input 处理是异步的（派发后要等一次重渲染），
+  # 同一次 evaluate 里赋值+派发+点击会读到旧模型（输入为空 → 点击无效）。
+  $setExpr = @"
+(() => {
+  const input = document.querySelector('input');
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(input, $payload);
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  return 'typed';
+})()
+"@
+  # 键入后必须读回确认：清场刚重载时模型还没挂好，赋值+派发会被丢掉，
+  # 结果是「点了按钮但输入框是空的」，脚本只会看到「什么都没发生」。
+  # 这种静默丢输入是 D25 的根因（`-All` 偶发 US-1/US-7 双红）。
+  $typed = $false
+  for ($i = 0; $i -lt 6 -and -not $typed; $i++) {
+    [void](Eval-Js $setExpr -TimeoutSec 15)
+    Start-Sleep -Milliseconds 200
+    try {
+      $back = Eval-Js "document.querySelector('input').value" -TimeoutSec 10
+      if ($back -eq $Text) { $typed = $true } else { Start-Sleep -Milliseconds 300 }
+    } catch { Start-Sleep -Milliseconds 300 }
+  }
+  if (-not $typed) { Write-Host "[键入] 输入框未接受文本：$Text" }
+  Start-Sleep -Milliseconds 250
+  # 同步 XHR 会卡住渲染进程：点击发完就走，不等这条 evaluate 返回。
+  [void](Eval-Js "document.querySelector('button').click(); 'clicked'" -TimeoutSec 10 -NoWait)
+}
+
+function Wait-Text {
+  param([string]$Pattern, [int]$Seconds = 60)
+  $deadline = (Get-Date).AddSeconds($Seconds)
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Seconds 2
+    try { $text = Get-Text } catch { continue }
+    if ($text -match $Pattern) { return $text }
+  }
+  return $null
+}
+
+function Assert-Story {
+  param([string]$Id, [string]$Name, [string[]]$Needles, [string]$Text)
+  # 断言写法：默认字面量精确匹配；以 `re:` 开头表示正则（用于「同一语义、多种文案」）。
+  $missing = @()
+  foreach ($needle in $Needles) {
+    if ($needle.StartsWith('re:')) {
+      if ($Text -notmatch $needle.Substring(3)) { $missing += $needle.Substring(3) }
+    } elseif ($Text -notmatch [regex]::Escape($needle)) {
+      $missing += $needle
+    }
+  }
+  return [pscustomobject]@{
+    Id      = $Id
+    Story   = $Name
+    Passed  = ($missing.Count -eq 0)
+    Missing = ($missing -join ' / ')
+  }
+}
+
+# ---- 探索模式：提交一条，看回复 ----
+if (-not [string]::IsNullOrWhiteSpace($Do)) {
+  Write-Host "提交：$Do（键入）"
+  [void](Submit-Text -Text $Do)
+  Write-Host '已点击提交，等待回复'
+  Start-Sleep -Seconds $DoWait
+  $t = Get-Text
+  $lines = $t -split "`n"
+  Write-Host '--- 最近 10 条消息 ---'
+  $lines | Where-Object { $_ -match '^\[(主编排|系统|业务|研讨|告警|人工)\]' } |
+    Select-Object -Last 10 | ForEach-Object { Write-Host "  $_" }
+  # 侧栏面板：任务树这一段最能反映「中止/审批/重试」的结果
+  $start = [array]::IndexOf($lines, '任务树 / 状态')
+  if ($start -ge 0) {
+    Write-Host '--- 任务树 / 状态 ---'
+    $end = $start + 1
+    while ($end -lt $lines.Count -and $lines[$end] -notin @('协同组', '审计日志')) { $end++ }
+    $lines[$start..($end - 1)] | ForEach-Object { Write-Host "  $_" }
+  }
+  exit 0
+}
+
+# ---- 交错模式：任务解析还在路上时，界面能不能立刻回应管理命令（T038 证据） ----
+if ($Overlap) {
+  $task = '撰写技术方案：为跨模块调用链补充可观测埋点'
+  Write-Host "[交错] 提交任务：$task"
+  [void](Submit-Text -Text $task)
+  # 只等「输入框被清空」，不等解析回来：清空说明 update 已经处理过这次提交。
+  $deadline = (Get-Date).AddSeconds(20)
+  $cleared = $false
+  while (-not $cleared -and (Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 150
+    try { $cleared = (Eval-Js "document.querySelector('input').value === ''" -TimeoutSec 8) } catch { continue }
+  }
+  if (-not $cleared) { Write-Host '[交错] 输入框未被清空，无法判定（exit 4）'; exit 4 }
+  Write-Host '[交错] 输入框已清空（解析仍在途），立刻提交 /status'
+  [void](Submit-Text -Text '/status')
+  $text = Wait-Text -Pattern '任务已受理.*撰写技术方案' -Seconds 60
+  if (-not $text) { Write-Host '[交错] 等不到任务受理（exit 5）'; exit 5 }
+  $lines = $text -split "`n"
+  $acceptIdx = -1
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i].Contains('任务已受理') -and $lines[$i].Contains('撰写技术方案')) { $acceptIdx = $i }
+  }
+  # /status 的回复行是「系统状态：…」。只要它落在受理行之前，就说明解析在途时界面已经回应。
+  $statusIdx = -1
+  for ($i = 0; $i -lt $acceptIdx; $i++) {
+    if ($lines[$i].Contains('系统状态：')) { $statusIdx = $i }
+  }
+  # 同时确认这次 /status 是本次提交的（人工行在状态行之前）
+  $echoIdx = -1
+  for ($i = 0; $i -lt $statusIdx; $i++) {
+    if ($lines[$i].Contains('[人工]/status')) { $echoIdx = $i }
+  }
+  $statusBefore = ($statusIdx -ge 0) -and ($echoIdx -ge 0)
+  Write-Host "--- 交错片段 ---"
+  $from = [Math]::Max(0, $acceptIdx - 8)
+  $lines[$from..$acceptIdx] | ForEach-Object { Write-Host "  $_" }
+  if ($statusBefore) {
+    Write-Host '结论：解析在途期间 /status 已获回应（界面未阻塞，exit 0）'
+    exit 0
+  }
+  Write-Host '结论：/status 的回应晚于任务受理，未能在解析期间插入（exit 6）'
+  exit 6
+}
+
+# ---- 篡改模式 ----
+if ($Tamper) {
+  Write-Host '[篡改] 修改审计快照最后一条的 subject_id'
+  $expr = @'
+(async () => new Promise((ok, bad) => {
+  const rq = indexedDB.open('apo-orchestrator', 1);
+  rq.onsuccess = () => {
+    const db = rq.result;
+    const tx = db.transaction('audit', 'readwrite');
+    const store = tx.objectStore('audit');
+    const get = store.get('snapshot');
+    get.onsuccess = () => {
+      const snap = get.result;
+      if (!snap || !snap.records || !snap.records.length) { bad('无审计快照'); return; }
+      const idx = snap.records.length - 1;
+      snap.records[idx].subject_id = 'tampered-by-t034';
+      store.put(snap, 'snapshot');
+    };
+    tx.oncomplete = () => ok('tampered');
+    tx.onerror = () => bad('写回失败');
+  };
+  rq.onerror = () => bad('打开失败');
+}))()
+'@
+  [void](Eval-Js $expr -TimeoutSec 30)
+  Write-Host '[篡改] 重载页面，等恢复提示'
+  [void](Eval-Js 'location.reload(); "reloading"' -TimeoutSec 10 -NoWait)
+  Start-Sleep -Seconds 8
+  $text = Wait-Text -Pattern '校验|恢复|拒绝' -Seconds 40
+  if (-not $text) { $text = Get-Text }
+  $hit = ($text -split "`n") | Where-Object { $_ -match '审计|校验|篡改|拒绝|恢复' } | Select-Object -First 6
+  $hit | ForEach-Object { Write-Host "  $_" }
+  if ($text -match '校验：失败|校验失败|篡改') { Write-Host '结论：篡改被拒（exit 0）'; exit 0 }
+  Write-Host '结论：未见篡改拒绝证据（exit 3）'
+  exit 3
+}
+
+# ---- 边界模式：三条「上轮未验」的路径（超时上报 / 研讨升级 / 全员离线 / 离线边界 / 重试成功） ----
+if ($Edge) {
+  $results = @()
+  $base = $Url.TrimEnd('/')
+  function Ensure-Page {
+    param([string]$Target)
+    try { [void](Get-Page -Port $Port -Url $Target) } catch {
+      [void](Invoke-WebRequest -Method Put -TimeoutSec 10 -Uri (
+          "http://127.0.0.1:$Port/json/new?" + [uri]::EscapeDataString($Target)))
+      Start-Sleep -Seconds 6
+    }
+  }
+
+  # 每段开头换一张干净页面：复用页面带着上一轮历史（「等文案」会立刻命中旧文本→假绿），
+  # 后台标签还可能被节流导致提交无响应。关掉同源旧页再开新页，代价几秒、结果确定。
+  function Clean-New-Page {
+    param([string]$Target)
+    $list = Invoke-RestMethod "http://127.0.0.1:$Port/json/list" -TimeoutSec 6
+    $stale = @($list | Where-Object { $_.type -eq 'page' -and $_.url -like "$base*" })
+    foreach ($p in $stale) {
+      try { [void](Invoke-WebRequest -Method Get -TimeoutSec 5 -Uri "http://127.0.0.1:$Port/json/close/$($p.id)") } catch {}
+    }
+    [void](Invoke-WebRequest -Method Put -TimeoutSec 10 -Uri ("http://127.0.0.1:$Port/json/new?" + [uri]::EscapeDataString($Target)))
+    Start-Sleep -Seconds 7
+    [void](Wait-Text -Pattern 'APO 编排台就绪' -Seconds 60)
+  }
+
+  # 每段开头重载：复用的页面带着上一轮的历史消息，
+  # 「等某个文案出现」会立刻命中旧文本 → 断言变成假绿（本轮真实踩到）。
+  function Reset-Page {
+    [void](Eval-Js 'location.reload(); "reloading"' -TimeoutSec 10 -NoWait)
+    Start-Sleep -Seconds 6
+    [void](Wait-Text -Pattern 'APO 编排台就绪' -Seconds 60)
+  }
+
+  # ---- 0. 清库起步：注册表/任务/审计都归零，边界断言才不依赖上一轮残留 ----
+  $Url = "$base/"
+  Ensure-Page $Url
+  Clean-New-Page -Target $Url
+  [void](Eval-Js 'indexedDB.deleteDatabase("apo-orchestrator"); "cleared"')
+  Start-Sleep -Seconds 2
+  [void](Eval-Js 'location.reload(); "reloading"')
+  Start-Sleep -Seconds 7
+  [void](Wait-Text -Pattern 'APO 编排台就绪' -Seconds 60)
+
+  # ---- A. 超时演示：执行失败 → 逐级上报 → 等待人工 → 重试 ----
+  $Url = "$base/?demo=timeout"
+  Ensure-Page $Url
+  Clean-New-Page -Target $Url
+  $text = Wait-Text -Pattern '演示模式' -Seconds 60
+  if (-not $text) { $text = Get-Text }
+  $results += Assert-Story 'Edge-1' '超时模式注入' @('演示模式', '「超时」') $text
+
+  [void](Submit-Text -Text '撰写技术方案：为跨模块调用链补充可观测埋点')
+  $text = Wait-Text -Pattern '已逐级上报' -Seconds $WaitSec
+  if (-not $text) { $text = Get-Text }
+  $results += Assert-Story 'Edge-2' '超时→逐级上报' @('超时：示例 Agent 模拟超时', '已逐级上报，等待人工介入') $text
+  $timeoutId = $null
+  if ($text -match '任务已受理：.*（任务 (task-\d+)，') { $timeoutId = $Matches[1] }
+  $results += Assert-Story 'Edge-3' '上报后等待人工' @('[等待人工]') (Get-Text)
+  if ($timeoutId) {
+    [void](Submit-Text -Text "/retry $timeoutId")
+    $text = Wait-Text -Pattern '任务重试' -Seconds 40
+    $results += Assert-Story 'Edge-4' '中断态可重试' @("任务重试：$timeoutId", '以原请求重新提交') $text
+  } else {
+    $results += [pscustomobject]@{ Id = 'Edge-4'; Story = '中断态可重试'; Passed = $false; Missing = '未取到超时任务 id' }
+  }
+
+  # ---- B. 冲突演示：研讨 10 轮不收敛 → 升级；全员离线保护；注册表为空拒绝 ----
+  $Url = "$base/?demo=conflict"
+  Ensure-Page $Url
+  Clean-New-Page -Target $Url
+  $text = Wait-Text -Pattern '演示模式' -Seconds 60
+  if (-not $text) { $text = Get-Text }
+  $results += Assert-Story 'Edge-5' '冲突模式注入' @('演示模式', '「冲突」') $text
+
+  [void](Submit-Text -Text '整理并交叉评审季度报告')
+  $text = Wait-Text -Pattern '达到轮次上限' -Seconds $WaitSec
+  if (-not $text) { $text = Get-Text }
+  $results += Assert-Story 'Edge-6' '研讨不收敛→升级' @('不同意该方案', '达到轮次上限 10 未收敛', '已逐级上报') $text
+
+  $tree = Get-Text
+  $groupTask = $null
+  if ($tree -match '「整理并交叉评审季度报告」（(task-\d+)）\[等待人工\]') { $groupTask = $Matches[1] }
+  [void](Submit-Text -Text '/unload doc-agent')
+  [void](Wait-Text -Pattern '已卸载：doc-agent' -Seconds 30)
+  [void](Submit-Text -Text '/unload model-agent')
+  [void](Wait-Text -Pattern '已卸载：model-agent' -Seconds 30)
+  if ($groupTask) {
+    [void](Submit-Text -Text "/approve $groupTask")
+    $text = Wait-Text -Pattern '全员离线' -Seconds 60
+    $results += Assert-Story 'Edge-7' '全员离线保护' @('研讨组全员离线（doc-agent,model-agent）', '按失败上报处理，不挂死等待') $text
+  } else {
+    $results += [pscustomobject]@{ Id = 'Edge-7'; Story = '全员离线保护'; Passed = $false; Missing = '未取到等待人工的协同组任务 id' }
+  }
+
+  [void](Submit-Text -Text '撰写技术方案：补充埋点')
+  # 预取路径下这条提示要等一次网络往返才上屏（T038）：等**完整句式**，
+  # 不能只等「注册表为空」——`/list` 的空表提示里也有这四个字，会提前命中（假失败）。
+  $text = Wait-Text -Pattern '注册表为空：请先注册 Agent' -Seconds $WaitSec
+  $results += Assert-Story 'Edge-8' '离线边界拒绝' @('注册表为空：请先注册 Agent') $text
+
+  # ---- C. 正常模式：把 A 段那个「等待人工」的任务重试 → 这次真的跑完 ----
+  # 注意：只有「等待人工 / 中断」可重试，`[已中止]` 是终态，`/retry` 不回话。
+  $Url = "$base/"
+  Ensure-Page $Url
+  Clean-New-Page -Target $Url
+  $text = Wait-Text -Pattern '已从持久层恢复' -Seconds 60
+  if (-not $text) { $text = Get-Text }
+  $retryId = if ($timeoutId) { $timeoutId } else { $null }
+  if ($retryId) {
+    [void](Submit-Text -Text "/retry $retryId")
+    # 先等回声行，再等结果：页面里本来就有历史交付物，直接等结果会命中旧文本（假绿）。
+    $echo = Wait-Text -Pattern "任务重试：$retryId" -Seconds 40
+    if (-not $echo) { $echo = Get-Text }
+    $results += Assert-Story 'Edge-9' '重试回声' @("任务重试：$retryId", '以原请求重新提交') $echo
+    $text = Wait-Text -Pattern '【交付物】' -Seconds $WaitSec
+    if (-not $text) { $text = Get-Text }
+    $results += Assert-Story 'Edge-10' '重试产出交付' @('任务已受理', '【交付物】') $text
+  } else {
+    $results += [pscustomobject]@{ Id = 'Edge-9'; Story = '重试跑完'; Passed = $false; Missing = '恢复后没有可重试的已中止任务（先跑一次 -Edge 的 A 段）' }
+    $results += [pscustomobject]@{ Id = 'Edge-10'; Story = '重试产出交付'; Passed = $false; Missing = '同上' }
+  }
+
+  # ---- D. 心跳：阈值压到 4s，注册一个「远端风格」Agent（无 runner）→ 超时判离线 ----
+  $Url = "$base/?hb=4"
+  Ensure-Page $Url
+  Clean-New-Page -Target $Url
+  $text = Wait-Text -Pattern '已从持久层恢复' -Seconds 60
+  [void](Submit-Text -Text '/status')
+  $text = Wait-Text -Pattern '心跳阈值 4s' -Seconds 40
+  if (-not $text) { $text = Get-Text }
+  # 进程内示例团队（有 runner）不该被判离线
+  $results += Assert-Story 'Edge-11' '读数含心跳阈值' @('re:在线 [2-9]｜离线') $text
+
+  $hbId = "a-hb$([DateTimeOffset]::Now.ToUnixTimeSeconds())"
+  [void](Submit-Text -Text "/register $hbId 巡检Agent 巡检")
+  [void](Wait-Text -Pattern "Agent 已接入：$hbId" -Seconds 40)
+  # Edge-12：从这行起**不再提交任何命令**，只读页面——判定必须由后台心跳自己完成。
+  $silent = Wait-Text -Pattern "心跳超时：$hbId" -Seconds 25
+  if (-not $silent) { $silent = Get-Text }
+  $results += Assert-Story 'Edge-12' '静置也报警（后台心跳）' @("Agent 心跳超时：$hbId", '已标记离线') $silent
+
+  [void](Submit-Text -Text '/status')
+  $text = Wait-Text -Pattern '系统状态：Agent' -Seconds 40
+  if (-not $text) { $text = Get-Text }
+  $results += Assert-Story 'Edge-13' '心跳超时计入离线' @('re:在线 [2-9]｜离线 [1-9]', '心跳阈值 4s') $text
+
+  $pass = @($results | Where-Object { $_.Passed }).Count
+  $fail = @($results | Where-Object { -not $_.Passed })
+  Write-Host ''
+  Write-Host ("{0,-8} {1,-16} {2,-6} {3}" -f '编号', '场景', '结果', '缺口/备注')
+  foreach ($r in $results) {
+    $flag = if ($r.Passed) { '✔' } else { '✘' }
+    Write-Host ("{0,-8} {1,-16} {2,-6} {3}" -f $r.Id, $r.Story, $flag, $r.Missing)
+  }
+  Write-Host ''
+  Write-Host "通过 $pass / $($results.Count)"
+  if ($fail.Count -eq 0) { exit 0 }
+  exit 3
+}
+
+if (-not ($All -or $ClearIdb -or $Edge -or $Watch -or $Eval)) {
+  Write-Host '用法：-Do "<命令>" | -Watch "<正则>" | -All | -Tamper | -ClearIdb | -Edge'
+  exit 2
+}
+
+# ---- 求值模式：页面上跑任意 JS（调试用；-EvalWait 秒后再跑一次，看副作用） ----
+if ($Eval) {
+  $expr = $Eval.Replace(';;', ';')
+  $first = Eval-Js $expr -TimeoutSec 30
+  Write-Host ("[eval#1] " + $first)
+  if ($EvalWait -gt 0) {
+    Start-Sleep -Seconds $EvalWait
+    $second = Eval-Js $expr -TimeoutSec 30
+    Write-Host ("[eval#2] " + $second)
+  }
+  exit 0
+}
+# ---- 守候模式：只读不提交，用来验「后台心跳」——页面不交互也该报警 ----
+if ($Watch) {
+  Write-Host "[守候] 不提交任何命令，最多等 $WatchSec 秒看 <<$Watch>>"
+  $hit = $null
+  $deadline = (Get-Date).AddSeconds($WatchSec)
+  while ((Get-Date) -lt $deadline) {
+    $now = Get-Text
+    if ($now -match $Watch) { $hit = $now; break }
+    Start-Sleep -Milliseconds 1200
+  }
+  if (-not $hit) { $hit = Get-Text }
+  ($hit -split "`n") | Where-Object { $_ -match '\[告警\]|\[系统\]|\[人工\]' } | Select-Object -Last 6 |
+    ForEach-Object { Write-Host "  $_" }
+  if ($hit -match $Watch) { Write-Host '结论：守候期内出现（exit 0）'; exit 0 }
+  Write-Host '结论：守候期内没出现（exit 3）'
+  exit 3
+}
+# ---- 清库模式：抹掉持久层，回到 GENESIS 干净态 ----
+if ($ClearIdb) {
+  Write-Host '[清库] 删除 IndexedDB 库 apo-orchestrator'
+  $expr = @'
+(async () => new Promise((ok, bad) => {
+  const rq = indexedDB.deleteDatabase('apo-orchestrator');
+  rq.onsuccess = () => ok('deleted');
+  rq.onerror = () => bad('删除失败');
+  rq.onblocked = () => ok('blocked');
+}))()
+'@
+  [void](Eval-Js $expr -TimeoutSec 30)
+  Write-Host '[清库] 重载页面'
+  [void](Eval-Js 'location.reload(); "reloading"' -TimeoutSec 10 -NoWait)
+  Start-Sleep -Seconds 8
+  $text = Wait-Text -Pattern '已从持久层恢复|GENESIS' -Seconds 40
+  if (-not $text) { $text = Get-Text }
+  ($text -split "`n") | Where-Object { $_ -match '校验|恢复|GENESIS' } | Select-Object -First 4 |
+    ForEach-Object { Write-Host "  $_" }
+  if ($text -match '注册表 0 项') { Write-Host '结论：干净态恢复（exit 0）'; exit 0 }
+  Write-Host '结论：未见干净恢复（exit 3）'
+  exit 3
+}
+
+# ---- 故事套件从干净态起步：上一轮 -Edge 会留下 a-hb 之类的探针 Agent，带着跑必然误判 ----
+if ($All) {
+  # 删库 → 重载 → 等就绪。重载期间旧执行上下文会失效（Eval 报 Illegal invocation），
+  # 所以这里不用 Wait-Text，而是「重新取页面 + 重试读数」，把竞态挡在这一个循环里。
+  try {
+    # 别处页面还开着同一个库的连接时 deleteDatabase 会被 blocked（数据照样留着）。
+    # 先把同源页面全关掉，只留一张干净的，再删库。
+    $list = Invoke-RestMethod "http://127.0.0.1:$Port/json/list" -TimeoutSec 6
+    foreach ($p in @($list | Where-Object { $_.type -eq 'page' -and $_.url -like 'http://localhost:8790*' })) {
+      try { [void](Invoke-WebRequest -Method Get -TimeoutSec 5 -Uri "http://127.0.0.1:$Port/json/close/$($p.id)") } catch {}
+    }
+    Start-Sleep -Seconds 2
+    [void](Invoke-WebRequest -Method Put -TimeoutSec 10 -Uri (
+        "http://127.0.0.1:$Port/json/new?" + [uri]::EscapeDataString($Url)))
+    Start-Sleep -Seconds 7
+    $page = Get-Page -Port $Port -Url $Url
+    [void](Eval-Js 'indexedDB.deleteDatabase("apo-orchestrator"); "cleared"' -TimeoutSec 20)
+    Start-Sleep -Seconds 3
+    [void](Eval-Js 'location.reload(); "reloading"' -TimeoutSec 10 -NoWait)
+  } catch { Write-Host "[清场] 删库/重载请求异常：$($_.Exception.Message)" }
+  $boot = ''
+  for ($i = 0; $i -lt 12; $i++) {
+    Start-Sleep -Seconds 2
+    try {
+      $page = Get-Page -Port $Port -Url $Url
+      $boot = Get-Text
+      if ($boot -match '编排台就绪' -and $boot -match '注册表 0 项') { break }
+    } catch { }
+  }
+  if ($boot -match '注册表 0 项') { Write-Host '[清场] 已清库重载：注册表 0 项' }
+  else { Write-Host '[清场] 清库后仍有残留，断言可能受历史数据影响' }
+}
+
+# ---- 九条故事 ----
+$results = @()
+$text = Get-Text
+$results += Assert-Story 'US-7' 'LLM 接入提示' @('re:LLM：(已接入本地 Ollama|已按既有配置接入)') $text
+
+[void](Submit-Text -Text '/help')
+$text = Wait-Text -Pattern 'APO 命令表（16）' -Seconds 30
+$results += Assert-Story 'US-9' '命令面板（16 条）' @('APO 命令表（16）', '/audit [limit]', '/humanjoin') $text
+
+# 六类角色着色：页面上出现过的 role class 至少两种，且 CSS 里六种颜色都在
+$roles = Eval-Js @'
+(() => {
+  const seen = new Set();
+  document.querySelectorAll('[class]').forEach(el => {
+    String(el.className).split(/\s+/).forEach(c => { if (/^apo-role-/.test(c)) seen.add(c); });
+  });
+  const css = Array.from(document.querySelectorAll('style')).map(s => s.textContent).join('');
+  const defined = ['system','orchestrator','business','discussion','alert','human']
+    .filter(r => css.includes('.apo-role-' + r + '{'));
+  return seen.size + '|' + defined.join(',');
+})()
+'@
+$seenCount = [int]($roles -split '\|')[0]
+$definedList = @((($roles -split '\|')[1]) -split ',' | Where-Object { $_ })
+$results += [pscustomobject]@{
+  Id      = 'US-9'
+  Story   = '六类角色着色'
+  Passed  = ($seenCount -ge 2 -and $definedList.Count -eq 6)
+  Missing = "已出现 $seenCount 类；CSS 定义 $($definedList.Count) 类：$($definedList -join ',')"
+}
+
+[void](Submit-Text -Text '撰写技术方案：为跨模块调用链补充可观测埋点')
+$text = Wait-Text -Pattern '任务已受理：撰写技术方案|能力暂无在线|任务已中止' -Seconds $WaitSec
+if (-not $text) { $text = Get-Text }
+$us1 = Assert-Story 'US-1' '多步编排闭环' @('任务已受理', '任务完成', '聚合交付') $text
+$results += $us1
+if (-not $us1.Passed) {
+  Write-Host '[US-1 取证] 提交后页面上的角色行（末 12 条）：'
+  ($text -split "`n" | Where-Object { $_ -match '^\[(主编排|系统|业务|研讨|告警|人工)\]' } | Select-Object -Last 12) |
+    ForEach-Object { Write-Host "  $_" }
+  Write-Host ("[US-1 取证] 预取计数：" + (Eval-Js 'sessionStorage.getItem("apoPrefetchStat") || "none"' -TimeoutSec 10))
+  Write-Host ("[US-1 取证] 页面状态：" + (Eval-Js '[document.readyState, document.hidden, document.querySelectorAll("input").length].join("/")' -TimeoutSec 10))
+}
+$results += Assert-Story 'US-8' '示例 Agent 参与' @('doc-agent', 'model-agent') $text
+$results += Assert-Story 'US-7' 'LLM 语义解析' @('LLM 解析：本地 Ollama') $text
+
+$stamp = [DateTimeOffset]::Now.ToUnixTimeSeconds()
+$agentId = "a-$stamp"
+[void](Submit-Text -Text "/register $agentId 测试Agent 撰写周报")
+$t1 = Wait-Text -Pattern "Agent 已接入：$agentId" -Seconds 30
+$results += Assert-Story 'US-2' '注册 Agent' @("Agent 已接入：$agentId") $t1
+
+[void](Submit-Text -Text "/unload $agentId")
+$t2 = Wait-Text -Pattern '卸载' -Seconds 30
+$results += Assert-Story 'US-2' '卸载 Agent' @('已卸载') $t2
+
+[void](Submit-Text -Text '/status')
+$t3 = Wait-Text -Pattern '系统状态：Agent' -Seconds 30
+$results += Assert-Story 'US-2' '心跳/系统状态' @('系统状态：Agent') $t3
+
+[void](Submit-Text -Text '/task')
+$t4 = Wait-Text -Pattern '任务列表（' -Seconds 30
+$results += Assert-Story 'US-3' '任务树查询' @('任务列表（') $t4
+
+[void](Submit-Text -Text '/abort task-999')
+$t5 = Wait-Text -Pattern '任务不存在：task-999' -Seconds 30
+$results += Assert-Story 'US-3' '中止越界守卫' @('任务不存在：task-999') $t5
+
+# US-4：高风险任务挂起 → 告警 → /task 显示等待人工 → /approve 放行
+[void](Submit-Text -Text '高风险删除生产库')
+$t6 = Wait-Text -Pattern 'HUMAN_REQUEST' -Seconds 60
+$holdId = $null
+if ($t6 -match 'HUMAN_REQUEST：任务 (task-\d+)') { $holdId = $Matches[1] }
+$results += Assert-Story 'US-4' '高风险挂起' @('HUMAN_REQUEST', '未获人工批准不执行') $t6
+if ($holdId) {
+  [void](Submit-Text -Text "/task $holdId")
+  $t7 = Wait-Text -Pattern '等待人工' -Seconds 30
+  $results += Assert-Story 'US-4' '等待人工可见' @('[等待人工]') $t7
+  [void](Submit-Text -Text "/approve $holdId")
+  $t8 = Wait-Text -Pattern 'HUMAN_APPROVE' -Seconds 60
+  $results += Assert-Story 'US-4' '审批放行' @('HUMAN_APPROVE', '任务完成') $t8
+} else {
+  $results += [pscustomobject]@{ Id = 'US-4'; Story = '等待人工可见'; Passed = $false; Missing = '未能从告警里取到 task id' }
+  $results += [pscustomobject]@{ Id = 'US-4'; Story = '审批放行'; Passed = $false; Missing = '同上' }
+}
+
+[void](Submit-Text -Text '/audit 3')
+$t9 = Wait-Text -Pattern '审计链校验' -Seconds 30
+$results += Assert-Story 'US-6' '审计查询' @('审计链校验：通过') $t9
+
+[void](Eval-Js 'location.reload(); "reloading"' -TimeoutSec 10 -NoWait)
+Start-Sleep -Seconds 8
+$t10 = Wait-Text -Pattern '已从持久层恢复' -Seconds 40
+$results += Assert-Story 'US-6' '刷新后恢复' @('已从持久层恢复', '注册表') $t10
+
+$pass = @($results | Where-Object { $_.Passed }).Count
+$fail = @($results | Where-Object { -not $_.Passed })
+Write-Host ''
+Write-Host ("{0,-6} {1,-16} {2,-6} {3}" -f '编号', '故事', '结果', '缺口/备注')
+foreach ($r in $results) {
+  $flag = if ($r.Passed) { '✔' } else { '✘' }
+  Write-Host ("{0,-6} {1,-16} {2,-6} {3}" -f $r.Id, $r.Story, $flag, $r.Missing)
+}
+Write-Host ''
+Write-Host "通过 $pass / $($results.Count)"
+if ($fail.Count -eq 0) { exit 0 }
+exit 3

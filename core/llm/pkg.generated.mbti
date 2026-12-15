@@ -1,0 +1,101 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/llm"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn decode_parse_body(String) -> Result[TaskParse, LlmError]
+
+pub fn ollama_parse_request(String, String, String, Array[String]) -> ChatRequest
+
+pub fn openai_parse_request(String, String, String, String, Array[String]) -> ChatRequest
+
+// Errors
+
+// Types and methods
+pub(all) struct ChatRequest {
+  endpoint : String
+  headers_json : String
+  body : String
+}
+pub fn ChatRequest::is_ready(Self) -> Bool
+
+pub struct LlmChain {
+  adapters : Array[&LlmAdapter]
+  mut last_source : String
+}
+pub fn LlmChain::is_degraded(Self) -> Bool
+pub fn LlmChain::last_source(Self) -> String
+pub fn LlmChain::len(Self) -> Int32
+pub fn LlmChain::new(Array[&LlmAdapter]) -> Self
+pub impl LlmAdapter for LlmChain
+
+pub(all) enum LlmError {
+  Unreachable(String)
+  BadResponse(String)
+}
+
+pub struct MockAdapter {
+  adapter_name : String
+  parse_result : Result[TaskParse, LlmError]
+  convergence_result : Result[Bool, LlmError]
+  mut parse_count : Int32
+  mut convergence_count : Int32
+}
+pub fn MockAdapter::convergence_calls(Self) -> Int32
+pub fn MockAdapter::new(String, Result[TaskParse, LlmError], Result[Bool, LlmError]) -> Self
+pub fn MockAdapter::parse_calls(Self) -> Int32
+pub impl LlmAdapter for MockAdapter
+
+pub struct OllamaAdapter {
+  transport : &HttpTransport
+  endpoint : String
+  model : String
+}
+pub fn OllamaAdapter::new(&HttpTransport, endpoint? : String, model? : String) -> Self
+pub impl LlmAdapter for OllamaAdapter
+
+pub struct OpenAiAdapter {
+  transport : &HttpTransport
+  endpoint : String
+  api_key : String
+  model : String
+}
+pub fn OpenAiAdapter::new(&HttpTransport, String, String, String) -> Self
+pub impl LlmAdapter for OpenAiAdapter
+
+pub struct RuleAdapter {
+  label : String
+}
+pub fn RuleAdapter::new() -> Self
+pub impl LlmAdapter for RuleAdapter
+
+pub struct TaskParse {
+  description : String
+  hint : TopologyHint
+  capabilities : Array[String]
+}
+pub fn TaskParse::make(String, TopologyHint, Array[String]) -> Self
+
+pub(all) enum TopologyHint {
+  Sequential
+  ParallelAggregate
+  CrossCheck
+  Mixed
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait HttpTransport {
+  fn post_json(Self, String, Array[(String, String)], @json.Json) -> Result[@json.Json, LlmError]
+}
+
+pub(open) trait LlmAdapter {
+  fn name(Self) -> String
+  fn parse_task(Self, String) -> Result[TaskParse, LlmError]
+  fn parse_task_with_vocab(Self, String, Array[String]) -> Result[TaskParse, LlmError]
+  fn judge_convergence(Self, Array[String]) -> Result[Bool, LlmError]
+}

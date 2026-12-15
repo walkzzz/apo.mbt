@@ -1,0 +1,140 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/orchestration"
+
+import {
+  "moonbitlang/core/debug",
+  "walkzzz/apo/core/llm",
+  "walkzzz/apo/core/registry",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub const DEFAULT_DISAGREEMENT_THRESHOLD : Int32 = 3
+
+pub const DEFAULT_MAX_ROUNDS : Int32 = 10
+
+pub const DEFAULT_TIMEOUT_MS : Int64 = 60_000
+
+pub fn aggregate_results(@types.CollabType, Array[String]) -> String
+
+pub fn boundary_message(BoundaryOutcome) -> String
+
+pub fn breakdown_from_parse(@llm.TaskParse, String) -> TaskBreakdown
+
+pub fn build_plan(@types.TaskId, @types.CollabType, TaskBreakdown, Array[@types.AgentId]) -> @types.CollabPlan
+
+pub fn check_nested_depth(@types.CollabPlan) -> Result[Unit, @types.CollabError]
+
+pub fn encapsulate(@registry.Registry, @types.CollabPlan, String) -> VirtualCompositeAgent
+
+pub fn escalate_message(EscalationRecord) -> String
+
+pub fn human_approve_message(@types.TaskId, String) -> String
+
+pub fn human_request_message(@types.TaskId, EscalationTrigger, String) -> String
+
+pub fn llm_converged(&@llm.LlmAdapter, Array[String]) -> Bool?
+
+pub fn llm_task_breakdown(&@llm.LlmAdapter, String) -> TaskBreakdown?
+
+pub fn llm_task_breakdown_with_vocab(&@llm.LlmAdapter, String, Array[String]) -> TaskBreakdown?
+
+pub fn map_topology_hint(@llm.TopologyHint) -> TopologyHint
+
+pub fn orchestrate_plan(@registry.Registry, @types.TaskId, TaskBreakdown) -> OrchestrationOutcome
+
+pub fn orchestrate_with_boundary(@registry.Registry, @types.TaskId, TaskBreakdown) -> BoundaryOutcome
+
+pub fn select_topology(TopologyHint) -> @types.CollabType
+
+// Errors
+
+// Types and methods
+pub enum BoundaryOutcome {
+  Ready(@types.CollabPlan)
+  RegistryEmpty
+  NeedRegistration(Array[@types.Capability])
+}
+
+pub(all) struct EscalationChain {
+  task_id : @types.TaskId
+  mut current : EscalationLevel
+  history : Array[EscalationRecord]
+}
+pub fn EscalationChain::awaiting_human(Self) -> Bool
+pub fn EscalationChain::current_level(Self) -> EscalationLevel
+pub fn EscalationChain::escalate(Self, EscalationTrigger, String) -> EscalationRecord
+pub fn EscalationChain::new(@types.TaskId) -> Self
+pub fn EscalationChain::records(Self) -> Array[EscalationRecord]
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EscalationLevel {
+  Member
+  GroupLeader
+  TopOrchestrator
+  Human
+}
+pub fn EscalationLevel::equal(Self, Self) -> Bool
+pub fn EscalationLevel::label(Self) -> String
+pub fn EscalationLevel::next(Self) -> Self?
+pub fn EscalationLevel::not_equal(Self, Self) -> Bool
+
+pub(all) struct EscalationRecord {
+  from : EscalationLevel
+  to : EscalationLevel
+  trigger : EscalationTrigger
+  detail : String
+}
+pub fn EscalationRecord::make(EscalationLevel, EscalationLevel, EscalationTrigger, String) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum EscalationTrigger {
+  MaxRoundsExceeded
+  KeyParamsNotConverged
+  TimeoutRetryFailed
+  HighRiskNeedsApproval
+  NoPlanAvailable
+}
+pub fn EscalationTrigger::equal(Self, Self) -> Bool
+pub fn EscalationTrigger::label(Self) -> String
+pub fn EscalationTrigger::not_equal(Self, Self) -> Bool
+pub fn EscalationTrigger::requires_direct_human(Self) -> Bool
+
+pub struct OrchestrationOutcome {
+  topology : @types.CollabType
+  plan : @types.CollabPlan?
+  participants : Array[@types.AgentId]
+  missing_capabilities : Array[@types.Capability]
+}
+
+pub struct StepSpec {
+  name : String
+  capability : @types.Capability
+}
+pub fn StepSpec::make(String, @types.Capability) -> Self
+
+pub struct TaskBreakdown {
+  description : String
+  hint : TopologyHint
+  steps : Array[StepSpec]
+}
+pub fn TaskBreakdown::make(String, TopologyHint, Array[StepSpec]) -> Self
+
+pub(all) enum TopologyHint {
+  Sequential
+  ParallelAggregate
+  CrossCheck
+  Mixed
+}
+
+pub struct VirtualCompositeAgent {
+  agent_id : @types.AgentId
+  display_name : String
+  member_ids : Array[@types.AgentId]
+  capabilities : Array[@types.Capability]
+  plan : @types.CollabPlan
+}
+
+// Type aliases
+
+// Traits

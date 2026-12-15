@@ -1,0 +1,377 @@
+///|
+// T026（US-9 装配）引擎持有 + 命令执行 + 侧栏快照。
+//
+// 单线程 js 运行时里，引擎实例放在模块级数组里（MoonBit 无全局 mut 变量，
+// 用长度 1 的数组当槽位）。挂载流程：idb_open 回调 → engine 就绪 → mount。
+
+///|
+/// 本地 Ollama 默认配置（本机实测可用：qwen3:8b + reasoning_effort=none，
+/// 见 scripts/ollama_probe.sh）。用户首次打开页面时写入配置命名空间，
+/// 之后可在配置里改写为远程端点——装配层不覆盖已有配置。
+pub const DEFAULT_LOCAL_ENDPOINT : String = "http://localhost:11434/v1/chat/completions"
+
+///|
+pub const DEFAULT_LOCAL_MODEL : String = "qwen3:8b"
+
+///|
+/// 引擎槽位（0 或 1 个元素）。
+let engine_slot : Array[@engine.Engine] = []
+
+///|
+/// 安装引擎（挂载时调用一次；重复调用以后者为准，用于测试与热重载）。
+pub fn install_engine(engine : @engine.Engine) -> Unit {
+  engine_slot.clear()
+  engine_slot.push(engine)
+}
+
+///|
+/// 取当前引擎；未安装即中止——装配错误应当立刻暴露，而不是静默空转。
+pub fn engine() -> @engine.Engine {
+  if engine_slot.length() == 0 {
+    abort("装配错误：引擎尚未安装（先调用 install_engine）")
+  }
+  engine_slot[0]
+}
+
+///|
+/// 执行一条命令文本：submit 解析 → execute 推进 → 返回全部事件。
+pub fn run_command(text : String) -> Array[@types.EngineEvent] {
+  let events : Array[@types.EngineEvent] = []
+  // 交互节奏心跳：先把引擎时钟校准到真实时间，再扫一次超时
+  // （js 单线程里后台定时器与同步 XHR 会互相踩，「交互前扫」既确定又可复现）。
+  engine().set_clock(@js.now_ms())
+  for event in engine().sweep_heartbeats() {
+    events.push(event)
+  }
+  for event in engine().execute(@engine.submit(text)) {
+    events.push(event)
+  }
+  events
+}
+
+///|
+/// 后台心跳节拍（毫秒）。
+///
+/// 一秒一次：注册表通常只有个位数十几个 Agent，一次扫描是几十次整数比较，
+/// 代价可以忽略；换来的是「页面放着不动也会判离线」——上一轮靠交互前扫描，
+/// 缺少交互时永远不发告警。
+pub const HEARTBEAT_TICK_MS : Int32 = 1000
+
+///|
+/// 一次后台心跳：校准时钟 → 扫注册表 → 只把「新判离线」的事件交给 UI。
+///
+/// 扫出来是空数组就直接不重渲染（rabbita 的 Eq 短路已经能挡，但这里先挡更省）。
+pub fn heartbeat_tick() -> Array[@types.EngineEvent] {
+  engine().set_clock(@js.now_ms())
+  engine().sweep_heartbeats()
+}
+
+///|
+/// 订阅：把定时器接到 UiMsg::HeartbeatTick 上（挂载时交给 rabbita）。
+pub fn subscriptions(
+  _model : @ui.UiModel,
+  emit : @cmd.Emit[@ui.UiMsg],
+) -> @sub.Sub {
+  @sub.every(HEARTBEAT_TICK_MS, emit(@ui.UiMsg::HeartbeatTick))
+}
+
+///|
+/// 是否是一条「任务文本」（不走斜杠命令）。预取只对任务文本有意义。
+fn is_task_text(text : String) -> Bool {
+  let t = text.trim()
+  t.length() > 0 && !t.has_prefix("/")
+}
+
+///|
+/// 预取计划：请求本体 + 来源名（来源名要一路带到受理提示里，不能只剩下半句
+/// 「（LLM 解析：）」——那等于把「谁解析的」这个信息丢了）。
+priv struct PrefetchPlan {
+  request : @llm.ChatRequest
+  source : String
+}
+
+///|
+/// 为一条任务文本组装预取计划（T038）。
+///
+/// 只从**已配置的真实端点**建请求：没有端点就没有网络可省，直接返回 None，
+/// 让引擎走原来的同步/规则路径。本地优先（浏览器演示默认就是本地 Ollama）。
+fn prefetch_plan(text : String) -> PrefetchPlan? {
+  let config = engine().load_llm_config()
+  let vocabulary = engine().capability_vocab()
+  if config.local_endpoint != "" {
+    return Some({
+      request: @llm.ollama_parse_request(
+        config.local_endpoint,
+        config.local_model,
+        text,
+        vocabulary,
+      ),
+      source: "本地 Ollama（" + config.local_model + "）",
+    })
+  }
+  if config.endpoint != "" {
+    return Some({
+      request: @llm.openai_parse_request(
+        config.endpoint,
+        config.api_key,
+        config.model,
+        text,
+        vocabulary,
+      ),
+      source: "远程 LLM（" + config.model + "）",
+    })
+  }
+  None
+}
+
+///|
+/// 发起预取：异步取回解析结果放进引擎槽位，再让 UI 走 TaskReady 把任务交给引擎。
+///
+/// 为什么用 `custom_cmd` 而不是直接在这里 fetch：update 里发起的东西必须作为
+/// Cmd 返回，rabbita 才会在渲染后执行它；回调里通过 scheduler 回投消息，
+/// 保证「异步完成」这件事仍然走正常的 update 路径，而不是偷偷改状态。
+fn prefetch_cmd(
+  plan : PrefetchPlan,
+  text : String,
+  emit : @cmd.Emit[@ui.UiMsg],
+) -> @cmd.Cmd {
+  let req = plan.request
+  let source = plan.source
+  @cmd.custom_cmd(fn(scheduler : &@cmd.Scheduler) {
+    @js.prefetch_stat("req")
+    @js.fetch_post_json_async(
+      req.endpoint,
+      req.headers_json,
+      req.body,
+      // 超时给足本地小模型：一次 8B 中文解析实测 4–5s，冷启动更久；12s 是「忍它，
+      // 但别让它无线等」的折中——超时就放弃预取，引擎按原路走。
+      12_000,
+      fn(body : String) {
+        // 解析成功才放槽位；失败就让引擎按原路走（降级链/规则），
+        // 不在这里造一个「假装解析过」的结果。
+        @js.prefetch_stat("ok")
+        match @llm.decode_parse_body(body) {
+          Ok(parsed) => engine().prefetch_parse(parsed, text, source)
+          Err(_) => ()
+        }
+        scheduler.add(emit(@ui.UiMsg::TaskReady(text)))
+      },
+      fn(_reason : String) {
+        // 失败就顺手补探一次（T039）：这次请求是被探针挡下的可能性很高（服务刚起或刚断），
+        // 补探成功后下一条任务即可走 LLM，不必干等退避窗口。
+        @js.prefetch_stat("err")
+        @js.probe_network_kick(req.endpoint, 1500)
+        // 网络失败：同样交给引擎走降级路径（会留下「LLM 不可用」提示）。
+        scheduler.add(emit(@ui.UiMsg::TaskReady(text)))
+      },
+    )
+  })
+}
+
+///|
+/// 从事件里抽出所有上屏文本（侧栏面板只认 MessageShown）。
+fn shown_texts(events : Array[@types.EngineEvent]) -> Array[String] {
+  let texts : Array[String] = []
+  for event in events {
+    if event is @types.EngineEvent::MessageShown(_, text) {
+      texts.push(text)
+    }
+  }
+  texts
+}
+
+///|
+/// 侧栏快照：跑四条查询命令，把各自的上屏文本整段交给面板。
+///
+/// 不做解析：`/list`、`/task`、`/group`、`/audit` 的输出本就是给人读的，
+/// UI 再拆一次只会制造第二套格式，引擎改文案时两边都错。
+pub fn sidebar_snapshot() -> @ui.UiPanels {
+  {
+    agents: shown_texts(run_command("/list")),
+    tasks: shown_texts(run_command("/task")),
+    groups: shown_texts(run_command("/group")),
+    audit: shown_texts(run_command("/audit 20")),
+  }
+}
+
+///|
+/// 未配置时写入默认本地 Ollama 配置；返回是否本次写入（供提示文案使用）。
+pub fn seed_llm_config_if_empty() -> Bool {
+  let config = engine().load_llm_config()
+  if config.is_configured() {
+    return false
+  }
+  engine().save_llm_config(
+    @engine.LlmConfig::make(
+      "",
+      "",
+      "",
+      DEFAULT_LOCAL_ENDPOINT,
+      DEFAULT_LOCAL_MODEL,
+    ),
+  )
+  true
+}
+
+///|
+/// 启动装配：恢复持久化 → 接 LLM（本地优先）→ 安装示例团队，返回启动事件。
+///
+/// 顺序有意为之：先 restore（否则注册表是空的，示例团队会重复签发凭证），
+/// 再 enable_llm（降级链要读配置），最后装团队（用真实 /register 命令）。
+pub fn bootstrap(engine : @engine.Engine) -> Array[@types.EngineEvent] {
+  install_engine(engine)
+  // 启动即校准时钟：注册/审计时间戳都取引擎时钟，挂载时注入的那个值可能已经落后。
+  engine.set_clock(@js.now_ms())
+  let events : Array[@types.EngineEvent] = []
+  for event in engine.restore() {
+    events.push(event)
+  }
+  let seeded = seed_llm_config_if_empty()
+  // 先异步探一次端点的跨源可达性（3s 超时）。CEF 桌面壳里 loopback 请求会被
+  // Local Network Access 悬停，同步 XHR 一旦撞上就等于界面卡死；探测结果让
+  // 同步调用走快速失败，降级到规则模式。
+  @js.probe_network(DEFAULT_LOCAL_ENDPOINT, 3000)
+  // 探针自愈（T039）：探针只在 bootstrap 跑一次，而「先开页面、后起服务」是最常见的
+  // 使用顺序错误——不做自愈，之后每个任务都会静默退化成规则解析。这里让它在不可达时
+  // 按退避重探（3s 起、封顶 24s），服务起来后页面自己恢复，不需要用户重载。
+  @js.probe_network_watch(DEFAULT_LOCAL_ENDPOINT, 3000, 3000, 12000)
+  let llm_on = engine.enable_llm(SyncTransport::new())
+  let notice = if llm_on && seeded {
+    "LLM：已接入本地 Ollama（" +
+    DEFAULT_LOCAL_MODEL +
+    "，默认端点 " +
+    DEFAULT_LOCAL_ENDPOINT +
+    "）；可用配置改为远程端点"
+  } else if llm_on {
+    "LLM：已按既有配置接入（远程/本地降级链）"
+  } else {
+    "LLM：未接入，当前为规则模式（语义能力匹配退化为任务全文匹配）"
+  }
+  events.push(@types.EngineEvent::MessageShown(@types.MsgRole::System, notice))
+  // 已注册过（恢复出来的）就不再重复注册，避免注册告警噪音
+  let listed = shown_texts(run_command("/list")).join("\n")
+  // 演示开关（`?demo=timeout|conflict`）：示例 Agent 的行为注入。
+  //
+  // 恢复出来的注册表里存的是「凭证 + 能力」，不存 runner 行为——所以切模式必须先
+  // 把旧团队摘掉再重装，否则旧 runner 会继续按 Normal 跑，页面显示与预期不符。
+  let mode = @js.demo_mode()
+  // 心跳阈值覆盖（`?hb=<秒>`）：把「等一分钟」压到几秒，仅用于验收在线→离线。
+  let hb = @js.hb_timeout_sec()
+  if hb > 0 {
+    engine.set_heartbeat_timeout_ms(hb.to_int64() * 1000L)
+  }
+  let demo_behavior = match mode {
+    "timeout" => @demo.DemoBehavior::Timeout
+    "conflict" => @demo.DemoBehavior::Conflict
+    _ => @demo.DemoBehavior::Normal
+  }
+  let switching = mode == "timeout" || mode == "conflict"
+  if switching {
+    for id in ["doc-agent", "model-agent"] {
+      if listed.contains(id) {
+        for event in run_command("/unload " + id) {
+          events.push(event)
+        }
+      }
+    }
+    events.push(
+      @types.EngineEvent::MessageShown(
+        @types.MsgRole::System,
+        "演示模式：示例 Agent 已切到「" +
+        (if mode == "timeout" { "超时" } else { "冲突" }) +
+        "」——这是行为注入，只用于验收上报链路，不是业务能力",
+      ),
+    )
+  }
+  if switching || !listed.contains("doc-agent") {
+    for
+      event in @demo.install_demo_team(
+        engine,
+        @demo.DemoAgent::doc(demo_behavior),
+        @demo.DemoAgent::modeling(demo_behavior),
+      ) {
+      events.push(event)
+    }
+  } else {
+    // 恢复出来的注册表里已有示例团队：runner 不持久化，必须重挂，
+    // 否则演示退化成「虚拟执行」，且它们会被心跳扫描当成远端 Agent 判离线。
+    @demo.reattach_demo_team(
+      engine,
+      @demo.DemoAgent::doc(demo_behavior),
+      @demo.DemoAgent::modeling(demo_behavior),
+    )
+  }
+  events
+}
+
+///|
+/// rabbita 更新胶水：先纯函数推进模型，再把「待执行命令」变成「回投消息」。
+///
+/// 命令执行是同步的（引擎同步契约），因此这里在 update 内直接跑引擎，
+/// 再把事件与侧栏快照包成 Cmd 回投——不在 update 里二次 emit，避免重入。
+pub fn update(
+  model : @ui.UiModel,
+  msg : @ui.UiMsg,
+  emit : @cmd.Emit[@ui.UiMsg],
+) -> (@ui.UiModel, @cmd.Cmd) {
+  // 后台心跳：不是命令，不进 apply（它不改变模型），只把「新判离线」回灌成事件。
+  if msg is @ui.UiMsg::HeartbeatTick {
+    let events = heartbeat_tick()
+    if events.is_empty() {
+      return (model, @cmd.none)
+    }
+    return (model, emit(@ui.UiMsg::EngineEventReceived(events)))
+  }
+  // 预取完成：这时引擎里已有（或没有）解析结果，任务可以真正跑起来了。
+  // 注意这里不再经过 apply——「已提交」那行在 Submit 时已写入，重复走会加两遍。
+  if msg is @ui.UiMsg::TaskReady(text) {
+    @js.prefetch_stat("ready")
+    let events = run_command(text)
+    return (
+      model,
+      @cmd.batch([
+        emit(@ui.UiMsg::EngineEventReceived(events)),
+        emit(@ui.UiMsg::PanelsRefreshed(sidebar_snapshot())),
+      ]),
+    )
+  }
+  let (next, commands) = model.apply(msg)
+  if commands.length() == 0 {
+    return (next, @cmd.none)
+  }
+  let cmds : Array[@cmd.Cmd] = []
+  for command in commands {
+    // T038：任务文本先异步预取解析结果（不占主线程），取回后再进引擎。
+    // 斜杠命令、以及没有真实端点可省的情况，照旧直接跑。
+    if is_task_text(command) {
+      match prefetch_plan(command) {
+        Some(plan) if plan.request.is_ready() => {
+          cmds.push(prefetch_cmd(plan, command, emit))
+          continue
+        }
+        _ => ()
+      }
+    }
+    let events = run_command(command)
+    cmds.push(emit(@ui.UiMsg::EngineEventReceived(events)))
+  }
+  cmds.push(emit(@ui.UiMsg::PanelsRefreshed(sidebar_snapshot())))
+  (next, @cmd.batch(cmds))
+}
+
+///|
+/// 挂载应用：注入样式 → 启动装配 → 把启动事件灌进初始模型 → elmish 挂载。
+pub fn mount(app_id : String) -> Unit {
+  @js.inject_style("apo-style", @ui.app_css())
+  let engine = @engine.Engine::new(@js.now_ms())
+  engine.attach_storage(@js.IdbStorage::new())
+  let starting = @ui.UiModel::new().absorb_events(bootstrap(engine))
+  let model0 = { ..starting, panels: sidebar_snapshot(), }
+  let app = @rabbita.elmish(
+    model=model0,
+    view=@ui.view,
+    update~,
+    subscriptions~,
+  )
+  app.mount(app_id)
+}

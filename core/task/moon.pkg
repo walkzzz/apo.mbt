@@ -1,0 +1,9 @@
+// APO task model: task tree (parent/child), task ids, raw requirement,
+// collab-plan and artifact references, 13-state machine transition table
+// with legality checks. Implemented in T009.
+
+import {
+  "walkzzz/apo/core/types",
+  "moonbitlang/core/json",
+  "moonbitlang/core/string",
+}

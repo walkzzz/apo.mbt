@@ -1,0 +1,343 @@
+---
+description: "Task list for APO Trusted Agent Orchestration Framework (apo-orchestrator)"
+---
+
+# Tasks: APO 智能体可信协同框架 V1.0 (apo-orchestrator)
+
+**Input**: Design documents from `spec/apo-orchestrator/`（spec.md 9 用户故事 + FR-001~028；plan.md R1-R8 决策 + 包结构 + 契约）
+**Prerequisites**: plan.md (required), spec.md (required for user stories)
+
+**Tests**: 本项目测试为**必选**（dev-workflow.md 门禁：`moon check --target native --deny-warn` 归零 + 四目标测试 + 覆盖率；AGENTS.md：新公共 API 必须黑盒测试）。每个实现任务内含对应黑盒测试；跨包安全/持久化场景单列集成测试任务。
+
+**Organization**: 任务按用户故事分组。同为 P1 的 US-2（动态注册）先于 US-1（编排闭环）执行——注册表是能力检索的前提。依赖单向：engine → orchestration/collab/task/audit → registry/messaging → crypto/types（plan.md 包结构）。
+
+## Format: `[ID] [P?] [Story] Description`
+
+- **[P]**: 可并行（不同文件、无未完成依赖）
+- **[Story]**: 所属用户故事（US1~US9，映射 spec.md）
+- 所有路径相对 `{PROJECT_ROOT}`（`D:\forMoonbit\apo.mbt`）
+
+## Path Conventions
+
+- MoonBit 按目录组包（每目录一个 `moon.pkg`）；`///|` 分块；黑盒测试 `*_test.mbt`
+- 包结构（plan.md）：`core/`（types/crypto/messaging/registry/task/collab/orchestration/audit/llm/engine）+ `shell/`（js/ui）+ `agents/demo` + `scripts/` + `cmd/main` + `assets/` + `.github/workflows/`
+
+---
+
+## Phase 1: Setup (Shared Infrastructure)
+
+**Purpose**: 模块元数据、依赖与 CI 骨架
+
+- [X] T001 改造根 `moon.mod`：声明依赖 `cc06b/mooncry`（Ed25519/ML-KEM-768/HMAC/SHA-256）、`moonbitstack/moonrand`；创建全部包目录及各自 `moon.pkg` 依赖声明（core 10 包 + shell/js + shell/ui + agents/demo + cmd/main，依赖方向遵循 plan.md 单向规则）—— `moon.mod` + 各包 `moon.pkg`
+- [X] T002 [P] 配置 CI 骨架：扩展 `.github/workflows/stable_check.yml`（四目标 check+test + 覆盖率 job），新增 Pages 部署 workflow 占位（推送主分支触发，构建 job 后续 T029 填充）—— `.github/workflows/stable_check.yml` + `.github/workflows/pages-deploy.yml`
+
+---
+
+## Phase 2: Foundational (Blocking Prerequisites)
+
+**Purpose**: 全部用户故事依赖的领域类型、密码学端口、消息协议与 JS 绑定
+
+**⚠️ CRITICAL**: 本阶段完成前不得开始任何用户故事任务
+
+- [x] T003 [P] 实现领域类型全集：7 实体（AgentSummary/AgentCredential/TaskNode/CollabPlan/GroupState/AuditRecord/EngineEvent——以 plan.md 数据模型为准）、13 态状态机枚举、10 消息类型枚举、6 角色着色枚举、4 套件枚举、发言策略与收敛状态枚举、`ApError` suberror 错误族；全部实体 `derive(To/FromJson)`；含 StoragePort 端口 trait 与 MemStorage 内存实现；黑盒测试覆盖 Json 往返与错误族 —— `core/types/`（含 `types_test.mbt`）
+- [x] T004 [P] 实现 CryptoSuite 端口与四套件：`suite_id/sign/verify/archive_hash` 契约；LegacySuite（mooncry Ed25519）、HybridSuite（Ed25519 + ML-KEM-768 KEM）、PqOnlySuite（ML-KEM-768 + 签名占位接口预留）、ArchiveSuite（HMAC-SHA256）；SHA-256 哈希工具；moonrand 会话随机数接入；黑盒测试用 RFC 8032 官方向量与 NIST SHA 向量 —— `core/crypto/`（含 `crypto_test.mbt`）
+- [x] T005 [P] 实现 JS 外部绑定：`fetch_post_json`、`idb_load/idb_save/idb_delete/idb_list/idb_count`、`now_ms`（`extern "js"` 声明 + 宿端 JS 胶水，约 60 行 IndexedDB 封装）；IdbStorage 实现 StoragePort（js 目标）；非 js 目标编译隔离（`cfg` 条件） —— `shell/js/`
+- [x] T006 实现消息协议层：公共报文 17 字段封装（msg_id/task_id/session_id/group_id/sender/receiver/role/msg_type/collab_type/converge_status/timestamp/seq/signature 等）、发送前签名/接收先验签管线（挂钩 CryptoSuite）、seq + 时间戳 + 会话随机数防重放校验；黑盒测试覆盖篡改拒绝、重放拒绝 —— `core/messaging/`（含 `messaging_test.mbt`）
+
+**Checkpoint**: 类型/密码学/消息/JS 绑定就绪，用户故事可开始
+
+---
+
+## Phase 3: User Story 2 - 动态注册体系（Priority: P1，US-1 前提）🎯 MVP
+
+**Goal**: 类 MCP 动态注册：注册/卸载/心跳/离线标记/能力检索，无硬编码 Agent
+
+**Independent Test**: 注册新 Agent 后 `/list` 可见；`/unload` 后移除；心跳超时标记离线且编排组队避开
+
+- [x] T007 [US2] 实现注册表：动态注册（签名校验后入表）/卸载/心跳保活（超时标记离线）/轻量摘要缓存（ID、名称、类型、状态、最后心跳、能力标签、身份码、凭证编号、端点）/能力标签检索接口；REGISTER/HEARTBEAT/UNREGISTER 消息处理；黑盒测试覆盖空表、ID 冲突拒绝、心跳超时 —— `core/registry/`（含 `registry_test.mbt`）
+- [x] T008 [US2] 凭证初始化集成：注册时签发身份凭证（GB/Z 185 身份码 + 凭证编号，经 CryptoSuite 生成 Ed25519 密钥对）；非法/重复注册报文拒绝并留痕 —— `core/registry/credential.mbt`（含集成测试）
+
+**Checkpoint**: 注册表闭环可用，US-1 能力检索有数据源
+
+---
+
+## Phase 4: User Story 1 - 核心编排闭环（Priority: P1）🎯 MVP
+
+**Goal**: 自然语言任务 → 解析 → 拓扑选择 → 协同执行 → 结果聚合交付
+
+**Independent Test**: 已注册 Agent 前提下提交多步任务，聊天流出现解析/方案/执行/汇聚消息，无人工介入收敛
+
+- [x] T009 [US1] 实现任务模型：任务树（父/子任务）、任务编号、原始需求、协同计划引用、产出物引用；13 态状态机枚举迁移表与合法迁移校验（含 WORKING→CONFLICT_ESCALATE→ESCALATE_TO_TOP→WAIT_HUMAN→HUMAN_RESOLVED/ABORTED 分支）；黑盒测试覆盖全部 13 态合法/非法迁移 —— `core/task/`（含 `task_test.mbt`）
+- [x] T010 [US1] 实现三大协同范式：流水线 `|>`（强顺序，前序输出为后序输入，任一节点失败终止上报）、主从 `<=`（Leader 统筹分发收集仲裁）、自由研讨 `|`（平等协商，Auto/RoundRobin 发言策略，DISCUSSING/AGREED/DEADLOCK 收敛计数，最大轮次/超时/分歧阈值达限强制上报钩子）；黑盒测试覆盖三范式正常路径与失败路径 —— `core/collab/`（含 `collab_test.mbt`）
+- [x] T011 [US1] 实现主编排器：任务解析 → 注册表能力检索（在线状态 + 能力标签匹配）→ 拓扑选择规则（强顺序→流水线、并行汇总→主从、交叉校验→研讨、混合→嵌套）→ 协同计划生成 → 调度监控 → 结果聚合；黑盒测试覆盖四类拓扑选择与聚合 —— `core/orchestration/`（含 `orchestration_test.mbt`）
+- [x] T012 [US1] 编排边界与嵌套：所需能力无在线 Agent 匹配时提示注册（不伪造结果）、注册表为空提示、嵌套组合（子协同组封装虚拟复合 Agent）+ 嵌套深度限制 —— `core/orchestration/boundary.mbt`（含边界测试）
+
+**Checkpoint**: MVP 核心（注册 + 编排 + 协同）可独立演示
+
+---
+
+## Phase 5: User Story 5 - 可信底座（Priority: P2）
+
+**Goal**: 凭证全生命周期 + 套件策略校验 + 安全集成验证
+
+**Independent Test**: 篡改消息验签失败被拒；吊销凭证后该 Agent 消息验签失败
+
+- [x] T013 [P] [US5] 实现凭证全生命周期：签发/更新/冻结/吊销状态机与全程留痕、吊销后注册表状态同步（验签立即失败） —— `core/registry/credential_lifecycle.mbt`（含生命周期黑盒测试）
+- [x] T014 [P] [US5] 实现套件策略校验：操作风险等级（L1-L4）建模、L3/L4 高风险操作禁止降级到纯传统算法（强制 HYBRID-1/PQ-ONLY-1）、审计归档强制 ARCHIVE 套件 —— `core/crypto/policy.mbt`（含策略黑盒测试）
+- [x] T015 [US5] 安全集成测试：篡改/伪造签名消息拒绝并告警留痕、同 seq 重放识别拒绝、冻结/吊销凭证消息拒绝（跨 registry/messaging/crypto 的黑盒集成测试） —— `core/messaging/security_test.mbt`
+
+**Checkpoint**: 可信底座完整，消息层安全性可验证
+
+---
+
+## Phase 6: User Story 3 - 任务状态机与过程查询（Priority: P2）
+
+**Goal**: 引擎命令门面 + 16 斜杠命令解析 + 任务/协同/组查询
+
+**Independent Test**: 提交任务后 `/task` 可见状态流转；`/abort` 后状态 ABORTED 且审计可查
+
+- [x] T016 [US3] 实现引擎骨架：`submit`（斜杠命令与自然语言文本分流）→ `execute` → `Array<EngineEvent>`；16 斜杠命令解析器（/help /exit /list /info /register /unload /status /task /collab /group /abort /retry /approve /escalate /humanjoin /audit）与命令→子系统分发；黑盒测试覆盖每条命令解析与未知命令错误 —— `core/engine/`（含 `engine_test.mbt`）
+- [x] T017 [US3] 实现过程查询与任务操作：/task（任务树+状态机态）、/collab（协同拓扑与方案）、/group（成员/角色/发言策略/收敛状态）、/abort（→ABORTED+协同组解散）、/retry（失败任务重入规划）；黑盒测试覆盖查询与操作路径 —— `core/engine/commands_query.mbt`（含测试）
+
+**Checkpoint**: 用户可观察与干预系统全过程
+
+---
+
+## Phase 7: User Story 4 - 逐级上报与人工介入闭环（Priority: P2）
+
+**Goal**: 固定上报链路 + 人工审批/插话/强制升级，能自动收敛的不打扰人
+
+**Independent Test**: 构造研讨不收敛任务，观察逐级上报至等待人工提示；/approve 后继续流转
+
+- [x] T018 [US4] 实现升级链路：成员/研讨组 → 小组 Leader → 顶层主编排 → HumanAgent 固定链路；触发条件全覆盖（超最大轮次、关键参数不收敛、超时重试失败、高风险需审批、编排无方案）；ESCALATE/HUMAN_REQUEST/HUMAN_APPROVE 消息；黑盒测试覆盖逐级触发与 WAIT_HUMAN 状态 —— `core/orchestration/escalation.mbt`（含测试）
+- [x] T019 [US4] 实现人工操作闭环：/approve（WAIT_HUMAN→HUMAN_RESOLVED）、/escalate 强制升级、/humanjoin 会话插话、人工操作带签名入审计、高风险操作未审批不执行、研讨组全员离线走升级而非挂死 —— `core/engine/commands_human.mbt`（含测试）
+
+**Checkpoint**: 人机分层闭环可用
+
+---
+
+## Phase 8: User Story 6 - 签名审计链与持久化（Priority: P2）
+
+**Goal**: 哈希链审计 + IndexedDB 持久化 + 刷新恢复
+
+**Independent Test**: 完整任务后 /audit 全记录且链校验通过；篡改任一条记录校验失败并定位；刷新页面数据完整恢复
+
+- [x] T020 [US6] 实现签名审计链：逐事件哈希链记录（前条哈希 + 本条签名）、链完整性校验与篡改定位、/audit [limit] 时间序分页输出、ARCHIVE 套件归档；黑盒测试覆盖链构建/校验/篡改定位/分页 —— `core/audit/`（含 `audit_test.mbt`）
+- [x] T021 [US6] 实现持久化集成：引擎事件落 StoragePort（registry/tasks/audit/sessions/config 五命名空间）、`restore` 恢复注册表/任务历史/审计链、页面执行中关闭后重开标记中断态可重试；js 目标走 IdbStorage、测试走 MemStorage 的集成测试 —— `core/engine/persist.mbt`（含 `persist_test.mbt`）
+
+**Checkpoint**: 全过程可信留痕 + 浏览器持久化
+
+---
+
+## Phase 9: User Story 7 - LLM 适配层（Priority: P3）
+
+**Goal**: 四适配器 + 自动降级链，框架无 LLM 可降级运行
+
+**Independent Test**: 配置端点后模糊任务获 LLM 语义解析；断开端点自动降级规则解析并提示
+
+- [x] T022 [US7] 实现 LlmAdapter 端口与四实现：OpenAI 兼容远程适配器（fetch_post_json）、Ollama 本地适配器（同协议不同端点）、规则降级适配器（关键词解析兜底）、Mock 适配器（确定性单测）；远程→本地→规则自动降级链与非法结构化输出降级（不留半解析状态）；黑盒测试用 Mock + 规则适配器验证降级路径 —— `core/llm/`（含 `llm_test.mbt`）
+- [x] T023 [US7] LLM 接入编排决策：任务解析、拓扑选择辅助、研讨收敛判断经 LlmAdapter（LLM 不可用时框架逻辑不受影响）；API Key 与端点配置存 config 命名空间（不硬编码） —— `core/orchestration/llm_hook.mbt` + `core/engine/config.mbt`（含测试）
+  > 2026-12-07 收口：实现早已就位，6 个红灯为测试侧缺陷（4 处角色断言错配、1 处 Int64 编码误用、1 处收敛语义错配），已按「测试反馈→根因→回归用例」闭环修复；`moon test --target js` 184/184、`--target native` 182/182 全绿。详见 `TESTING.md` §6.1。
+
+**Checkpoint**: 编排具备 LLM 智能且可降级
+
+---
+
+## Phase 10: User Story 8 - 示例 Agent 与演示场景（Priority: P3）
+
+**Goal**: 内置示例 Agent 跑通全闭环，行为模式可配以触发各上报路径
+
+**Independent Test**: 仅注册内置示例 Agent 即可完成 Story 1 完整演示（含研讨对齐）
+
+- [x] T024 [US8] 实现示例 Agent：文档 Agent + 建模/工具 Agent（虚拟 Agent：注册 → 接收子任务 → 模拟执行产出结构化交付物 → 回传 → 参与研讨 → 异常上报）；行为模式可配置（正常/超时/冲突）触发各上报路径；黑盒测试覆盖三模式 —— `agents/demo/`（含 `demo_test.mbt`）
+
+**Checkpoint**: 验收演示载体就绪
+
+---
+
+## Phase 11: User Story 9 - Web 前端、Pages 部署与 Proton 桌面（Priority: P3）
+
+**Goal**: rabbita 前端呈现全部能力 + CI 自动发布 Pages + proton 桌面封装
+
+**Independent Test**: 本地打开页面可操作全部斜杠命令；CI 推送后 Pages URL 可访问；proton 打包启动后行为与 Web 一致
+
+- [x] T025 [US9] 实现 rabbita 前端：Elm 架构（Model / Update[UserInput + EngineEventReceived 两类消息] / View）；主区聊天消息流 + 命令输入框（斜杠语法）、侧边面板（Agent 列表含在线状态、任务树/状态、协同组、审计日志视图）、六类角色着色（系统青/主编排蓝/业务绿/研讨黄/告警红/人工紫）、等待人工红色提示 —— `shell/ui/`
+- [x] T026 [US9] 实现应用装配入口：engine + ui + IdbStorage 组装、/exit 退出会话视图语义、js bundle 构建配置（前端与核心同编为 js 产物，无 wasm 互操作边界） —— `cmd/main/main.mbt` + `assets/` + `shell/app/`（装配层：引擎槽位、同步传输、侧栏快照、rabbita mount）+ `scripts/build_web.sh`
+- [x] T027 [US9] 打通 Pages 部署链：CI 构建 js 产物 → 发布 GitHub Pages（推送主分支即发布）；构建产物落 `assets/` 目录约定 —— `.github/workflows/pages-deploy.yml`（build job 复用 `scripts/build_web.sh`，产物断言收口到 `scripts/check_pages_bundle.sh`，artifact 直传 + `deploy-pages`）
+- [x] T028 [US9] 实现 proton 桌面打包路径：本地打包脚本（Web 产物 + CEF 内嵌）+ 操作文档；复用全部 Web 代码零功能分叉；CI 不产桌面安装包（plan.md R7 决议） —— `scripts/proton/`（`package.sh` 打包 + `run_desktop.ps1` 启动 + `desktop_smoke.ps1` 验收 + README）｜**第十五轮完成**：`desktop/app`（native 入口，`@proton.asset("dist/index.html")`）+ 根 `proton.project.json`（identifier `walkzzz.apo`）已就位，`proton_cli build/package --release` 出 `desktop-dist/apo/apo.exe` 与 `apo.zip`；打包应用实测：窗口标题「APO 编排台」、页面 `https://proton.localhost/index.html`、提交任务后跑出 task-3 并「LLM 解析：本地 Ollama（qwen3:8b）」、重启进程后恢复「注册表 2 项｜任务 2 条｜审计链 13 条」。三条实测结论已回写 README：①必须 `single_instance` 才有持久 profile（否则重启即清空）②CEF 的 Local Network Access 会把 loopback 请求悬停，需 `--disable-features=LocalNetworkAccessChecks`（由 `run_desktop.ps1` 带上）③直接双击启动不卡死，走规则模式（`shell/js` 启动探测 + 同步调用前置守卫）
+
+**Checkpoint**: 全部用户故事完成，三形态（本地/页面/桌面）可交付
+
+---
+
+## Phase 12: Polish & Cross-Cutting Concerns
+
+**Purpose**: 交付质量收口
+
+- [x] T029 [P] 全仓整理：`moon fmt` + `moon info`，复核全部 `.mbti` 接口 diff 与预期一致（无意外公开 API 变化） —— 全仓｜**完成**：`moon fmt` 幂等（0 改动）、`moon info` 后 57 个 `pkg.generated.mbti` 内容哈希前后完全一致（0 diff）；`moon info --target all` exit 0 无后端矛盾，仅列出 4 个 js-only 包（`cmd/main`、`shell/app`、`shell/js`、`shell/ui`）的 js 接口增量——它们 `supported_targets = "js"`，按工具链「canonical = native」规则本就不写 `.mbti`，属设计内边界而非遗漏
+- [x] T030 Edge Cases 逐项加固复核 —— 交付形态改为「机器可校验的覆盖矩阵」而非重复用例：spec.md 10 条 Edge 逐条比对既有用例，确认 10/10 已被覆盖（取证详见 quality-log.md 第十三轮），故新增 `scripts/check_edge_matrix.sh`（spec 条目数 ↔ TESTING.md §4.2 矩阵行数 ↔ 用例名真实存在三重校验，反向实测两种失效均 exit 1），接入 `quality_gate.sh` G9 与 CI `traceability` job —— `TESTING.md §4.2` + `scripts/check_edge_matrix.sh`
+- [x] T031 [P] 编写 README：命令表（16 斜杠命令）、本地运行/构建/部署步骤、演示脚本（含研讨冲突触发路径）、proton 打包说明 —— `README.md`（第十六轮落地：16 命令表按 `help_event()` 原文核对；本地运行改为「build_web + 静态服务器」并写明 `moon run cmd/main` 为何不可用（Node 无 `document`）；演示三条路径：正常编排 / 超时→人工批准 / 研讨冲突→升级；Proton 段指向 `scripts/proton/README.md`）
+
+---
+
+## Phase 13: Verification
+
+<!-- verification_scope: build+ui -->
+
+**Purpose**: 构建验证、部署与逐故事 UI 验证（浏览器形态）
+
+- [x] T032 构建验证（四目标门禁）：`moon check --target native --deny-warn` 归零；`moon test` 四目标（native/wasm/wasm-gc/js）全绿；`moon coverage analyze` 输出覆盖率报告；修复循环直至全部门禁通过 —— 第十六轮取证：`check --target {native,js,wasm,wasm-gc} --deny-warn` 四条 exit 0（`_build\t032-check-*.log`）；`build` 四目标 exit 0（`_build\t032-build-*.log`）；`test --target all` → wasm/wasm-gc/native 各 231/231、js 242/242，`--release` 同绿；`--enable-coverage` 231/231，`moon coverage report -f summary` → `Total: 2159/2310`（93.5%，告警线 90%）
+- [x] T033 部署验证：构建 js bundle 产物完整（含宿端 JS 胶水），启动本地静态服务器可访问页面；（GitHub Pages 线上发布由 CI 推送后触发，属 T027 链路验证）—— 第十六轮取证：`bash scripts/build_web.sh` 出 `dist/index.html` 439 B + `dist/main.js` 1,440,940 B + `.nojekyll`；`check_pages_bundle.sh` exit 0；`python -m http.server 8790 --directory dist` 下 `/` 与 `/main.js` 均 200（字节数一致），页面 title `APO 编排台`、`#app`、`<script type=module src=./main.js>` 已确认
+- [x] T034 UI 验证（逐用户故事）：本地部署后浏览器逐故事验证——US-1 多步任务编排闭环消息流、US-2 注册/卸载/心跳离线、US-3 任务查询与终止/重试、US-4 上报链路与人工审批、US-5 篡改拒绝、US-6 审计查询与刷新恢复、US-7 LLM 降级提示、US-8 示例 Agent 演示、US-9 命令面板与着色 —— 第十六轮取证：新增 `scripts\ui_story_check.ps1`（CDP 驱动真实浏览器，四模式 `-Do/-All/-Tamper/-ClearIdb`）。`-All` 一次跑通 **16/16** 断言（US-1 编排闭环 `任务已受理→任务完成→聚合交付`；US-8 `doc-agent`+`model-agent` 同案参与；US-7 首屏 `LLM：已接入本地 Ollama` + 解析标注 `LLM 解析：本地 Ollama（qwen3:8b）`；US-2 注册/卸载/系统状态；US-3 任务树 + `/abort task-999` → `任务不存在：task-999`；US-4 `高风险删除生产库` → `HUMAN_REQUEST` + `未获人工批准不执行` → `/task task-N` 显示 `[等待人工]` → `/approve` 放行并完成；US-6 `/audit 3` 校验通过 + reload 后 `已从持久层恢复`；US-9 命令表 16 条 + 六类角色着色类全部出现且 CSS 定义齐全）。`-Tamper`：改 IDB 审计快照 `subject_id` 后重载 → `审计链校验失败——断裂点 #93（记录哈希不匹配（内容被篡改））：……已放弃恢复`，exit 0。`-ClearIdb`：回到 `校验：通过` 干净态。**诚实边界**：US-2「心跳离线」只验到 `/status` 在线态，未造离线场景；US-3「重试」只验越界守卫，未验中断态重试成功；研讨冲突→升级路径需改 `install_demo_team` 行为枚举重编，未纳入 GUI 验收（已有单测覆盖）
+- [x] T035 GUI 边界路径补齐（T034 遗留的三条边界）：`?demo=timeout|conflict` 演示开关（行为注入，不进命令表）+ `ui_story_check.ps1 -Edge` —— 第十七轮取证：`-Edge` 一次跑通 **10/10**（超时 `Agent 执行失败：doc-agent——超时：示例 Agent 模拟超时` → `协同失败：……已逐级上报，等待人工介入（/approve /retry）` → 任务树 `[等待人工]` → `/retry` 回 `任务重试：task-N——以原请求重新提交（新任务）`；冲突模式 `整理并交叉评审季度报告` → 10 轮 `不同意该方案` → `协同组 g-1 达到轮次上限 10 未收敛——已逐级上报`；卸载全员后 `/approve` → `研讨组全员离线（doc-agent,model-agent）：按失败上报处理，不挂死等待`；注册表为空提交 → `注册表为空：请先注册 Agent（提供能力标签），再提交任务`；正常模式 `/retry` 已中止任务 → 新任务受理并产出 `【交付物】`）
+- [x] T036 心跳真正可判定（把 T035 诚实边界里的「只有语义等价物」补成判定）：引擎加 `heartbeat_timeout_ms`（默认 `DEFAULT_HEARTBEAT_TIMEOUT_MS = 60_000`）+ `set_heartbeat_timeout_ms` + `sweep_heartbeats()` / `sweep_heartbeats_at(now_ms)` 双入口（阈值 ≤0 语义化为「立即判离线」，内部传 -1 给 registry，不动 registry 的 `>` 判据）；`set_clock(now_ms)` 让引擎时钟随宿主墙钟前进（浏览器页面开一小时不校准则永远判不出离线）；`bring_agent_online(id)` 把 Agent 标回在线并刷新心跳；`@demo.reattach_demo_team` 恢复 runner 时顺带标回在线。**设计取舍**：绑定了 runner 的 Agent 不参与超时判定（进程内示例团队存活等于页面存活，不该给自己发 HEARTBEAT，否则页面静置一分钟演示团队集体「离线」）；扫描挂在交互节奏上（每次 `run_command` 先 `set_clock` 再 sweep），不是后台定时器。`/status` 改文案 `系统状态：Agent N 个（在线 n｜离线 m，心跳阈值 Xs）｜任务 K 个｜时钟 T`，并支持 `?hb=<秒>` 阈值覆盖（验收用，不进命令表）。第十八轮取证：`moon test --target all` wasm/wasm-gc/native 各 235/235、js 246/246（新增 `core/engine/heartbeat_test.mbt` 4 例）；`ui_story_check.ps1 -Edge` **12/12**（新增 Edge-11 读数含阈值、Edge-12 `?hb=4` 下注册无 runner 的 `a-hb*` 静置 9s → `[告警]Agent 心跳超时：a-hb*（超过 4 秒未心跳，已标记离线——能力检索与派单会跳过它）`，且 `在线 2｜离线 n` 计数同步变化）；`-All` 16/16 回归；`quality_gate.sh` 九道全绿（覆盖率 93.1%）。**诚实边界**：判定只在交互发生时发生（浏览器页不交互不会自己报警），后台守护定时器仍未做
+
+- [x] T037 后台心跳守护（把 T036 的「交互节奏扫描」补成定时器）：`shell/app` 用 rabbita `@sub.every(1000, emit(UiMsg::HeartbeatTick))` 订阅一秒一跳，`update` 里拦下该消息走 `heartbeat_tick()`（校准引擎时钟 → `sweep_heartbeats`），只有真产出「新判离线」事件才回投 `EngineEventReceived`；`shell/ui` 只加一个纯信号变体（`HeartbeatTick => (self, [])`），守住「UI 不持有引擎」的边界。**设计取舍**：节拍固定 1s（注册表只有个位数十几个 Agent，一次扫描是几十次整数比较）；扫描结果为空即不重渲染。第十九轮取证：`moon test --target all` js **247/247**（新增 `heartbeat_tick_is_a_pure_signal` 一例）；`ui_story_check.ps1` 新增 `-Watch`（只读守候，不提交任何命令）与 `-Eval`/`-EvalWait`（页面上跑任意 JS 两段式，用来单独验定时器是否被后台节流）；`-Edge` 扩到 **13/13**：Edge-12「静置也报警」——注册无 runner 的 `a-hb*` 后**不再提交任何命令**，仅读 DOM，5 秒内出现 `[告警]Agent 心跳超时：…（超过 4 秒未心跳，已标记离线…）`；Edge-13「心跳超时计入离线」——随后 `/status` 读数 `在线 2｜离线 n`、阈值 4s。`-All` 16/16 回归、`quality_gate.sh` 九道全绿（覆盖率 93.1%）。**诚实边界**：定时器活在页面里，页面关掉/标签被冻结就停了；离线上报只有「上屏告警 + 审计记录」，没有外部通知（邮件/IM）
+- [x] T038 把最贵的一次 LLM 往返（任务解析）从同步 XHR 里摘出来：新建 `core/llm/prefetch.mbt` 承载「请求成形 + 响应解码」两件与传输无关的事——`ChatRequest{endpoint,headers_json,body}` / `is_ready`、`ollama_parse_request`、`openai_parse_request`、`decode_parse_body`（响应体 → `extract_chat_content` → `decode_task_parse`），请求头用 JSON 文本而非数组（元组桥接在本宿主实测会丢）；`core/llm/remote.mbt` 抽出私有 `chat_body(model,prompt,reasoning_effort)` 让同步与预取共用同一份请求体；`core/orchestration/llm_hook.mbt` 抽出 `breakdown_from_parse(parsed, task_text)`（`task_text` 必须显式传：能力标签为空时要退回任务全文，规则适配器 `description==task_text` 只是巧合）；引擎加 `prefetched_parse / prefetched_for / prefetched_source` 三字段与 `prefetch_parse(parsed,task_text,source)` / `has_prefetched_parse` / `capability_vocab`，`run_task_text` **优先消费预取**且要求文本完全匹配（连提两个任务不得张冠李戴），受理提示来源名如实写「（LLM 解析：本地 Ollama（qwen3:8b））」；`shell/js` 新增 `fetch_post_json_async(url,headers_json,body,on_ok,on_err)`（fetch → `r.text()` → 2xx 走 on_ok）；`shell/ui` 只加纯信号 `TaskReady(String)`；`shell/app` 用 `prefetch_plan`（请求+来源名）/`prefetch_cmd`（`@cmd.custom_cmd` + scheduler 回投）在「任务文本」上先发异步预取，`update` 里 `TaskReady` 分支才真正 `run_command`。**设计取舍**：只预取「进入引擎之前」那一次解析（收敛判断仍在引擎内同步调用，一次任务可能出现多次，拆它要动编排循环）；网络失败/解码失败一律不放槽位，让引擎按原降级链走，不伪造「解析过」。第二十轮取证：`moon test --target all` js **254/254**、native/wasm/wasm-gc **242/242**（新增 `core/llm/prefetch_test.mbt` 5 例 + `core/engine/prefetch_test.mbt` 2 例，后者断言「预取命中时适配器 `parse_calls()` 仍为 0」与「不预取时必须仍调适配器 1 次」，防止加个槽位把原路径绕掉）；GUI 真页面（无头 Edge + 8790 静态服务 + 本机 Ollama）：`任务已受理：…（LLM 解析：本地 Ollama（qwen3:8b））` → 两个 Agent 交付 → `任务完成`；新增 `ui_story_check.ps1 -Overlap` 取证「界面不阻塞」——提交任务后只等输入框被清空（解析仍在途）就立刻提交 `/status`，页面上 `[人工]/status` → `系统状态：…` **先于**该任务的 `任务已受理` 行出现；`-Edge` 13/13（Edge-8 的等待改等完整句式 `注册表为空：请先注册 Agent`，否则会命中 `/list` 的空表提示提前判定）、`-All` 16/16、`quality_gate.sh` 九道全绿（覆盖率 93.0%）。**诚实边界**：解析预取只是把「一次」往返挪出主线程，收敛判断与 `?demo=` 兜底仍同步；`probe_network` 在页面加载时就定了网络可用性，Ollama 未起时加载页面会让 fetch 与同步 XHR 一起短路（必须重载）；桌面端 loopback 仍靠 `--disable-features=LocalNetworkAccessChecks`，根治要把 `HttpTransport` 换成原生 HTTP
+
+- [x] T039 让「先开页面、后起服务」不再是死路（全网探来自愈 + 预取自带看门狗）：`shell/js` 新增 `probe_network_watch(url, timeout, first_delay, max_delay)`——首次探测判定不可达后按 3s 起、每次翻倍、封顶 12s 的退避反复重探，拿到响应即把 `__apoNetProbe` 翻回 1 并停表（`bootstrap` 里紧接 `probe_network` 调用）；新增 `probe_network_kick` 但**不重置标记为 0**（重置会让并发同步 XHR 通过守卫、在 CEF 里撞 LNA 悬停）；`fetch_post_json_async` 增 `timeout_ms` 并对**陈旧探针标记免疫**——异步路径有 `AbortController` 与看门狗兜底，不会悬死，吃旧标记反而会造出「服务已起来、页面还按不可达处理」的怪状态，成功时顺手把标记与自愈循环一起翻正；预取加「先 settled、双定时器」的看门狗（`timeout_ms` 中止 + `+2000ms` 兜底回调），保证**任何情况下都会回投 `TaskReady`**，任务不会静默消失；`shell/app` 预取超时给 12s、失败回调里补探一次端点；新增 `@js.prefetch_stat(kind)` 计数（`req/ok/err/ready`，存 `sessionStorage` 以便跨重载读数）。第二十一轮取证：页面在 Ollama**停机状态**加载（`__apoNetProbe===2`、`retries>=1`）→ 提交任务退化（`以下能力暂无在线 Agent：<任务全文>`，即规则解析兜底）；随后**不重载页面**直接启动 Ollama，7 秒内再提交同一类任务即得 `任务已受理：…（LLM 解析：本地 Ollama（qwen3:8b））`，此时探针读数仍为 `2/…`——证明是异步路径自己把标记翻正的；成功后再读为 `1/stopped`（自愈循环已停）。**同时修掉一个验收脚本缺陷 D25**：`-All` 的 US-1 等待条件写的是 `'任务完成|能力暂无在线|中止'`，而 `/help` 的命令表里就有「/abort <task-id> 中止任务」——异步化让任务不再在 250ms 内跑完，这个过松的模式每次都先命中帮助文本，造成 US-1/US-7 双红且读数「req=1/ok=0/err=0/ready=0」（看起来像请求挂死，实际是断言早退）；改为 `'任务已受理：撰写技术方案|能力暂无在线|任务已中止'`，并在 US-1 失败时打印角色行与预取计数以便下次自证。`-All` 连跑 **3/3 均 16/16**（此前 14/16 间歇 5 次）、`-Edge` **13/13**、`-Overlap` exit 0、`quality_gate.sh` 九道全绿（覆盖率 93.0%，用例数不变 242/254）。**诚实边界**：探针自愈只在页面活着时有效（页面关闭/标签冻结即停）；同步 XHR 那条路仍然只认 `__apoNetProbe`，服务刚断时它可能仍按「可达」去撞一次再失败（这是 LNA 保险丝，不改成异步不改）；收敛判断依旧同步
+
+---
+
+## 📊 Dependency Graph
+
+```mermaid
+graph TD
+    T001[T001 moon.mod+moon.pkg] --> T002[T002 CI 骨架]
+    T001 --> T003[T003 core/types]
+    T001 --> T004[T004 core/crypto]
+    T001 --> T005[T005 shell/js 绑定]
+    T003 --> T006[T006 core/messaging]
+    T004 --> T006
+    T003 --> T007[T007 core/registry US2]
+    T004 --> T007
+    T006 --> T007
+    T007 --> T008[T008 凭证初始化 US2]
+    T003 --> T009[T009 core/task US1]
+    T007 --> T010[T010 core/collab US1]
+    T009 --> T010
+    T010 --> T011[T011 主编排 US1]
+    T007 --> T011
+    T011 --> T012[T012 边界与嵌套 US1]
+    T008 --> T013[T013 凭证生命周期 US5]
+    T004 --> T014[T014 套件策略 US5]
+    T006 --> T015[T015 安全集成测试 US5]
+    T013 --> T015
+    T009 --> T016[T016 引擎+命令解析 US3]
+    T011 --> T016
+    T016 --> T017[T017 查询与任务操作 US3]
+    T010 --> T018[T018 升级链路 US4]
+    T016 --> T019[T019 人工操作闭环 US4]
+    T018 --> T019
+    T004 --> T020[T020 审计链 US6]
+    T016 --> T020
+    T005 --> T021[T021 持久化集成 US6]
+    T020 --> T021
+    T003 --> T022[T022 LlmAdapter US7]
+    T005 --> T022
+    T022 --> T023[T023 LLM 接编排 US7]
+    T011 --> T023
+    T007 --> T024[T024 示例 Agent US8]
+    T011 --> T024
+    T016 --> T025[T025 rabbita 前端 US9]
+    T025 --> T026[T026 装配入口 US9]
+    T021 --> T026
+    T002 --> T027[T027 Pages 部署链 US9]
+    T026 --> T027
+    T026 --> T028[T028 proton 打包 US9]
+    T024 --> T029[T029 fmt+info 收口]
+    T028 --> T029
+    T029 --> T030[T030 Edge Cases 加固]
+    T030 --> T031[T031 README]
+    T031 --> T032[T032 四目标构建验证]
+    T032 --> T033[T033 部署验证]
+    T033 --> T034[T034 UI 验证]
+```
+
+## ⚡ Parallel Execution Guide
+
+| Phase | Tasks | Required Files | Execution Notes |
+|---|---|---|---|
+| Setup | T002 | `.github/workflows/*` | 与 T001 后续无依赖的 Foundational 任务可并行 |
+| Foundational | T003, T004, T005 | `core/types/`、`core/crypto/`、`shell/js/` | 三者文件不相交，T001 完成后可三路并行 |
+| Foundational | T006 | `core/messaging/` | 串行：依赖 T003+T004 |
+| US-5 | T013, T014 | `core/registry/`、`core/crypto/policy.mbt` | 两者文件不相交可并行；T015 串行收口 |
+| US-9 | T028 | `scripts/proton/` | 依赖 T026 产物，可与 T027 并行 |
+| Polish | T031 | `README.md` | 与 T030 不同文件可并行 |
+
+---
+
+## Dependencies & Execution Order
+
+### Phase Dependencies
+
+- **Setup（Phase 1）**: 无依赖，立即开始
+- **Foundational（Phase 2）**: 依赖 Setup；**阻塞全部用户故事**
+- **US-2（Phase 3）→ US-1（Phase 4）**: 注册表是能力检索前提，US-2 先行（同为 P1 按依赖排序）
+- **US-5/US-3（Phase 5-6）**: 依赖 US-1/US-2；US-5 与 US-3 无相互依赖
+- **US-4（Phase 7）**: 依赖 US-3（引擎命令门面）与 collab 上报钩子
+- **US-6（Phase 8）**: 依赖引擎与 JS 绑定
+- **US-7/US-8（Phase 9-10）**: 依赖主编排；无相互依赖
+- **US-9（Phase 11）**: 依赖全部核心故事（前端呈现层）
+- **Polish（Phase 12）**: 依赖全部用户故事完成
+- **Verification（Phase 13）**: 依赖 Polish 完成
+
+### User Story Dependencies
+
+- **US-1**: 依赖 US-2（注册表/能力检索）；MVP 第二增量
+- **US-2**: 仅依赖 Foundational；MVP 第一增量
+- **US-3~US-6**: 依赖 US-1；彼此独立可并行
+- **US-7/US-8**: 依赖 US-1；框架无 LLM/无示例 Agent 均可运行
+- **US-9**: 呈现层，最后集成；依赖引擎全部命令就绪
+
+### Within Each User Story
+
+- 类型/端口在先，实现在后；实现与黑盒测试同任务交付
+- 包内 `///|` 分块，块顺序无关
+- 每任务完成即 `moon check --target native --deny-warn` 自检
+
+---
+
+## Parallel Example: Foundational Phase
+
+```text
+# T001 完成后，三路并行（不同包目录、无相互依赖）：
+Task: "T003 [P] 实现领域类型全集" (core/types/)
+Task: "T004 [P] 实现 CryptoSuite 端口与四套件" (core/crypto/)
+Task: "T005 [P] 实现 JS 外部绑定" (shell/js/)
+
+# 三者完成后，汇合串行：
+Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
+```
+
+---
+
+## Implementation Strategy
+
+### MVP First（US-2 + US-1）
+
+1. Phase 1 Setup + Phase 2 Foundational
+2. Phase 3 US-2 动态注册 → 独立验证
+3. Phase 4 US-1 编排闭环 → 独立验证 → **MVP 可演示**
+4. 后续故事按优先级增量交付
+
+### Incremental Delivery
+
+1. Foundational → US-2 → US-1（MVP）
+2. +US-5 可信底座 → +US-3 查询 → +US-4 人工闭环 → +US-6 审计持久化
+3. +US-7 LLM → +US-8 示例 Agent → +US-9 三形态交付
+4. Polish → Verification（build+ui）
+
+---
+
+## Notes
+
+- [P] 任务 = 不同文件且无未完成依赖
+- 全部 16 斜杠命令解析在 T016 一次落地，后续故事仅填充命令实现（T017/T019/T020）
+- dev-workflow.md 门禁（deny-warn 归零、四目标、覆盖率、fmt+info）为每任务自检项 + T032 最终门禁
+- mooncry API 以 mooncakes 实际发布版本为准；个别 API 不适配四目标时按 spec 假设切换备选 `hustcer/mbt-ed25519`
+- Verification 阶段 UI 验证用例以 spec.md 各故事 Acceptance Scenarios 与 SC-001~010 为基准
+
+
+
+

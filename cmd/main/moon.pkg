@@ -1,0 +1,13 @@
+// T026 APO Web 入口：等 IndexedDB 镜像就绪 → 装配（引擎 + 示例团队 + LLM）→ 挂载 UI。
+//
+// 为什么等 idb_open 再挂载：引擎构造后立刻 restore()，而 restore 读的是内存镜像；
+// 镜像未就绪就恢复，会把「空注册表」当成真实状态（SC-007 恢复路径失效）。
+
+import {
+  "walkzzz/apo/shell/app",
+  "walkzzz/apo/shell/js",
+}
+
+supported_targets = "js"
+
+pkgtype(kind: "executable")

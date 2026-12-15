@@ -1,0 +1,7 @@
+// APO collaboration paradigms: pipeline |>, master-slave <=, free
+// discussion | (speaking policies, convergence counting, force-escalate
+// hooks). Implemented in T010.
+
+import {
+  "walkzzz/apo/core/types",
+}

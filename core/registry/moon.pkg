@@ -1,0 +1,13 @@
+// APO dynamic registry: register / unload / heartbeat keepalive /
+// offline marking, lightweight summary cache, capability tag search,
+// REGISTER/HEARTBEAT/UNREGISTER handling, credential issuance at
+// registration. Implemented in T007/T008/T013.
+
+import {
+  "walkzzz/apo/core/types",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/messaging",
+  "moonbitlang/core/json",
+  "moonbitlang/core/debug",
+  "moonbitlang/core/encoding/utf8",
+}

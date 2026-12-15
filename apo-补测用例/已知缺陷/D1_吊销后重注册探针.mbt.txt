@@ -1,0 +1,60 @@
+///|
+// 规格探针：吊销 → 重新注册 的语义闭环（FR-021/FR-023 凭证生命周期 / SC-006）。
+// 观测点：吊销后重新 /register 同一 agent，注册表是否放行、生命周期状态是否一致。
+
+///|
+/// 事件序列拼接为可读文本（仅探针用）。
+fn probe_msg(events : Array[@types.EngineEvent]) -> String {
+  let mut out = ""
+  for e in events {
+    match e {
+      @types.EngineEvent::MessageShown(_, t) => out = out + " | " + t
+      _ => out = out + " | <event>"
+    }
+  }
+  out
+}
+
+///|
+/// 注册表是否仍有该 Agent（找不到会 raise）。
+fn probe_has(registry : @registry.Registry, aid : @types.AgentId) -> Bool {
+  let _ = registry.find(aid) catch {
+    _ => return false
+  }
+  true
+}
+
+///|
+test "probe_revoked_credential_can_re_register" {
+  let engine = Engine::new(0L)
+  let _ = engine.execute(submit("/register a-1 文档Agent doc"))
+  let aid = @types.AgentId("a-1")
+  let entry = engine.registry.find(aid) catch {
+    _ => abort("首次注册应成功")
+  }
+  let cid = entry.summary.credential_id
+  // 吊销凭证并同步（移除表项）
+  engine.lifecycle.revoke_and_sync(engine.registry, aid, cid, 1_000L)
+  println(
+    "PROBE after_revoke_registry => " +
+    (if probe_has(engine.registry, aid) { "still registered" } else { "removed" }),
+  )
+  // 重新注册同一 agent
+  let again = engine.execute(submit("/register a-1 文档Agent doc"))
+  println("PROBE re_register_after_revoke => " + probe_msg(again))
+  // 生命周期里的凭证状态
+  let status = engine.lifecycle.status(cid) catch {
+    _ => abort("凭证应已入册")
+  }
+  let label = match status {
+    @types.CredentialStatus::Revoked => "Revoked"
+    @types.CredentialStatus::Issued => "Issued"
+    @types.CredentialStatus::Updated => "Updated"
+    @types.CredentialStatus::Frozen => "Frozen"
+  }
+  println("PROBE lifecycle_status_after_re_register => " + label)
+  println(
+    "PROBE registry_state => " +
+    (if probe_has(engine.registry, aid) { "registered" } else { "absent" }),
+  )
+}

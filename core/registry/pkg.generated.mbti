@@ -1,0 +1,93 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/registry"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/messaging",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub fn build_credential_register(&@crypto.CryptoSuite, @types.AgentId, String, String, Array[@types.Capability], String, Int64, Int64) -> (IssuedCredential, @messaging.Message)
+
+pub fn issue_credential(&@crypto.CryptoSuite, @types.AgentId, Int64) -> IssuedCredential
+
+// Errors
+
+// Types and methods
+pub struct CredentialLifecycle {
+  records : Map[String, CredentialRecord]
+}
+pub fn CredentialLifecycle::freeze(Self, @types.CredentialId, Int64) -> Unit raise @types.LifecycleError
+pub fn CredentialLifecycle::identity_revoked(Self, String) -> Bool
+pub fn CredentialLifecycle::new() -> Self
+pub fn CredentialLifecycle::restore(Self, Array[CredentialRecord]) -> Unit
+pub fn CredentialLifecycle::revoke(Self, @types.CredentialId, Int64) -> Unit raise @types.LifecycleError
+pub fn CredentialLifecycle::revoke_and_sync(Self, Registry, @types.AgentId, @types.CredentialId, Int64) -> Unit raise @types.LifecycleError
+pub fn CredentialLifecycle::snapshot(Self) -> Array[CredentialRecord]
+pub fn CredentialLifecycle::status(Self, @types.CredentialId) -> @types.CredentialStatus raise @types.LifecycleError
+pub fn CredentialLifecycle::status_of(Self, @types.CredentialId) -> @types.CredentialStatus?
+pub fn CredentialLifecycle::track(Self, IssuedCredential) -> Unit raise @types.LifecycleError
+pub fn CredentialLifecycle::trail(Self, @types.CredentialId) -> Array[LifecycleEvent] raise @types.LifecycleError
+pub fn CredentialLifecycle::update(Self, @types.CredentialId, Int64) -> Unit raise @types.LifecycleError
+pub fn CredentialLifecycle::verify_allowed(Self, @types.CredentialId) -> Result[Unit, @types.VerifyError]
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct CredentialRecord {
+  credential : @types.AgentCredential
+  public_key : Bytes
+  trail : Array[LifecycleEvent]
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct IssuedCredential {
+  credential : @types.AgentCredential
+  seed : Bytes
+  public_key : Bytes
+}
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct LifecycleEvent {
+  action : String
+  from_status : @types.CredentialStatus
+  to_status : @types.CredentialStatus
+  timestamp_ms : Int64
+}
+pub fn LifecycleEvent::make(String, @types.CredentialStatus, @types.CredentialStatus, Int64) -> Self
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct RegisterPayload {
+  summary : @types.AgentSummary
+  public_key : Bytes
+}
+
+pub struct Registry {
+  entries : Map[String, RegistryEntry]
+}
+pub fn Registry::contains(Self, @types.AgentId) -> Bool
+pub fn Registry::find(Self, @types.AgentId) -> RegistryEntry raise @types.RegistryError
+pub fn Registry::find_by_capability(Self, Array[@types.Capability]) -> Array[@types.AgentSummary]
+pub fn Registry::handle_heartbeat(Self, &@crypto.CryptoSuite, @messaging.Message, Int64) -> @types.AgentSummary raise @types.RegistryError
+pub fn Registry::handle_register(Self, &@crypto.CryptoSuite, @messaging.Message) -> @types.AgentSummary raise @types.RegistryError
+pub fn Registry::handle_unregister(Self, &@crypto.CryptoSuite, @messaging.Message) -> RegistryEntry raise @types.RegistryError
+pub fn Registry::heartbeat(Self, @types.AgentId, Int64) -> @types.AgentSummary raise @types.RegistryError
+pub fn Registry::len(Self) -> Int32
+pub fn Registry::mark_offline(Self, @types.AgentId) -> @types.AgentSummary raise @types.RegistryError
+pub fn Registry::new() -> Self
+pub fn Registry::register(Self, @types.AgentSummary, Bytes, Int64) -> @types.AgentSummary raise @types.RegistryError
+pub fn Registry::restore(Self, Array[RegistryEntry]) -> Unit
+pub fn Registry::summaries(Self) -> Array[@types.AgentSummary]
+pub fn Registry::sweep_offline(Self, Int64, Int64) -> Array[@types.AgentSummary]
+pub fn Registry::unregister(Self, @types.AgentId) -> RegistryEntry raise @types.RegistryError
+
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct RegistryEntry {
+  summary : @types.AgentSummary
+  public_key : Bytes
+}
+
+// Type aliases
+
+// Traits

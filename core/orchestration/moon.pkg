@@ -1,0 +1,12 @@
+// APO main orchestrator: task parsing → registry capability search →
+// topology selection (pipeline/master-slave/discussion/nested) → plan
+// generation → scheduling & monitoring → result aggregation; boundaries and
+// nesting depth limits; escalation chains. Implemented in T011/T012/T018.
+// T023: LLM decision hook (llm_hook.mbt) bridges @llm adapter output into
+// orchestration breakdowns (task parse → steps/topology, convergence verdict).
+
+import {
+  "walkzzz/apo/core/types",
+  "walkzzz/apo/core/registry",
+  "walkzzz/apo/core/llm",
+}

@@ -1,0 +1,11 @@
+// APO signed audit chain (T020): SHA-256 hash-linked records (prev hash +
+// per-record signature over canonical body), chain verify with tamper
+// localization, time-ordered paging, ARCHIVE suite (HMAC-SHA256) signing.
+// Persistence via StoragePort lands in T021.
+
+import {
+  "walkzzz/apo/core/types",
+  "walkzzz/apo/core/crypto",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/debug",
+}

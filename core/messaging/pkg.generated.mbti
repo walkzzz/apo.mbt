@@ -1,0 +1,64 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/messaging"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+pub const DEFAULT_MAX_CLOCK_SKEW_MS : Int64 = 10_000
+
+pub fn canonical_bytes(Message) -> Bytes
+
+pub fn canonical_string(Message) -> String
+
+pub fn new_message(msg_id~ : @types.MsgId, task_id~ : @types.TaskId, session_id~ : @types.SessionId, group_id~ : @types.GroupId, sender_id~ : @types.AgentId, sender_identity_code~ : String, receiver~ : @types.AgentId, role~ : @types.MsgRole, msg_type~ : @types.MsgType, collab_type~ : @types.CollabType, converge_status~ : @types.ConvergeStatus, timestamp_ms~ : Int64, seq~ : Int64, payload~ : String, session_nonce~ : String) -> Message
+
+pub fn new_replay_context(session_nonce~ : String, last_seq~ : Int64, now_ms~ : Int64, max_clock_skew_ms~ : Int64) -> ReplayContext
+
+pub fn sign_message(&@crypto.CryptoSuite, Bytes, Message) -> Message
+
+pub fn validate_message(&@crypto.CryptoSuite, Bytes, ReplayContext, Message) -> Message raise @types.VerifyError
+
+pub fn verify_message(&@crypto.CryptoSuite, Bytes, Message) -> Bool
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug, @json.FromJson, @json.ToJson)
+pub(all) struct Message {
+  msg_id : @types.MsgId
+  task_id : @types.TaskId
+  session_id : @types.SessionId
+  group_id : @types.GroupId
+  sender_id : @types.AgentId
+  sender_identity_code : String
+  receiver : @types.AgentId
+  role : @types.MsgRole
+  msg_type : @types.MsgType
+  collab_type : @types.CollabType
+  converge_status : @types.ConvergeStatus
+  timestamp_ms : Int64
+  seq : Int64
+  payload : String
+  session_nonce : String
+  signature : @types.SignatureBlock?
+}
+pub fn Message::equal(Self, Self) -> Bool
+pub fn Message::from_json(@json.Json, @json.DecodeContext) -> Self raise @json.JsonDecodeError
+pub fn Message::not_equal(Self, Self) -> Bool
+pub fn Message::to_json(Self) -> @json.Json
+
+pub(all) struct ReplayContext {
+  session_nonce : String
+  last_seq : Int64
+  now_ms : Int64
+  max_clock_skew_ms : Int64
+}
+
+// Type aliases
+
+// Traits

@@ -1,0 +1,36 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "walkzzz/apo/core/audit"
+
+import {
+  "moonbitlang/core/debug",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/types",
+}
+
+// Values
+
+// Errors
+
+// Types and methods
+pub struct AuditChain {
+  suite : &@crypto.CryptoSuite
+  key : Bytes
+  records : Array[@types.AuditRecord]
+}
+pub fn AuditChain::all(Self) -> Array[@types.AuditRecord]
+pub fn AuditChain::append(Self, String, Int64, String, String) -> @types.AuditRecord
+pub fn AuditChain::len(Self) -> Int32
+pub fn AuditChain::new(&@crypto.CryptoSuite, Bytes) -> Self
+pub fn AuditChain::page(Self, Int32?) -> Array[@types.AuditRecord]
+pub fn AuditChain::restore(Self, Array[@types.AuditRecord]) -> Unit
+pub fn AuditChain::verify(Self) -> ChainCheck
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ChainCheck {
+  ChainOk
+  ChainBroken(Int32, String)
+}
+
+// Type aliases
+
+// Traits

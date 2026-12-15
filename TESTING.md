@@ -1,0 +1,229 @@
+# APO 测试系统规范（Testing System Standard）
+
+> 本文件是 `walkzzz/apo` 项目的**质量规范真值源**，由《测试系统理论》四层模型落地而来。
+> `dev-workflow.md` 系从 image.mbt 复制的遗留文档，其脚本/包/命令均不适用于本仓库，
+> 已由本文件取代（见 §7 迁移说明）。
+
+## 0. 理论对齐
+
+测试系统 = `⟨O, R, M, G, F, θ⟩`：被测对象、规则、度量、门禁、反馈、阈值策略。
+
+| 层 | 本项目落点 | 本文位置 |
+| --- | --- | --- |
+| L1 规范层（Standard） | 分层测试规范、准入准出、阈值定义 | §1–§3 |
+| L2 观测层（Measure） | 测试数 / 通过率 / 覆盖率 / 警告数 | §4 |
+| L3 决策层（Gate） | `scripts/quality_gate.sh`（机器可复跑） | §5 |
+| L4 进化层（Feedback） | 缺陷 → 回归用例 → 门禁 闭环、RCA | §6 |
+
+双环：内环（分钟级，`quality_gate.sh`）保证「做得对」；外环（迭代级，spec/tasks + 本文）保证「做对的事」。
+
+## 1. 测试分层与职责
+
+MoonBit「目录=包」，测试内嵌于生产包，无独立测试包。
+
+| 层 | 命名 | 位置 | 职责 | 数量约束 |
+| --- | --- | --- | --- | --- |
+| 黑盒契约 | `*_test.mbt` | 各包目录 | 经 `pub` API 验证行为、状态机、往返、降级 | 主体（当前 180+ 例） |
+| 白盒内部 | `*_wbtest.mbt` | 各包目录 | 包内私有逻辑、不变量、构造器边界 | 少量、精准 |
+| 快照 | `debug_inspect` + 快照 | 需要时 | 结构化输出（如事件流） | 谨慎，稳定结果用 `assert_eq` |
+
+分层经济定律（L2）：底层多而快、顶层少而精。核心 `core/*` 四目标可测；`shell/*`、`cmd/*` 为 js 专属壳，仅 js 目标验证。
+
+**新增功能必须同包附带测试**：没有测试的 `pub fn` 视为未完成。
+
+## 2. 准入标准（Entry Criteria）
+
+- 需求可测试：spec 中有对应 FR / SC 条目。
+- 设计边界清晰：错误族、`Result`/`raise` 语义、状态迁移已定义。
+- 依赖已钉版本（`moon.mod`），`moon update` 可完成。
+
+## 3. 准出标准（Exit Criteria）— 阈值 θ
+
+| 门禁项 | 阈值 | 依据 |
+| --- | --- | --- |
+| `moon check --target native --deny-warn` | 0 error / 0 warning | 警告即失败，拦截坏味道 |
+| 四目标 check（native/js/wasm/wasm-gc） | 全绿 | FR-028 目标中立 |
+| `moon test --target all` | 失败数 = 0 | 测试反馈闭环 |
+| `moon test --target all --release` | 失败数 = 0 | 发布态一致 |
+| `moon fmt` 后 `git diff` | 无差异 | 格式单一真值 |
+| `moon info` 后 `.mbti` diff | 已审阅且符合预期 | 公共接口变更可见 |
+| 覆盖率 | 基线 93.9%（2026-12-07），告警线 90% | 默认只告警；`COV_ENFORCE=1` 时阻断（见 §4） |
+
+覆盖率是「必要不充分」（L3）：高覆盖不等于无 Bug，低覆盖必然高风险。基线数字化后采用**渐进收紧**（L4 门禁适配定律）：默认告警不阻断，确认稳定后以 `COV_ENFORCE=1` 切换为阻断。当前基线 93.9%，告警线 90%，留 3.9pt 波动余量，避免噪声误报。采集前须清理 `_build/moonbit_coverage_*.txt`（陈旧 trace 的 counter 长度与新代码不符会导致假失败）。
+
+## 4. 观测：状态向量 S(t)
+
+每轮迭代记录以下分量（写入 `spec/apo-orchestrator/quality-log.md`）：
+
+```
+S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸率 e, MTTR τ, 警告数 w )
+```
+
+- **测试总数 / 通过率**：`moon test --target all` 输出汇总。
+- **覆盖率 c**：`moon test --enable-coverage` + `moon coverage report -f summary` 得全量比值。基线 93.9%（1956/2084），告警线 90%（可用 `COV_WARN_THRESHOLD` 调整）。采集前清旧 trace；优先关注改动热点，避免被历史低覆盖拖累；源码标注「不可达」的防御兜底不追数字。
+- **缺陷逃逸率 e**：上线后暴露缺陷 / 全部缺陷（衡量测试系统有效性的核心）。回写通道见 `quality-log.md`「逃逸缺陷回写通道」——发现即登记、归因到层、补强才闭环、迭代回算。当前 `e = 0`。外环监控由 `scripts/escape_watch.sh` 自动判读回写表（ID 形如 `E-001`），默认 ≥3 条才告警、非阻断；`ESCAPE_ENFORCE=1` 可切为阻断。已接入 CI `escape-watch` job。
+- **警告数 w**：`moon check --deny-warn` 的拦截量，目标恒为 0；四目标均须为零（空占位包勿留未用 import）。
+
+领先指标（p/cΔ/w）用于日常拦截；滞后指标（d/e/τ）用于周期性校准。禁止单一 KPI 驱动（Goodhart 定律）。
+
+### 4.1 需求—实现—用例三点对齐（`trace_matrix.sh`）
+
+覆盖率只回答「代码有没有被执行」，回答不了「这条 FR/SC 有没有人守着」。因此把 `spec.md` 的 38 条编号当锚点，核对三点：
+
+```
+规范编号 → 代码锚点（core/shell/cmd/scripts/.github，排除测试）→ 用例锚点（*_test.mbt / *_wbtest.mbt）
+```
+
+判定四态：`closed`（两侧都有）、`untested`（有实现无用例）、`orphaned`（有用例无实现）、`missing`（都没有）。分发类需求（FR-027 / SC-009）在脚本内**显式白名单**并写明原因——不静默通过。`--enforce` 下 missing / orphaned / untested 任一非零即阻断。
+
+**解释边界（重要）**：脚本只能证明「锚点存在」，证明不了「锚点写得对」。把编号粘到不相干文件同样能骗过它——机器守的是「有没有人认领这条需求」，认领得对不对靠代码评审。这条边界写在此处，是为了避免把门禁读数当成质量本身。
+
+### 4.2 Edge Cases 覆盖矩阵（`check_edge_matrix.sh`，T030）
+
+`spec.md` 的 Edge Cases 是「必须处理完的异常清单」，但它管不住自己：新增一条 Edge 没人写用例，或用例改名，都不会有人发现。这一节把清单变成**可机器核对的矩阵**——行数须与 spec 条目数一致，且每个被引用的用例名必须真实存在。
+
+<!-- EDGE-MATRIX:BEGIN -->
+| # | Edge（spec.md） | 用例 | 层 |
+| --- | --- | --- | --- |
+| 1 | 空注册表提交任务 → 提示注册，不进入编排 | `execute_task_text_empty_registry_shows_boundary_prompt` | engine 集成 |
+| 2 | 边界拒绝 → 根任务收终态 ABORTED + `TASK_REJECT`，不留 INIT 孤儿 | `execute_task_text_capability_gap_and_ready` | engine 集成 |
+| 3 | LLM 能力标签优先取自已注册能力，命中不了回退规则并如实声明 | `llm_vocab_miss_falls_back_to_rule_breakdown` | engine 集成 |
+| 4 | 同一 Agent ID 重复注册 → 拒绝，表不变化 | `duplicate_registration_rejected` | registry 单元 |
+| 5 | 研讨组全员离线 → 升级链路而非挂死 | `all_offline_discussion_escalates_instead_of_hanging` | 人工命令集成 |
+| 6 | 执行中卸载 Agent → 按失败/上报处理，不悬空引用 | `all_offline_discussion_escalates_instead_of_hanging` | 人工命令集成（同一用例覆盖「执行中卸载全员后复执」） |
+| 7 | 审计记录增长 → 分页查询 | `audit_chain_pages_recent_records_in_time_order` | audit 单元 |
+| 8 | LLM 非法结构化输出 → 降级，不留半解析态 | `adapter_rejects_non_json_content_end_to_end` | 适配器端到端 |
+| 9 | 页面执行中关闭 → 重开恢复，未完成任务标记可重试中断态 | `interrupted_task_marked_retryable_after_restore` | 持久化集成 |
+| 10 | 重放攻击（同 seq）→ 拒绝并告警审计 | `wb_human_op_replay_rejected_on_production_path` | 准入白盒（生产路径） |
+<!-- EDGE-MATRIX:END -->
+
+校验命令：`bash scripts/check_edge_matrix.sh --enforce`（已接入 `quality_gate.sh` G9）。
+## 5. 门禁：quality_gate.sh
+
+```bash
+bash scripts/quality_gate.sh
+```
+
+脚本按「先快后慢」编排：`fmt` → `check native --deny-warn` → 四目标 check → `test all` → `test all --release` → `coverage analyze` → 三方对齐（G8/G9：FR/SC 锚点 + Edge 矩阵）。任一环失败即停（fail-fast），符合内联反馈延迟定律（L1：越早发现越便宜）。
+
+CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖率 + 逃逸监控）。本地脚本与 CI 命令保持同源，避免「本地绿、CI 红」：
+
+| 门禁项 | 本地 `quality_gate.sh` | CI `stable_check.yml` |
+| --- | --- | --- |
+| 格式（fmt 无差异） | G1 `--check` | `moon fmt` + `git diff --exit-code` |
+| 四目标 check `--deny-warn` | G2/G3 | check job 四行命令 |
+| `moon info` 接口 | G6 | `moon info` + `git diff --exit-code` |
+| 四目标 test / release | G4/G5 | check job 两条命令 |
+| 覆盖率摘要 + 阈值 90% | G7 | coverage job `report summary` + threshold 步骤 |
+| 三点对齐（FR/SC 锚点） | G8 `trace_matrix.sh --enforce` | `traceability` job |
+| Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
+| 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
+
+覆盖率摘要在 CI 中紧邻采集步骤输出，阈值解析逻辑与 G7 一致（默认告警、`COV_ENFORCE=1` 阻断）。
+
+## 6. 反馈闭环：缺陷 → 回归用例 → 门禁
+
+每个缺陷必须走完五步（L7 闭环增值定律）：
+
+1. **记录**：写入 `quality-log.md`，含环境、复现步骤、期望/实际、根因分类。
+2. **分级**：阻断 / 严重 / 一般 / 建议，按「影响度 × 概率」排序（风险优先）。
+3. **修复**：修实现或修测试，须写明理由——**禁止改测试让它「假绿」**。
+4. **回归**：修复必须附带/修正一条测试，使该缺陷永久进入回归集。
+5. **复盘**：根因归类（规范漂移 / 断言错误 / 编码误用 / 语义错配），沉淀为门禁或规范条款。
+
+### 6.1 已闭环缺陷（2026-12-07，6 例）
+
+| # | 症状 | 根因分类 | 修复 | 回归 |
+| --- | --- | --- | --- | --- |
+| 1–4 | `config_test` 4 例查找「任务完成」失败 | 断言错误 | `MsgRole::System` → `Orchestrator`（与实现和其他测试一致） | 4 条黑盒用例 |
+| 5 | `old_shape_snapshot` g-8 断言失败 | 编码误用 | 测试旧快照 `human_seq` 用 `Json::string("0")`（Int64 编码为字符串） | 1 条黑盒用例 |
+| 6 | 研讨收敛「僵局」断言失败 | 语义错配 | 2 成员每轮记 1 反对、轮末归零，达不到阈值 3 → 基线走 `RoundLimitExceeded`；改断言为真实稳定信号 + 补「未完成」断言 | 1 条黑盒用例 |
+
+附带门禁修复：清理 18 处 `--deny-warn` 警告（未使用包/变量、废弃 API、`member` 保留字），对两处「故意返回 Result 作为判定数据」加 `#warnings("-result_error_return")` 局部豁免并注明理由。
+
+### 6.2 评估报告闭环缺陷（2026-12-07，第五轮）
+
+| # | 症状 | 根因分类 | 修复 | 回归 |
+| --- | --- | --- | --- | --- |
+| D1 | 吊销凭证后同一 agent 可重注册，注册表在线 / 生命周期 Revoked 状态矛盾（SC-006 绕过） | 安全契约缺失 | 新增 `identity_revoked(identity_code)` 按身份查历史吊销；`cmd_register` 前置拒绝 | `d1_lifecycle_wbtest.mbt` |
+| D2-1 | `check_nested_depth` 只在单测调用，生产执行路径不校验嵌套深度 | 契约未接线 | 接入 `Engine::execute_plan` 唯一入口 | `wb_execute_plan_enforces_nested_depth_in_production_path` |
+
+### 6.3 第六轮闭环缺陷（2026-12-14）
+
+| # | 症状 | 根因分类 | 修复 | 回归 |
+| --- | --- | --- | --- | --- |
+| D2-2 | `validate_message`（防重放）只在单测调用：签名正确、seq 重复的人工指令可再执行一次 | 契约未接线 | 新增消息准入链 `admit_message`，人工通道接入验签 + 会话随机数 + seq 水位 + 时间戳新鲜度 | `wb_human_op_replay_rejected_on_production_path` / `..._stale_timestamp_...` / `..._cross_session_nonce_...` |
+| D2-3 | `enforce_suite_policy`（L3/L4 禁止降级）无生产调用点；高风险人工操作仍用 LEGACY 签名 | 契约未接线 | 人工通道改用 HYBRID_1（策略合规），准入链首段执行套件策略判定 | `wb_admission_rejects_legacy_suite_for_high_risk` / `wb_suite_mapping_and_risk_labels` |
+| D2-4 | `verify_allowed`（冻结/吊销即拒）只在单测调用：冻结凭证的 Agent 仍会被调度执行 | 契约未接线 | 执行入口 `execute_plan` 增调度准入（递归覆盖子计划），冻结即在调度层拒绝并逐级上报 | `wb_frozen_credential_agent_not_schedulable` / `wb_nested_subplan_credential_blocked` / `wb_frozen_credential_sender_blocked_at_admission` |
+| D7 | 凭证生命周期从不落盘：刷新页面后冻结/吊销状态归零，SC-006 仅存活于进程内 | 观测缺失（持久化盲区） | `CredentialLifecycle::snapshot/restore/status_of` + 注册表快照新增 `credentials`（Optional，旧快照兼容） | `wb_credential_state_survives_restore` / `wb_legacy_snapshot_without_credentials_still_schedulable` |
+| D5 | `/audit 1.9` 截断为 1、`/audit 1e20` 溢出后照跑（参数守卫只判符号不判类型） | 规范—实现偏差 | `parse_limit` 改逐字符严格整数解析（含 Int32 上限） | `usage_guard_audit_rejects_non_integer_limit` |
+
+**D7 的发现方式**：它不是读代码读出来的，而是接 `verify_allowed` 时被回归用例逼出来的——准入链一上线，`interrupted_task_marked_retryable_after_restore` 立刻变红，因为恢复后的引擎没有凭证档案。这就是「接线的价值」：契约一旦进入真实路径，路径上的存量缺陷会被立刻照亮。
+
+**仍未接线**：`enforce_audit_suite` 目前没有真实判定点（归档套件在 `Engine::new` 静态创建，套件标识无处输入），需要等审计套件协商/导入路径出现后再接；`D6` 降级链「不中断但不交付」属规范空白，需先补 SC-008 定义。
+
+### 6.4 第七轮：三点对齐审计（2026-12-14）
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| T-1 | 38 条 FR/SC 中 20 条无法从代码或用例定位（首跑：closed 16 / untested 8 / orphaned 3 / missing 9） | 可追溯性缺失（非实现缺失） | 新增 `trace_matrix.sh` 体检 + 锚点回补 24 处；US-9 四条显式白名单 | `_build/trace-matrix.txt`，closed=34 / pending=4 |
+| T-2 | `MsgType` 注释标注「十种（FR-018）」，FR-018 实为公共报文字段 | 标注错位 | 改为 FR-019（消息类型）；报文结构继续锚 FR-018 | `types.mbt` |
+| T-3 | `enforce_audit_suite` 无真实判定点（最后一个 D2 契约） | 契约未接线 | 判定点落在「从存储恢复审计链」：快照套件声明必须 ARCHIVE，否则拒绝恢复并告警；旧快照无字段按 ARCHIVE 兼容 | `wb_audit_snapshot_with_non_archive_suite_rejected` |
+
+**结论**：missing 的 9 条里没有一条是「需求没做」，全部是锚点缺失——这本身就是一个观察：团队做了功能、写了用例，但没有把「谁守哪条需求」写下来，于是覆盖率再高也无法回答「这 38 条要求是否都有人管」。
+
+**取证纪律**：评估报告基于 18:41 冻结快照，其「凭证号必然复用 / CI 从未跑 / 6 处 warning」三条已被当前仓库证伪（凭证按 agent_id+now_ms 派生、CI 已接通、warning 清零）。每条结论均用当前代码/探针复核后才采纳，不照搬旧证据。
+
+**D2 剩余三处**（`validate_message` / `enforce_suite_policy` / `verify_allowed`）已于第六轮接线（见 §6.3）；`enforce_audit_suite` 已在第七轮接线（见 §6.4 T-3）。
+
+### 6.5 第八轮：示例 Agent 落地带出的观测缺陷（2026-12-14）
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| D8 | 研讨持续异议时，`/approve` 提示里显示 `walkzzz/apo/core/types.CollabError.RoundLimitExceeded`：系统上报了，但上报内容对人无意义 | 观测层失效（L2）：错误文案取 `Error.to_string()`，把枚举路径当消息；且被旧用例固化为「告警包含 RoundLimitExceeded」 | 把 `session.speak` 的失败收敛为带类型的 `Result[Unit, CollabError]`，按变体翻译成「达到轮次上限 N 未收敛」/「发言失败：…」；旧用例断言改为「包含达到轮次上限 且 不含 CollabError」 | `demo_conflict_mode_escalates_when_discussion_does_not_converge`、`llm_convergence_false_keeps_baseline_deadlock` |
+
+**D8 的意义**：这是「用例把缺陷写成标准」的典型样本。断言写成「提示里包含 `RoundLimitExceeded`」，测试是绿的、门禁是绿的，但用户看到的是一串类型路径。三点对齐门禁能守住「这条需求有人认领」，守不住「认领的方式对人友好」——后者只能靠断言口径（断言用户可见结论，而不是内部符号名）。
+
+### 6.6 第九轮：本地模型接入的兼容性缺陷（2026-12-14）
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| D9 | 接本机 Ollama（qwen3:8b）时接口返回 200、token 正常增长，但 `message.content` 恒为空：全部输出落在 `message.reasoning`，适配器判「content 非合法 JSON」，用户看不出是「模型还在思考」 | 兼容性缺陷（协议层假设：content 必有答案） | ① 本地适配器请求体加 `reasoning_effort:"none"`（远程 OpenAI 不加，非推理模型会拒绝该参数）；② 空 content 按是否带 `reasoning` 分两种可执行文案 | `ollama_adapter_disables_thinking_reasoning_effort`、`empty_content_from_thinking_model_reports_actionable_cause` |
+
+**D9 的取证方式**：不是读文档得出的，是在本机跑出来的——同一提示两次实测（17.3s / 18.2s）都是 `content=""` + `finish_reason=length` + `reasoning` 长文；随后对照 `think:false`（7.9s）与 `reasoning_effort:"none"`（3.9s）均能拿到「你好」，选后者因为它是 OpenAI 兼容层字段，可随请求体走同一条通道。
+
+**为什么单独写探测脚本**：`scripts/ollama_probe.sh` 刻意复制 `chat_json` 的真实字段集（含 `response_format`、`reasoning_effort`），并断言 content 非空。若脚本只发最简请求体，会得到 200 并误判「可用」——**探测必须复用生产请求，否则测的是另一条路径**。该脚本依赖本机服务与模型，不进 CI、不进质量门禁。
+
+### 6.7 第十一轮：装配入口后浏览器推翻的两处假绿（2026-12-14）
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| D11 | 浏览器里提交任务，网络面板显示 `POST /v1/chat/completions 200`，但受理提示永远是「LLM 不可用，已自动降级：规则降级适配器」——功能全在、LLM 能力全丢 | FFI 返回值契约缺陷（`(Bool, String)` 元组在 JS 宿主解构为 `undefined`，被当 `false`） | extern 改单字符串协议 `"1\n"+响应体` / `"0\n"+原因`，失败原因原样进 `LlmError::Unreachable`；控制台保留失败原因便于取证 | 控制台 `响应=undefined` → 修复后提示变为「LLM 解析：本地 Ollama（qwen3:8b）」 |
+| D10 | LLM 真生效后，模型自造能力标签（方案设计/技术分析/文档编写），注册表里是「撰写技术方案/撰写评审文档」，边界判「暂无在线 Agent」，任务被拒 | 语义契约缺陷（模型词汇表 ≠ 注册表词汇表） | ① `LlmAdapter::parse_task_with_vocab`：把注册表能力词表写进提示词，要求逐项从中选择；② 仍越界时规则分解兜底重试，命中即执行并如实声明回退 | `wb_parse_task_with_vocab_injects_registry_vocabulary`、`llm_vocab_miss_falls_back_to_rule_breakdown`、`llm_vocab_hit_runs_without_fallback_note` |
+| D6 | 边界拒绝（空注册表/能力缺口）后根任务停在 INIT，任务树里持续堆积"无状态任务" | 规范空白 + 实现遗漏（SC-008 未定义拒绝是否收终态） | 先补 spec.md Edge（拒绝须收 ABORTED 并记 `TASK_REJECT`），再在拒绝路径迁移状态 + 发 `TaskStatusChanged`/`AuditAppended` | `/task task-21` 实测「[已中止]」；2 例回归断言改为 3 事件形态 |
+
+**这两处为什么门禁拦不住**：D11 在类型层完全合法（MoonBit 声明元组、JS 返回数组），失败被"悲观默认值"吃掉了，`moon check` 与单测都看不到 JS 桥接；D10 更不属于任何单层——适配器返回的是合法 JSON、编排层收到的也是合法能力标签，错的是**两套词汇表之间没有约定**。两者都只在"真实浏览器 + 真实模型 + 真实注册表"三件同时在场的环境里显形，这正是 T026 装配入口的价值：它把分散正确的模块拼成一个**可能整体错误**的系统。
+
+**取证顺序（避免假绿的做法）**：先看 UI 文案（发现"已自动降级"）→ 再看网络（200，排除网络）→ 打开控制台日志（拿到 `undefined`）→ 改协议重编重跑（提示变「LLM 解析」）→ 发现"能力缺口" → 复现一次裸 curl/页面 fetch（模型确实返回自造标签）→ 才动代码。全程没有靠猜测改实现。
+## 7. 规范漂移迁移说明
+
+`dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：
+
+- 本文成为测试与质量规范的唯一真值源。
+- `dev-workflow.md` 保留为历史参考，但**不再作为门禁依据**；其顶部已加迁移提示。
+- 新门禁脚本统一放 `scripts/`，与 spec 的 `tasks.md` 任务状态联动。
+
+## 8. 成熟度与演进
+
+当前评估：**L4 闭环型**（覆盖率已数字化、逃逸回写通道已建立并自动化、CI 与本地门禁同源）。
+
+- 已具备：四层结构、双环门禁、缺陷闭环、可复跑脚本、覆盖率数字基线（93.0%，告警线 90%）、Edge Cases 覆盖矩阵门禁（`check_edge_matrix.sh` G9 + CI 步骤，spec 10 条 Edge 全数绑定到真实用例、反向两测可红）、逃逸回写通道 + 自动告警（`escape_watch.sh` + CI job）、`_wbtest` 不变量用例、CI 接口门禁与阈值检查、D1 阻断缺陷修复、D2 五处契约全部接线（嵌套深度 / 防重放 / 套件策略 / 凭证状态 / 审计归档套件）、D5 参数守卫、D7 凭证生命周期落盘、D8 观测文案修复、D9 本地 thinking 模型兼容、需求—实现—用例三点对齐门禁（`trace_matrix.sh` G8 + CI job，36/38 闭环）、US-8 示例 Agent 端到端黑盒覆盖（正常/超时/冲突）、US-9 前端纯函数层（六类着色 / 十三态文案 / 待人工提示 / 四面板，9 例行为断言）、US-9 装配入口（`shell/app` + `cmd/main` + `assets/` + `build_web.sh`，真实浏览器端到端：顺序拓扑 / 交叉校验协同组 / LLM 语义路由三链路）、US-9 逐故事 UI 验收脚本（`scripts\ui_story_check.ps1`：CDP 驱动真实页面，`-All` 16 条断言覆盖 US-1/2/3/4/6/7/8/9 并含动态任务 id；`-Tamper` 改 IDB 审计快照后重载必须出现「断裂点 #N（记录哈希不匹配）/ 已放弃恢复」；`-ClearIdb` 回到干净态；`-Edge` 串起超时上报 / 中断态重试 / 研讨不收敛升级 / 全员离线保护 / 注册表为空拒绝七条边界，一次 13 条断言，场景由 `?demo=timeout|conflict` 演示开关与 `?hb=<秒>` 阈值覆盖注入（每段关旧页开新页、起步先清库，避免历史消息与残留 Agent 造成假绿））、D10 能力词表语义路由、D11 同步桥接协议修复、D6 拒绝收终态、Pages 分发链（`pages-deploy.yml` 复用 `build_web.sh`，产物断言 `check_pages_bundle.sh` 正反向实测）、Proton 桌面链（`desktop/app` native 入口 + `proton.project.json` + `package.sh` 产出 `apo.exe`/`apo.zip`；`desktop_smoke.ps1` 用 CDP 在真窗口里提交任务并轮询落账，三条路径实测：完成 / 能力缺口 / 无 LNA 开关时不卡死）、D12 桌面端 loopback 悬停、D13 无开关快速降级、D14 单实例持久 profile。
+- 待补齐：LLM 调用的异步化只做了「任务解析」这一段（T038：`fetch` 预取 + 引擎槽位，`-Overlap` 已证解析在途时 `/status` 仍能被应答）；收敛判断仍在引擎内同步调用（一次任务可能多次），长任务仍会卡界面，根治要把 `@llm.HttpTransport` 换成原生 HTTP（桌面端 loopback 现靠 `--disable-features=LocalNetworkAccessChecks`）；探针自愈只在页面活着时有效（页面关闭/标签冻结即停，退避 3s 起、封顶 12s；T039 已让「先开页面后起服务」不再需要重载），同步 XHR 那条路仍只认探针标记（服务刚断时可能先撞一次）、GUI 断言的「无人值守化」（`ui_story_check.ps1` 能复跑但依赖已起的静态服务器 + 调试端口浏览器，未进 G1–G9；FR-027 / SC-009 因此仍挂白名单）、心跳的外部告警通道（定时器已接：页面内 1s 一跳、静置也报警；仍缺邮件/IM/webhook 这类离开页面的通知，且标签被冻结时定时器会停）、演示开关进 CI（`?demo=` 仍依赖静态服务器 + 调试端口浏览器）、视觉验收系统化（滚动/窄屏/长文本折行）、逃逸告警真实数据验证、覆盖率告警线稳定后上调。
+- 缺陷来源：`apo-测试系统评估报告.md`（旧快照）经逐条取证后落地——过时的结论（凭证复用 / CI 未跑 / 6 处 warning）已按当前仓库修正，不照搬。
+- 演进原则（L4 定律）：先告警、再阻断；门禁强度与团队成熟度匹配，避免被绕过而形同虚设。Windows 环境下的文件锁由 `run_retry` 仅对 `Permission denied` / `LNK1104` 重试，不掩盖真实错误。
+
+
+
+
+
+
