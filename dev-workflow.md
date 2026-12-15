@@ -49,6 +49,10 @@
 
 **G10/G11 也在 CI 上**：`.github/workflows/ui_gate.yml`——G11 跑 ubuntu（先 `build_web.sh`，`DIST_ARTIFACT_EXPECT=absent`），G10 跑 windows-latest（自带 Edge，与本地同一份脚本）。本地绿而远端红，说明证据依赖了本机状态；那种绿不能算绿。别把新门禁只挂本地，也别在 CI 上换一套实现去「跑通」。
 
+**CI 的测试面用 `scripts/ci_test_targets.sh`，不要直接写 `moon test --target all`**：runner 上没有 CEF，而 `desktop/app` 依赖 `proton`、其 native 后端要编 C，`--target all` 会连带编译它，于是三平台必红（`cef_browser_capi.h` 缺失）。脚本按 `moon.pkg` 的 `supported_targets` 推导参测包，排除 `desktop/app` 与 js-only 包，用例数与本机一致；`--all-targets` 留给有 CEF 的本机。改 workflow 时改脚本，不要把包清单抄到 yaml 里。
+
+同理，**干净检出里 `moon build` 不会自己解析依赖**（0.006 秒失败于 `Failed to resolve the module dependency graph`）：任何在 CI 上调构建的脚本，都要在缺 `.mooncakes` 时先 `moon update`，否则红在准备不足、被误读成交付坏了。
+
 ## 3. 提交纪律
 
 ```bash

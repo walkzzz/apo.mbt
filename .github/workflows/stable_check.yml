@@ -46,13 +46,16 @@ jobs:
           moon info
           git diff --exit-code
 
-      - name: moon test (four targets)
+      # T048：原来这里是 `moon test --target all` / `--target all --release`，
+      # 三平台从第 1 次运行起全红——不是代码错，是 desktop/app 依赖的 proton
+      # native 后端要编 C（cef_browser_capi.h），runner 上没有 CEF。
+      # 改成跑 scripts/ci_test_targets.sh：四目标 check + js/wasm/wasm-gc 的 debug/release
+      # + native 按包限定（排除 desktop/app 与 js-only 包，用例数与本机一致 245/245）。
+      # 脚本会解析 `Total tests:` 并断言 >0，防止「包名写错 → 0 条测试 → 退出 0」的假绿。
+      - name: moon test (CI-safe targets)
+        shell: bash
         run: |
-          moon test --target all
-
-      - name: moon test --release (four targets)
-        run: |
-          moon test --target all --release
+          bash scripts/ci_test_targets.sh
 
   escape-watch:
     name: escape-rate (outer loop)
@@ -98,9 +101,13 @@ jobs:
         run: |
           moon update
 
+      # T048：`moon test --enable-coverage` 默认 native。它会编译整个模块，
+      # 于是连带编译 desktop/app → 缺 CEF → 这个 job 也一直是红的。
+      # 用脚本导出的同一份包列表（排除 desktop/app 与 js-only 包）限定范围；
+      # 包规则只写在 ci_test_targets.sh 一处，workflow 不重复一份。
       - name: moon test --enable-coverage
         run: |
-          moon test --enable-coverage
+          moon test --enable-coverage -p $(bash scripts/ci_test_targets.sh --print-native-pkgs)
 
       # report summary 紧邻采集步骤，确保基于新鲜 trace 输出（与本地 G7 同源）。
       # 2026-12-07 对照实验：collect→report 与 collect→analyze→report 均得

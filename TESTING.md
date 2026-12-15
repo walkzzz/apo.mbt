@@ -117,7 +117,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 格式（fmt 无差异） | G1 `--check` | `moon fmt` + `git diff --exit-code` |
 | 四目标 check `--deny-warn` | G2/G3 | check job 四行命令 |
 | `moon info` 接口 | G6 | `moon info` + `git diff --exit-code` |
-| 四目标 test / release | G4/G5 | check job 两条命令 |
+| 四目标 test / release | G4/G5 | `bash scripts/ci_test_targets.sh`（T048：四目标 check + js/wasm/wasm-gc 的 debug/release + native 按包限定） |
 | 覆盖率摘要 + 阈值 90% | G7 | coverage job `report summary` + threshold 步骤 |
 | 三点对齐（FR/SC 锚点） | G8 `trace_matrix.sh --enforce` | `traceability` job |
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
@@ -270,6 +270,30 @@ bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow
 **共同的形状**：`moon check` 过、`moon test` 与 `moon build` 挂，三个平台一致——像工具链/构建前提的问题，不像平台依赖。头号嫌疑是 CI 用 `setup-moonbit@latest`（比本地的 `0.1.20261126` 新约三周）。但**这是嫌疑不是结论**：原因文本要登录才读得到（`/commit/<sha>/checks/<job>/logs/<n>` 对未登录返回 404），已请求用户接管 `gh auth login`，用户选择跳过，因此 T048 把它留到下一轮。
 
 **为什么这条比一个功能缺陷更严重**：功能缺陷最多少一个能力，观测缺失会让**所有**结论失去前提。远端红了 8 次没人知道，说明「门禁全绿」这句话此前一直有一个没写出来的定语——「在我这台机器上」。
+
+### 6.10 第三十轮：红在依赖图太长，不在代码不对（2026-12-15）
+
+上一轮只到步骤名。这一轮不去要日志，而是**在本机把 runner 重造一遍**：WSL Ubuntu 24.04 + 同一条官方 install 脚本（得到 `moon 0.1.20261207`，比本地新，正好是 `latest` 的样子）+ 干净 clone（无 `.mooncakes`、无 CEF）。凡是能在这个环境重复出来的红，就不必等 CI 日志。
+
+| # | 症状 | 根因分类 | 处理 | 证据 |
+| --- | --- | --- | --- | --- |
+| D43 | 干净检出上 `moon build` **0.004–0.006 秒**就失败：`Failed to resolve the module dependency graph`，四条依赖全部 `module was not found in the registry`；对应 `pages-deploy` 的 build 步骤与 `ui_gate` 两个 job 的 build 步骤 | 隐含前提：`build_web.sh` 假设 `.mooncakes/` 已预热。本机一直有（2125 文件/24MB），runner 永远没有。且 `moon check`/`moon test` **只吃本地 registry 缓存**，`moon build` 连缓存都没有——所以「check 过、build 挂」不是两个问题 | `build_web.sh` 补前置：缺 `.mooncakes` 时先 `moon update`，失败时明说「runner 到 registry 不通」，不让 0.006 s 的解析错冒充构建错 | `_build/probe-nodeps.err` |
+| D44 | `moon test --target all` 三平台全红：`include/capi/cef_browser_capi.h: No such file or directory`（来自 `moonbit-community/proton` 的 C FFI）；`moon test --enable-coverage` 同因（默认 native） | 依赖图太长：`desktop/app/moon.pkg` 是全模块**唯一** import proton 的包，其 native 后端要 CEF；`--target all` 会连带编译它。所以本机四目标全绿、runner 全红，差的是一个 CEF，不是一行代码 | 新增 `scripts/ci_test_targets.sh`：基线四目标 check + js/wasm/wasm-gc 的 debug/release + **native 按包限定**（包列表由 `moon.pkg` 的 `supported_targets` 推导，排除 `desktop/app` 与 4 个 js-only 包） | 干净检出 8 段全过，js 257/257、其余 245/245，1m01s |
+| D45 | 包名写错时 `moon test` 只打 `Warning: package ... not found`，报 `Total tests: 0`，**退出码 0** | 判据缺失：把「没跑到」当成了「跑过了」——本项目最老的坑，这次在脚本自己身上出现 | `ci_test_targets.sh` 解析 `Total tests:` 并断言 >0、且不低于下限；0 条按失败处理 | 修脚本过程中实测踩到 |
+
+**逐目标基线（干净检出，无 CEF）**：
+
+| 命令 | 结果 |
+| --- | --- |
+| `moon check --target all` | ✓ 239 tasks（check 不编 C） |
+| `moon test --target js` | ✓ 257/257 |
+| `moon test --target wasm` / `wasm-gc` | ✓ 245/245 / 245/245 |
+| `moon test --target native` | ✗ CEF 头文件缺失 |
+| `moon test --target native -p core/engine` | ✓ 80/80（**按包限定即可绕开**） |
+
+**为什么不用「CI 只跑 js」这条更省事的路**：那会让 native 目标在 CI 上彻底消失，245 条用例变成 257→257 的假象。按包限定不缩用例——`desktop/app` 目前 **0 条用例**，排除它减的只是「能不能编」，不是「测了多少」。
+
+**诚实边界**：① `desktop/app` 的 native 编译在 runner 上仍不被覆盖（需要 CEF 头文件），只由本地 G4 与 G11 的桌面产物覆盖；② `moon update` 需要访问 `https://mooncakes.io`，本轮验证时该站出现过 133 s 超时，冷缓存 + 真联网只在本轮早前成功过一次（13.5 s），断网期间用拷入本机 `.mooncakes` 模拟已解析状态；③ 本轮没看到远端变绿，修复效果要等推送后的新 run。
 
 ## 7. 规范漂移迁移说明
 

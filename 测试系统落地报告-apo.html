@@ -744,6 +744,41 @@
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>「远端绿」不再是空白，而是<strong>已知的红</strong>——这比不知道强，但它仍然是红的。<strong>只到步骤级</strong>：为什么红没有结论，最多能说「CI 的 moon 比本地新约三周，且 check 过、test/build 挂」。<code>ci_status.sh</code> 依赖 GitHub 页面结构（上游改版就读不到，故留退出码 2）、只适用公共仓库；它不进门禁，所以它绿不绿不会阻断任何东西。本轮所有 245/245、93.1%、38/38 依旧只在本机成立——<strong>它们不是假话，但不能再被当 CI 结论引用</strong>。</div>
   </section>
+  <section>
+    <h2><span class="n">34</span>红在依赖图太长，不在代码不对（2026-12-15）</h2>
+    <p>上一轮把「远端是红的」变成了事实，这一轮要回答的是<strong>为什么红</strong>。日志正文仍读不到（<code>gh</code> 401、匿名 API 403、日志页对未登录 404，用户已选择不接管登录），于是换了一条更硬的路：<strong>在本机把 runner 重造一遍</strong>。本机有 WSL Ubuntu 24.04，按 CI 的同一条官方 install 脚本装到 <code>moon 0.1.20261207</code>（比本地新，正好也是 <code>latest</code> 的样子），再干净 clone 一份工作副本（无 <code>.mooncakes</code>、无 CEF）。凡是能在这种环境里重复出来的红，都不必等 CI 日志。</p>
+    <p>结果推翻了最像的两条假设：<strong>不是工具链版本差</strong>（新版上 check/test 与本地逐条一致），<strong>也不是断言在 runner 上失败</strong>（大部分目标根本没跑到）。真正的两条都是环境前提。</p>
+    <table>
+      <tr><th>根因</th><th>现象（原文）</th><th>为什么本机看不到</th></tr>
+      <tr><td><b>A. 干净检出没有依赖缓存</b></td><td><code>moon build</code> 在 <b>0.004–0.006 秒</b>内失败：<code>Failed to resolve the module dependency graph</code>，四条依赖全部 <code>module was not found in the registry</code></td><td>本机有 <code>.mooncakes/</code>（2125 文件 / 24MB）和 registry 缓存，<code>moon build</code> 从不缺依赖。关键分辨：<code>moon check</code>/<code>moon test</code> 只吃本地 registry 缓存，<b>只有 <code>moon update</code> 会真的下载</b>——所以「check 过、build 挂」不是两个问题，是同一个前提缺失</td></tr>
+      <tr><td><b>B. 依赖图里挂着桌面壳</b></td><td><code>moon test --target native</code> 失败于 <code>include/capi/cef_browser_capi.h: No such file or directory</code>（来自 <code>moonbit-community/proton</code> 的 C FFI）</td><td><code>desktop/app/moon.pkg</code> 是全模块<b>唯一</b> import proton 的包，其 native 后端要 CEF；<code>--target all</code> 会连带编译它。CEF 只在本机（打过桌面包）存在。逐目标实测：<code>check --target all</code> ✓ 239 tasks、<code>js</code> ✓ 257/257、<code>wasm</code>/<code>wasm-gc</code> ✓ 245/245，只有 <code>native</code> 卡在这里</td></tr>
+    </table>
+    <table>
+      <tr><th>命令（干净检出，无 CEF）</th><th>结果</th></tr>
+      <tr><td><code>moon check --target all</code></td><td>✓ 239 tasks（check 不编 C，不需要 CEF）</td></tr>
+      <tr><td><code>moon test --target js</code></td><td>✓ 257/257</td></tr>
+      <tr><td><code>moon test --target wasm</code> / <code>wasm-gc</code></td><td>✓ 245/245 / 245/245</td></tr>
+      <tr><td><code>moon test --target native</code></td><td>✗ CEF 头文件缺失</td></tr>
+      <tr><td><code>moon test --target native -p core/engine</code></td><td>✓ 80/80 —— <b>按包限定就能绕开</b></td></tr>
+    </table>
+    <p>还测到两个决定性细节：① 只有 5 个包声明了 <code>supported_targets</code>（<code>cmd/main</code>、<code>shell/app</code>、<code>shell/js</code>、<code>shell/ui</code> 是 js-only，<code>desktop/app</code> 是 native-only）；② <code>-p</code> 里带上 js-only 包<b>不是「跳过」而是整条命令失败</b>（<code>Selected package(s) do not support target backend 'native'</code>）。所以白名单必须由声明推导，手写清单必然随加包而红。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>不追日志，先重造环境</td><td>WSL 装同版本工具链 + 干净 clone 复现</td><td>日志只是证据的一种；能本地重放的红，比日志正文更可复核</td></tr>
+      <tr><td>不换成「CI 只跑 js」</td><td>native 按包限定，用例数保持 245</td><td>只跑 js 会让 native 目标在 CI 上彻底消失；按包限定不缩用例（<code>desktop/app</code> 目前 0 条用例）</td></tr>
+      <tr><td>包规则只写一处</td><td><code>ci_test_targets.sh --print-native-pkgs</code> 供 coverage job 复用</td><td>两处各写一份，迟早分叉成「脚本排除了、workflow 忘了」</td></tr>
+      <tr><td>断言「真的跑了」</td><td>解析 <code>Total tests:</code> 并断言 &gt;0、且不低于下限</td><td>实测：包名写错时 moon 只打 Warning、报 <code>Total tests: 0</code>、<b>退出码 0</b>——假绿的原形</td></tr>
+      <tr><td>build 前置写明是 registry</td><td>缺 <code>.mooncakes</code> 时先 <code>moon update</code>，失败直说「到 registry 不通」</td><td>让「构建挂了」与「runner 拉不到依赖」长得不一样，否则归因又回到猜</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据：</b>干净检出（无 <code>.mooncakes</code>、无 CEF）上跑 <code>bash scripts/ci_test_targets.sh</code>，8 段全过、<b>用例数与本地完全一致</b>（js 257/257，wasm / wasm-gc / native debug / native release 各 245/245），耗时 1m01s；<code>build_web.sh</code> 产出 <code>dist/main.js</code> 1549567 bytes 且 <code>check_pages_bundle.sh</code> 通过；<code>--print-native-pkgs</code> 导出 12 个包，并显式列出被排除的 5 个（4 个 js-only + <code>desktop/app</code>）。本机门禁 G1–G11 同步复跑全绿。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D43</td><td>干净检出上 <code>moon build</code> 6 毫秒失败；对应 <code>pages-deploy</code> 与 <code>ui_gate</code> 三个 build 步骤从 run 1 起全红</td><td>隐含前提：<code>build_web.sh</code> 假设 <code>.mooncakes/</code> 已预热（本机一直有，runner 永远没有）</td><td><code>build_web.sh</code> 补 <code>moon update</code> 前置（缺依赖时），失败直指 registry 可达性</td></tr>
+      <tr><td>D44</td><td><code>moon test --target all</code> 三平台全红：<code>cef_browser_capi.h</code> 缺失；<code>--enable-coverage</code> 同因</td><td>依赖图太长：唯一 import proton 的 <code>desktop/app</code> 把 CEF 拖进整模块 native 编译</td><td>新增 <code>ci_test_targets.sh</code>，native 按 <code>supported_targets</code> 推导包列表；workflow 改为调用它</td></tr>
+      <tr><td>D45</td><td>包名写错时 moon 只 Warning、<code>Total tests: 0</code>、退出码 0</td><td>判据缺失：把「没跑到」当成「跑过了」</td><td>脚本解析并断言 <code>Total tests:</code>，0 条按失败处理</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>「为什么红」从嫌疑变成了结论——<b>本机全绿是因为这台机器有 <code>.mooncakes</code> 和 CEF，不是因为 CI 上那份代码更好</b>。仍未覆盖的是 <code>desktop/app</code> 的 native 编译（要 CEF 头文件，runner 上没有），它只由本地 G4 与 G11 的桌面产物覆盖，CI 不假装覆盖它——顺带查清该包目前 <b>0 条用例</b>，所以排除它减的只是「能不能编」，不是「测了多少」。另外 <code>moon update</code> 需要访问 <code>https://mooncakes.io</code>，本轮验证时该站出现过 133 秒超时，冷缓存 + 真联网只在本轮早前成功过一次（13.5 秒），断网期间用拷入本机 <code>.mooncakes</code> 模拟已解析状态——<b>不把网络可达当成已验证</b>。最后，本轮<b>没有</b>看到远端变绿：修复效果以推送后的新 run 为准，<code>ci_status.sh --require-green</code> 的结果另行回写。</div>
+  </section>
   </section>
 </section>
 </main>

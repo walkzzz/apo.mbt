@@ -247,7 +247,32 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **诚实边界**：① 本轮只到**步骤级**——失败原因文本仍未读到，因为日志正文（`/commit/<sha>/checks/<job>/logs/<n>`）对未登录用户 404，这一步需要 `gh auth login`，已请求用户接管而用户选择跳过；② 因此「为什么红」目前只有**嫌疑**没有结论：CI 用 `setup-moonbit@latest`（比本地 `0.1.20261126` 新约三周），`moon check` 能过而 `moon test`/`moon build` 挂，版本差是头号嫌疑但未验证；③ `ci_status.sh` 依赖 GitHub 页面结构（`react-app.embeddedData` 与 `<check-step>`），上游改版会让它读不到——所以它把「读不到」单独做成退出码 2，而不是降级成绿或红；④ 它靠公开页面，**只适用于公共仓库**，私有仓库上必然退出码 2。
 
-- [ ] T048 把远端为什么红定位到根因并修掉（下一轮）：现有证据只到步骤名（`moon test (four targets)` / `moon test --enable-coverage` / `build web bundle`），原因文本要 `gh auth login` 之后用 `gh run view --log-failed` 取。三条待分辨的假设：① **工具链版本差**——CI 装 `latest`、本地 `0.1.20261126`，若新版对某处 codegen 更严格，`moon check` 仍会过而 `moon test` 挂（最可能，且可用「本地临时装 latest 复现」验证，不必动现有工具链）；② **测试运行期差异**——同一份断言在 runner 上是真的失败（如随机序列、浮点、超时），那就不是环境问题而是产品问题；③ **`build_web.sh` 的隐含前提**——它假设 `.mooncakes/` 已预热（本地一直在），CI 上若依赖未就绪，`moon build` 会红，修法是在脚本里补 `moon update` 或显式声明前置。修完必须让 `bash scripts/ci_status.sh --require-green` 真绿，否则「远端绿」这句话还是不成立。
+- [x] T048 把远端为什么红定位到根因并修掉（第三十轮完成）：三条假设里 **① 工具链版本差 被排除**，**③ `build_web.sh` 的隐含前提 命中**，**② 测试运行期差异 部分命中但性质不同**——不是同一份断言在跑，是**大部分断言根本没跑**。结论：两个根因，都与代码无关。
+
+  **怎么在没有日志正文的情况下定位**：`gh` 仍 401、匿名 API 403、日志正文 404（用户已选择不接管登录），于是改用**本机复现**——本机有 WSL Ubuntu 24.04，在里面按 CI 的方式装同一条 install 脚本（`curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash`）拿到 **moon 0.1.20261207 / moonc 1.0.0-rc2+ca74ebe6d**（比本地 `0.1.20261126 / rc1` 新，正好也是「latest」的样子），再 `git clone` 本地工作副本得到**干净检出**（无 `.mooncakes`）。凡是在这个干净检出上能重复出来的红，就不必等 CI 日志。
+
+  **根因 A：干净检出没有 registry 缓存，`moon build` 0.006 秒就失败。**
+  - 现象（原文）：`Failed to calculate build plan / Failed to resolve the module dependency graph / Failed to resolve registry dependency cc06b/mooncry ... module was not found in the registry`（四条依赖全报），耗时 **0.004–0.006 s**。
+  - 为什么本机看不到：本机有 `.mooncakes`（2125 文件/24MB）且 `~/.moon/registry` 有缓存，`moon build` 从不缺依赖。
+  - 关键分辨：`moon check` / `moon test` **只吃本地 registry 缓存**，冷缓存下同样 0.004 s 失败；只有 `moon update` 会真的去下载。所以「CI 里 check 过、build 挂」不是两个问题，是同一个前提缺失。
+  - 命中范围：`pages-deploy` 的 step 4、`ui_gate` 两个 job 的 build 步骤（都走 `build_web.sh`，而它当时直接 `moon build`）。
+
+  **根因 B：`moon test --target all` 会编译 desktop/app，而它的 native 后端要 CEF。**
+  - 现象（原文）：`include/capi/cef_browser_capi.h: No such file or directory`（来自 `moonbit-community/proton` 的 C FFI，`desktop/app/moon.pkg` 是全模块**唯一** import proton 的包）。
+  - 逐目标实测（干净检出，无 CEF）：`check --target all` ✓ 239 tasks；`test --target js` ✓ 257/257；`--target wasm` ✓ 245/245；`--target wasm-gc` ✓ 245/245；`--target native` ✗ CEF 头文件。
+  - 所以「同一份代码本机全绿、三平台全红」不是版本差、不是断言差异，是**依赖图里挂着一个只有本机装了 CEF 才能编的包**。`moon test --enable-coverage` 同样是默认 native，因为同一原因红。
+  - 还测到两个决定性细节：① `moon test --target native -p core/engine` → 80/80（**按包限定就能绕开**）；② 只有 5 个包声明了 `supported_targets`（4 个 js-only、`desktop/app` 是 native-only），**且 `-p` 里带上 js-only 包不是「跳过」而是整条命令失败**（`Selected package(s) do not support target backend 'native'`）——所以白名单必须由声明推导，不能手写。
+
+  **修法**（都落在脚本里，workflow 只调用，避免两份真值源）：
+  - 新增 `scripts/ci_test_targets.sh`：四目标 `check --deny-warn` + js/wasm/wasm-gc 的 debug 与 release + native 按包限定（排除 `desktop/app` 与 js-only 包）的 debug 与 release；`--all-targets` 给有 CEF 的本机；`--print-native-pkgs` 导出同一份包列表给覆盖率 job 复用。**假绿防御**：解析 `Total tests:` 并断言 >0 且 ≥ 下限，因为包名写错时 moon 只打 Warning、报 `Total tests: 0`、**退出码 0**——这一条是实测踩到的。
+  - `scripts/build_web.sh` 补前置：缺 `.mooncakes` 时先 `moon update`，失败时明确说「runner 到 registry 不通」而不是让 0.006 s 的解析错冒充构建错。
+  - `stable_check.yml`：`moon test --target all` 与 `--target all --release` 换成 `bash scripts/ci_test_targets.sh`；覆盖率采集改成 `moon test --enable-coverage -p $(bash scripts/ci_test_targets.sh --print-native-pkgs)`。
+
+  **取证**（`_build/ci-repro-t048*.log`）：干净检出（无 `.mooncakes`、无 CEF）上完整跑 `ci_test_targets.sh` → 8 段全过、**用例数与本地完全一致**（js 257/257，wasm / wasm-gc / native debug / native release 各 245/245），1m01s；`build_web.sh` 产出 `dist/main.js` 1549567 bytes 且 `check_pages_bundle.sh` 通过；`--print-native-pkgs` 导出 12 个包、显式列出被排除的 5 个（`cmd/main / shell/app / shell/js / shell/ui` js-only，`desktop/app` CEF）。
+
+  **诚实边界**：① `desktop/app` 的 native 编译在 runner 上**仍然不被覆盖**（要 CEF 头文件），它只由本地 G4 与 G11 的桌面产物覆盖，CI 不假装覆盖——顺带查清该包目前 **0 条用例**，所以排除它不减用例数，只减「能不能编」；② `moon update` 需要访问 `https://mooncakes.io`，本轮验证时 WSL 到该站出现过 133 s 超时（`unable to access .../git/index/`），故「冷 registry 缓存 + 真联网」这一段只在本轮早前成功过一次（13.5 s），断网时用「拷入本机 `.mooncakes`」模拟已解析状态，未把网络可达当成已验证；③ 本轮**尚未**看到远端变绿——修复要等推送后的新 run，`ci_status.sh --require-green` 的结果另记。
+
+- [ ] T049 让 native 测试不再被桌面壳拖住（下一轮候选）：`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，于是任何「整模块 native 编译」都要 CEF。三个方向：① 保持现状（CI 按包限定，本地 G4 有 CEF 跑全量）；② 把 `desktop/app` 从模块的默认编译面里摘出去（拆子模块/独立 moon.mod），代价是 `desktop-dist` 打包链路要跟着改；③ 给 CI 装 CEF（体积与许可成本高）。取舍必须写进 `TESTING.md` 的「环境缺席表达式」一节，否则下一个人还会把「CI 没跑 native 全量」误读成「native 全绿」。
 
 ---
 

@@ -185,6 +185,9 @@ UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，�
 bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约（FR-027 / SC-009）
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
+bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native 按包限定
+bash scripts/ci_test_targets.sh --all-targets  # 本机有 CEF 时跑全模块四目标（含 desktop/app）
+bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（排除 desktop/app 与 js-only 包）
 ```
 
 **GUI 逐故事验收（T034 / T041 / T042）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，
@@ -280,10 +283,17 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   高风险那条（US-4）自 T043 起不再依赖模型：判定先于能力匹配，缺口下也先挂起问人，
   所以它不再随模型上下线而跳过。
 - **持久化按 app 隔离**：dev 与打包应用的 profile 是两份，互不干扰。
-- **远端 CI 从第 1 次运行起就是红的，这一条直到 T047 才被发现**：`pages-deploy`、`stable_check`、
-  `ui_gate` 三个 workflow 8/8、8/8、1/1 全是 failure；已定位到步骤——分发链与界面链都挂在
-  `build web bundle`（`scripts/build_web.sh`），`stable_check` 挂在 `moon test (four targets)` 与
-  `moon test --enable-coverage`，而 `moon check` 是过的，三个平台表现一致。**原因文本还没拿到**
-  （日志正文要登录），所以这只是「红在哪一步」，不是「为什么红」；本轮已补
-  `scripts/ci_status.sh` 让这件事随时可查（`bash scripts/ci_status.sh --steps`），修根因留在 T048。
-  换句话说：**本文件里的所有「全绿 / 245 通过 / 93.1%」都只在本机成立**，别当成 CI 结论引用。
+- **远端 CI 从第 1 次运行起就是红的，原因在 T048 查明：红在依赖图太长，不在代码不对**。三处失败有两个成因：
+  1. **干净检出没有依赖缓存**。`scripts/build_web.sh` 曾直接 `moon build`，而 `moon build` 不会自己解析依赖——
+     实测 0.004–0.006 秒就失败于 `Failed to resolve the module dependency graph`（四条依赖全 not found）。
+     本机有 `.mooncakes/` 与 registry 缓存所以从不缺依赖；runner 每次都是干净的。现在脚本在缺 `.mooncakes` 时先 `moon update`，
+     失败时会直说「到 registry 不通」而不是让 6 毫秒的解析错冒充构建错。
+  2. **`moon test --target all` 会编译桌面壳**。`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，
+     其 native 后端要编 C（`#include "include/capi/cef_browser_capi.h"`），CEF 只在本机存在。
+     干净 Ubuntu 上 `check --target all` ✓、`js` ✓ 257/257、`wasm`/`wasm-gc` ✓ 245/245，只有 `native` 挂在 CEF 上；
+     而 `moon test --target native -p core/engine` 是 80/80——**按包限定就能绕开**。现在 `scripts/ci_test_targets.sh`
+     从 `moon.pkg` 的 `supported_targets` 推导参测包，排除 `desktop/app` 与 4 个 js-only 包，用例数与本机一致（245/245）。
+  3. 于是「什么红」有了结论：**本机全绿是因为这台机器有 `.mooncakes` 和 CEF，不是因为 CI 上那份代码更好**。
+     仍未覆盖的是 `desktop/app` 的 native 编译（该包目前 0 条用例），它只由本地 G4 与 G11 的桌面产物覆盖。
+- **别把本机的 245/245 与 93.1% 当成 CI 结论引用**：它们只证明这台机器。远端状态请跑
+  `bash scripts/ci_status.sh --steps`；T048 的修法能否让 run 变绿，以推送后的新 run 为准。

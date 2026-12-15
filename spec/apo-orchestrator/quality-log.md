@@ -1044,6 +1044,54 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 2. `ci_status.sh` 依赖 GitHub 页面结构（`react-app.embeddedData`、`<check-step>`）；上游改版会读不到，所以它把「读不到」做成退出码 2 而不是降级。
 3. 只适用公共仓库；私有仓库上必然退出码 2。
 4. 本轮的 245/245 与 93.1% 全部来自本机——它们没有因为远端红而变成假话，但也**不能**再被引用为「CI 通过」。
+
+### 2026-12-15（第三十轮）— 「红在依赖图太长，不在代码不对」
+
+| 分量 | 值 | 说明 |
+| --- | --- | --- |
+| 测试总数 | 257（js）/ 245（其余三目标） | 不变 |
+| 通过率 p | 100%（本机 + 干净 Ubuntu 检出） | 干净检出上 8 段全过，1m01s |
+| 覆盖率 cΔ | 93.1% | 持平（本轮未动产品代码） |
+| 需求对齐 | 38/38 闭环（本机） | 与上轮同 |
+| 缺陷密度 d | 观测缺陷 2（D43 / D44） | 均为**环境前提缺失**，非产品逻辑错 |
+| 逃逸率 e | 0（按内环口径） | — |
+| 远端 CI | 修法已落地，**等下一次 run 复核** | 本轮不改「远端红」这个事实，只改它的成因 |
+
+**本轮判断**：上一轮把「远端是红的」变成事实，这一轮要回答「为什么红」。日志正文仍然读不到（`gh` 401 / 匿名 403 / 日志页 404，用户已选择不接管登录），于是换了一条更硬的路：**在本机把 runner 重造一遍**。本机有 WSL Ubuntu 24.04，按 CI 的同一条 install 脚本装到 `moon 0.1.20261207`（比本地新，正好也是 `latest` 的样子），再干净 clone 一份工作副本（无 `.mooncakes`、无 CEF）。凡是在这个环境里能重复出来的红，都不需要 CI 日志。
+
+结果推翻了两条最像的假设：**不是工具链版本差**（新版上 `check`/`test` 与本地结果逐条一致），**也不是断言在 runner 上失败**（大部分目标根本没跑到）。真正的两条是环境前提：① 干净检出没有 registry 缓存，`moon build` **0.006 秒**就失败于依赖解析；② `moon test --target all` 会编译 `desktop/app`，而它的 native 后端要 CEF 头文件——这一步在 runner 上必然失败，与代码无关。
+
+| 决策 | 做法 | 理由 |
+| --- | --- | --- |
+| 不追日志，先重造环境 | 用 WSL 装同版本工具链 + 干净 clone 复现 | 日志只是证据的一种；能本地重放的红，比日志正文更可复核 |
+| 不用 `--target all` 换「少测一点」 | 按包限定 native，用例数保持 245 | 「CI 只跑 js」会让覆盖缩水；按包限定不缩用例（`desktop/app` 是 0 条用例） |
+| 包白名单由声明推导 | 读 `moon.pkg` 的 `supported_targets`，不手写清单 | `-p` 带上 js-only 包是**整条命令失败**而非跳过，手写清单必然随加包而红 |
+| 包规则只写一处 | `ci_test_targets.sh --print-native-pkgs` 供 workflow 复用 | 两处各写一份，迟早分叉成「脚本排除了、workflow 忘了」 |
+| 断言「真的跑了」 | 解析 `Total tests:` 并断言 >0 与 ≥ 下限 | 实测：包名写错时 moon 只打 Warning、报 `Total tests: 0`、**退出码 0**——这就是假绿的原形 |
+| build 前置写明是 registry | 缺 `.mooncakes` 时先 `moon update`，失败直说「到 registry 不通」 | 让「构建挂了」与「runner 拉不到依赖」长得不一样，否则归因又回到猜 |
+
+| 动作 | 结果 | 证据 |
+| --- | --- | --- |
+| 复现根因 A | 干净检出 `moon build` 0.004–0.006 s 失败：`Failed to resolve the module dependency graph`，四条依赖均 not found | `_build/probe-nodeps.err` |
+| 分辨 check 与 build | `moon check` 冷缓存下同样 0.004 s 失败；只有 `moon update` 会下载 | 冷 registry 缓存实验（本轮） |
+| 复现根因 B | `moon test --target native` → `cef_browser_capi.h: No such file or directory`；`-p core/engine` → 80/80 | WSL 实测（本轮） |
+| 逐目标基线 | 干净检出：check all ✓239 / js ✓257 / wasm ✓245 / wasm-gc ✓245 / native ✗ | WSL 实测（本轮） |
+| 修法验证 | `ci_test_targets.sh` 干净检出跑完 8 段全过，用例数与本地一致，1m01s | `_build/ci-repro-t048.log` |
+| 打包验证 | `build_web.sh` → `dist/main.js` 1549567 bytes，`check_pages_bundle.sh` 通过 | WSL 实测（本轮） |
+| 假绿防御验证 | 包名错时 `Total tests: 0` 被判失败（否则会静默通过） | 修脚本过程中实测踩到并加断言 |
+| 本机门禁 | G1–G11 全绿（脚本改动不影响门禁判定） | `_build/gate-t048-fast.log` / `_build/gate-t048-ui.log` |
+
+| 缺陷 | 现象 | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D43 | 干净检出上 `moon build` 0.006 秒失败，三个 workflow 的 build 步骤从 run 1 起全红 | `build_web.sh` 假设 `.mooncakes/` 已预热——本机一直有，runner 永远没有；而 `moon check`/`test` 吃本地缓存，`build` 不吃 | `build_web.sh` 补 `moon update` 前置（缺依赖时），失败直指 registry 可达性 |
+| D44 | `moon test --target all` 在三个平台全红，报 `cef_browser_capi.h` 缺失 | 依赖图里挂着 `desktop/app`（唯一 import proton 的包），其 native 后端要 CEF；`--target all` 会连带编译它 | 新增 `ci_test_targets.sh`：native 按 `supported_targets` 推导包列表，排除 desktop 与 js-only 包，用例数不缩水 |
+
+**诚实边界**：
+
+1. `desktop/app` 的 native 编译在 runner 上**仍不被覆盖**（需要 CEF 头文件）。它只由本地 G4（有 CEF）与 G11 的桌面产物覆盖。顺带查清：该包目前 **0 条用例**，所以「少测」只发生在「能不能编」，不在「测了多少」。
+2. `moon update` 需要访问 `https://mooncakes.io`。本轮验证时该站出现过 133 s 超时（`unable to access .../git/index/`），因此「冷 registry + 真联网」这一段只在本轮早前成功过一次（13.5 s）；断网期间用「拷入本机 `.mooncakes`」模拟已解析状态。**不把网络可达当成已验证**。
+3. 本轮**没有**看到远端变绿。修复能否让 run 变绿，要等推送后的新 run；`ci_status.sh --require-green` 的结果另行回写。
+4. 三条 workflow 的失败面里，`stable_check` 的 `format diff` / `moon info` 步骤此前是 success，本轮未动它们，也没有在干净检出上重跑（它们依赖 `moon fmt` 与本地工具链版本一致，属已知风险）。
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。
