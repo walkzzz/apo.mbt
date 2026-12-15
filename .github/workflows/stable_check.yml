@@ -57,21 +57,28 @@ jobs:
         run: |
           # 为什么不用一句 `bash scripts/ci_test_targets.sh`：
           # #15/#16 的 macOS job 只留下 "Process completed with exit code 1"，
-          # 脚本自己的 ::error:: 一句都没出来——说明它在报错误之前就退了（或那次
-          # 退出根本不经过我们有注解的路径）。日志正文对未登录 404，annotation 可读，
-          # 所以这里用 `bash -x` 留 trace，失败时把 trace 尾部原样打成 ::error::。
-          # 这是"让系统自己说清楚"的最后一段，而不是继续猜 macOS 缺什么。
+          # 脚本自己的 ::error:: 一句都没出来——说明它在报错误之前就退了。
+          # 日志正文对未登录 404，annotation 可读，所以让 trace 自己成为公开证据。
+          #
+          # #19 的 trace 已经把范围缩到「第一次 js 测试（257/257 全过）之后、
+          # 第二次测试之前」就终止，且未触发脚本内的 ERR trap。所以这里再加三条：
+          # 日志行数（判断是否被截断）、错误关键字（直接命中病因）、末 20 行。
           set +e
           bash -x scripts/ci_test_targets.sh > ci-test.log 2>&1
           rc=$?
           if [ "$rc" -ne 0 ]; then
-            echo "::error::ci_test_targets.sh 退出码 $rc（下面 10 行是 bash -x trace 尾部）"
-            tail -10 ci-test.log | while IFS= read -r line; do
+            printf '::error::ci_test_targets.sh 退出码 %s；日志 %s 行；bash %s\n' \
+              "$rc" "$(wc -l < ci-test.log | tr -d ' ')" "${BASH_VERSION}"
+            grep -inE 'command not found|unbound variable|syntax error|No such file|Permission denied|未捕获|✗|cano' ci-test.log \
+              | head -6 | while IFS= read -r line; do
+                  printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
+                done
+            tail -n 20 ci-test.log | while IFS= read -r line; do
               printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
             done
             exit "$rc"
           fi
-          tail -12 ci-test.log
+          tail -n 12 ci-test.log
 
   escape-watch:
     name: escape-rate (outer loop)

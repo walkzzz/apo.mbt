@@ -34,7 +34,14 @@
 #
 # 远端可读性：Actions 日志正文对未登录 404，但 `::error::` annotation 与 step summary
 # 是公开的。所以失败时把 moon 输出的尾巴写进这两处，版本信息写成 `::notice::`。
-set -euo pipefail
+#
+# 为什么**不用 `set -e`**（T050）：macOS 的 job 在第一次 js 测试（257/257 全过）之后
+# 静默退出——rc=1，但脚本自己的 ::error:: 一句没出，连 ERR trap 也没触发。也就是说
+# 退出来自 `set -e` 的隐式行为，而不是我们的判定。这个脚本本来每一步都在显式判定
+# （检查返回码、解析用例数、断言下限），`set -e` 只会在这之外再插一刀，且那一刀
+# 在不同 bash 版本上落点不同。所以这里只保留 `-u`（防拼写错变量）与 pipefail
+# （让管道里的失败不被末尾命令掩盖），退出与否一律由脚本自己决定。
+set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
 MODE="${1:-auto}"
@@ -92,7 +99,8 @@ fail() {  # fail <标题> <正文>
 }
 
 # 兜底：未经过 fail() 的失败也要留下位置与命令行，否则远端只剩一句通用退出码。
-# `if ! cmd` 这类条件上下文不触发 ERR，所以它只在真正逃出来的失败上生效。
+# 注意：不用 `set -e` 之后 ERR trap 不再由隐式退出触发，它只在显式 `||` 之外真正
+# 逃出来的失败上生效——留着是保险，不作为判定依据。
 on_uncaught_error() {
   local rc=$?
   local where="rc=$rc 行=$LINENO 命令=$BASH_COMMAND"
@@ -107,17 +115,24 @@ trap on_uncaught_error ERR
 run_tests() {
   local floor="$1"
   shift
-  local out total failed
-  if ! out=$(moon test "$@" 2>&1); then
+  local out total failed rc=0
+  out=$(moon test "$@" 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
     echo "$out" | tail -30
-    fail "失败：moon test $*（退出码非 0）" "$out"
+    fail "失败：moon test $*（退出码 $rc）" "$out"
   fi
   total=$(echo "$out" | grep -oE 'Total tests: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
   failed=$(echo "$out" | grep -oE 'failed: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
-  if [ -z "${total:-}" ]; then
-    echo "$out" | tail -20
-    fail "失败：moon test $*（没有 Total tests 输出）" "$out"
-  fi
+  # 解析结果必须是纯数字：否则 `[ -le ]` 会报错并被当成假，等于静默放过。
+  case "${total:-}" in
+    '' | *[!0-9]*)
+      echo "$out" | tail -20
+      fail "失败：moon test $*（没有解析出 Total tests）" "$out"
+      ;;
+  esac
+  case "${failed:-0}" in
+    '' | *[!0-9]*) failed=0 ;;
+  esac
   if [ "$total" -le 0 ]; then
     echo "$out" | grep -iE 'warning|not found' | head -5 || true
     fail "失败：moon test $*（0 条用例，等于没跑到）" "$out"
@@ -126,7 +141,7 @@ run_tests() {
     echo "$out" | grep -iE 'warning' | head -5 || true
     fail "失败：moon test $*（只跑 $total 条，低于下限 $floor）" "$out"
   fi
-  if [ "${failed:-0}" -gt 0 ]; then
+  if [ "$failed" -gt 0 ]; then
     echo "$out" | grep -E '^\[.*failed|FAILED' | head -10 || true
     fail "失败：moon test $*（$failed 条用例失败）" "$out"
   fi
@@ -242,3 +257,5 @@ echo "  ② 即使按包排除 desktop/app，native 目标仍会执行 proton �
 echo "  两者都属于桌面壳。native 的全量覆盖由本机 G4 负责（bash scripts/quality_gate.sh），"
 echo "  需要在这里跑就加 --local-native（要求 gtk/x11 与 CEF）。"
 echo "- 所以本命令的绿含义是「CI 能判定的都成立」，不是「四目标全绿」。"
+# 显式收尾：不用 set -e 之后，退出码由这里决定，而不是「最后一条命令碰巧成功」。
+exit 0
