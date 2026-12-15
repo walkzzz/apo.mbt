@@ -333,7 +333,7 @@ function Skip-Story {
 }
 
 function Show-Results {
-  param($Results, [int]$Width = 8, [string]$Kind = '场景')
+  param($Results, [int]$Width = 8, [string]$Kind = '场景', [string]$Mode = 'All')
   $pass = @($Results | Where-Object { $_.Passed }).Count
   $skip = @($Results | Where-Object { $_.Skipped }).Count
   $fail = @($Results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count
@@ -347,6 +347,58 @@ function Show-Results {
   $line = "通过 $pass / $($Results.Count)"
   if ($skip -gt 0) { $line += "（跳过 $skip，失败 $fail）" }
   Write-Host $line
+  Write-GateLedger -Mode $Mode -Pass $pass -Skip $skip -Fail $fail -Total $Results.Count
+}
+
+function Write-GateLedger {
+  param([string]$Mode, [int]$Pass, [int]$Skip, [int]$Fail, [int]$Total)
+  # 「连续多轮 16/16」是摘白名单的条件。条件是数字，就不该靠人记：
+  # 每次跑完追加一行，再数尾部连续几轮「零失败且零跳过」。
+  $root = Split-Path -Parent $PSScriptRoot
+  $dir = Join-Path $root '_build'
+  New-Item -ItemType Directory -Force -Path $dir > $null
+  $file = Join-Path $dir 'ui-gate-ledger.jsonl'
+  # via 区分「门禁里跑的」与「人手动跑的」：摘白看的是前者——门禁每次都会跑，才算常态证据。
+  $via = if ($env:APO_UI_VIA) { $env:APO_UI_VIA } else { 'manual' }
+  # 记提交号：摘白条件是「连续 3 个提交上，门禁每次跑都全绿」。
+  # 只数次数的话，同一天连跑三次就能凑满——那不是常态证据。
+  $commit = 'unknown'
+  try { $commit = (git -C $root rev-parse --short HEAD 2>$null) } catch { }
+  if (-not $commit) { $commit = 'unknown' }
+  $entry = [pscustomobject]@{
+    ts    = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+    mode  = $Mode
+    via   = $via
+    commit = $commit
+    total = $Total
+    pass  = $Pass
+    skip  = $Skip
+    fail  = $Fail
+    llm   = $script:LlmUp
+  }
+  Add-Content -LiteralPath $file -Value ($entry | ConvertTo-Json -Compress) -Encoding utf8
+  $all = @(Get-Content -LiteralPath $file -Encoding utf8 | Where-Object { $_.Trim() } | ForEach-Object {
+      try { $_ | ConvertFrom-Json } catch { $null }
+    } | Where-Object { $_ -ne $null })
+  # 只数 via=gate 的尾部连续「零失败 / 零跳过」记录：手动单跑再多，也不等于门禁每次都会跑。
+  # 尾部连续、且「每个提交只算一次」：同一提交重跑不加分。
+  $streak = 0
+  $seen = @{}
+  for ($i = $all.Count - 1; $i -ge 0; $i--) {
+    $e = $all[$i]
+    # 手动记录既不计数也不打断：它不是门禁的执行，不该占位，也不该把前面的连续链切断。
+    if ($e.via -ne 'gate') { continue }
+    $green = ($e.fail -eq 0) -and ($e.skip -eq 0) -and ($e.pass -eq $e.total)
+    if (-not $green) { break }
+    $key = if ($e.commit) { $e.commit } else { 'unknown' }
+    if ($seen.ContainsKey($key)) { continue }
+    $seen[$key] = $true
+    $streak++
+  }
+  $target = 3
+  $stage = if ($streak -ge $target) { '已达到摘白条件，可移除 FR-027 / SC-009 白名单' } else { "摘白需连续 $target 轮门禁全绿" }
+  Write-Host "连续 $streak 轮门禁全绿（$stage）"
+  Write-Host "台账：_build\ui-gate-ledger.jsonl（本次第 $($all.Count) 条）"
 }
 
 # ---- 模式分派（必须放在全部函数定义之后：-Bootstrap 里要用 Get-Page）----
@@ -617,7 +669,7 @@ if ($Edge) {
   if (-not $text) { $text = Get-Text }
   $results += Assert-Story 'Edge-13' '心跳超时计入离线' @('re:在线 [2-9]｜离线 [1-9]', '心跳阈值 4s') $text
 
-  Show-Results -Results $results -Width 8 -Kind '场景'
+  Show-Results -Results $results -Width 8 -Kind '场景' -Mode 'Edge'
   if (@($results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count -eq 0) { exit 0 }
   exit 3
 }
@@ -827,6 +879,6 @@ Start-Sleep -Seconds 8
 $t10 = Wait-Text -Pattern '已从持久层恢复' -Seconds 40
 $results += Assert-Story 'US-6' '刷新后恢复' @('已从持久层恢复', '注册表') $t10
 
-Show-Results -Results $results -Width 6 -Kind '故事'
+Show-Results -Results $results -Width 6 -Kind '故事' -Mode 'All'
 if (@($results | Where-Object { -not $_.Passed -and -not $_.Skipped }).Count -eq 0) { exit 0 }
 exit 3

@@ -210,6 +210,12 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   `quality_gate.sh` 十道全绿（G10 默认关闭时如实打印「未启用」）；用例数不变 242/254、覆盖率 93.0%。**诚实边界**：G10 默认仍不阻断（要本机浏览器 + python + 本地模型，CI 上没有这些），FR-027 / SC-009 继续留在 `trace_matrix.sh` 白名单，摘白条件是「G10 无人值守下连续多轮 16/16」；`-Bootstrap` 只认 Edge（不认 Chrome/Chromium），端口写死 8790/9240；忘了 `-Teardown` 会留进程（pid 文件里写着是谁起的）；16/16 只在本地模型热着时成立，模型离线时那 5 条是「跳过」而不是「通过」。
 
+- [x] T042 把 G10 从「默认不跑」改成「能做就跑」，并把摘白条件做成可读的数字：上一轮的门禁是 `UI_GATE=1` 才跑，于是「连续多轮 16/16」这条摘白条件永远凑不出来——默认不跑的东西，不可能证明自己每次都会被跑。这轮改三件事：① `quality_gate.sh` 的 G10 改三态——`UI_GATE=0` 显式关闭、`UI_GATE=1` 强制尝试、**默认 auto**（`dist/` 在、有 `pwsh`、静态服务已在 8790 或本机有 python 可自启、调试端口已在 9240 或本机有 Edge，四条齐就跑），缺哪条就打印缺哪条，模型不在线时先声明「依赖语义解析的断言会记跳过」；② `ui_story_check.ps1` 新增台账 `_build/ui-gate-ledger.jsonl`，每次跑完追加一条 `{ts, mode, via, commit, total, pass, skip, fail, llm}`；③ 连续轮次只数「`via=gate` 且零失败零跳过」的尾部记录，**且每个提交只算一次**——`via` 由门禁注入 `APO_UI_VIA=gate`，人手单跑记 `manual`，同一提交连跑三次不加工。跑完打印「连续 N 轮门禁全绿（摘白需连续 3 轮）」。
+
+  第二十四轮取证：① 全量 `bash scripts/quality_gate.sh`（不设任何 UI 环境变量）→ G10 **自动执行**、`✓ 通过 16 / 16`、台账记 `{"via":"gate","commit":"72c5cec",…}`、打印「连续 1 轮门禁全绿（摘白需连续 3 轮）」；② 同一提交再跑一次 `--ui-only`（它同样是门禁发起的，`via=gate`）→ 仍是 16/16，但 streak **还是 1**——按提交去重生效，同一天连跑凑不出 3；③ 不经门禁、直接 `pwsh -File scripts\ui_story_check.ps1 -Bootstrap -All` → 台账记 `via=manual`，**不计数也不打断**已有链条（初版把它写成 `break`，会切断门禁的连续链，已修）；④ 台账 JSON 逐行可读，字段含 `llm:true`。
+
+  **诚实边界**：streak 是**提交维度**的计数，不是时间维度——它只证明「门禁跑过的这些提交上 G10 都全绿」，不证明「每天都会跑」；`UI_GATE=0` 能省下本机每轮的 ~4 分钟，但那一轮不计入 streak（关掉的东西不能算证据）；`auto` 判据只看「能不能跑」，不看「跑得稳不稳」，稳不稳由 streak 自己在多轮里体现。另：G10 自动跑让本机全量门禁从约 3–4 分钟变成约 8 分钟，这是为了让「每次都会被跑」成立而付的代价，写进 dev-workflow 与 README。
+
 ---
 
 ## 📊 Dependency Graph

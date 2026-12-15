@@ -42,9 +42,9 @@
 | G7 | 覆盖率采集 + 摘要 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
 | G8 | `scripts/trace_matrix.sh --enforce` | 需求—实现—用例三点对不上（missing / orphaned / untested） |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | spec 的 10 条 Edge 与真实用例不一一对应 |
-| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（`UI_GATE=1`） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警（环境缺席记「跳过」，不算通过） |
+| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警（环境缺席记「跳过」，不算通过） |
 
-一次全跑约 3–4 分钟；`release` 与覆盖率是大头。加 `UI_GATE=1` 再约 4 分钟（G10 自己起静态服务与无头 Edge，跑完自己收场；只跑这一道用 `--ui-only`）。
+一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 
 ## 3. 提交纪律
 

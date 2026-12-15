@@ -56,8 +56,11 @@ gate_ui() {
   #
   # 默认不跑：一次约 4 分钟，且需要本机有浏览器 + python + 本地模型。UI_GATE=1 启用。
   # 跑出红默认只告警——L4 的规矩是「先告警再阻断」，UI_GATE_ENFORCE=1 才让本轮失败。
-  if [ "${UI_GATE:-0}" != "1" ]; then
-    echo "  - 未启用（UI_GATE=1 启用；需要 python / Edge / 本地模型，详见 TESTING.md §5）"
+  # 三态：UI_GATE=0 显式关闭；UI_GATE=1 强制跑（跑不了要告警）；
+  # 默认 auto——环境齐就自己跑，缺什么就说清缺什么。
+  # 为什么默认改成 auto：摘白名单的条件是「每次都会被跑」，而「默认不跑」永远凑不出这个条件。
+  if [ "${UI_GATE:-auto}" = "0" ]; then
+    echo "  - 已显式关闭（UI_GATE=0）"
     return 0
   fi
   if [ ! -f dist/index.html ]; then
@@ -70,10 +73,30 @@ gate_ui() {
     echo "  - 跳过：本机没有 pwsh"
     return 0
   fi
+  # 环境自检：静态服务要么已在 8790 上，要么有 python 能自启；浏览器同理。
+  port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && { exec 3>&-; return 0; } || return 1; }
+  local have_http=0 have_br=0
+  if port_open "${UI_PORT:-8790}" || command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
+    have_http=1
+  fi
+  if port_open "${UI_DEBUG_PORT:-9240}"; then
+    have_br=1
+  elif command -v msedge >/dev/null 2>&1 \
+    || [ -e "/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" ] \
+    || [ -e "/c/Program Files/Microsoft/Edge/Application/msedge.exe" ]; then
+    have_br=1
+  fi
+  if [ "$have_http" = 0 ] || [ "$have_br" = 0 ]; then
+    echo "  - 跳过：环境不具备（静态服务自启能力=$have_http，浏览器=$have_br；UI_GATE=1 可强制尝试）"
+    return 0
+  fi
+  if ! port_open 11434; then
+    echo "  - 注意：本地模型未在线，依赖语义解析的断言将记为「跳过」（不算通过）"
+  fi
   local ui_url="http://localhost:${UI_PORT:-8790}/"
   local ui_rc=0
   set +e
-  "$pwsh_bin" -NoProfile -File scripts/ui_story_check.ps1 -Url "$ui_url" -Bootstrap -All \
+  APO_UI_VIA=gate "$pwsh_bin" -NoProfile -File scripts/ui_story_check.ps1 -Url "$ui_url" -Bootstrap -All \
     > _build/gate_ui.log 2>&1
   ui_rc=$?
   # 无论断言成功与否都要收场：否则自启的服务会留在后台，下一轮被「复用」成假环境。

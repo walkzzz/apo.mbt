@@ -162,7 +162,7 @@ bash scripts/quality_gate.sh
 | G7 | `scripts/` 覆盖率采集 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
 | G8 | `scripts/trace_matrix.sh --enforce` | missing / orphaned / untested 非零 |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
-| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（`UI_GATE=1`） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警 |
+| G10 | `scripts/ui_story_check.ps1 -Bootstrap -All`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；默认只告警 |
 
 其它可单独跑的脚本：
 
@@ -173,9 +173,10 @@ bash scripts/check_pages_bundle.sh         # 产物完整性（缺 IndexedDB / X
 bash scripts/escape_watch.sh               # 逃逸缺陷回写通道巡检
 bash scripts/ollama_probe.sh               # 本机模型三步体检（端点 / 模型 / 真实补全）
 bash scripts/quality_gate.sh --ui-only     # 只跑 G10 GUI 验收（约 4 分钟）
+UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，但不计入摘白 streak）
 ```
 
-**GUI 逐故事验收（T034 / T041）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，
+**GUI 逐故事验收（T034 / T041 / T042）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，
 `-Bootstrap` 会自己起缺的服务（静态服务 8790、无头 Edge 9240），跑完用 `-Teardown` 收场：
 
 ```powershell
@@ -187,7 +188,7 @@ pwsh -File scripts\ui_story_check.ps1 -Do "/task"       # 探索：提交一条�
 pwsh -File scripts\ui_story_check.ps1 -Edge             # 边界路径：超时上报 / 研讨升级 / 全员离线 / 重试跑完
 ```
 
-汇总分三档：`通过 16 / 16`、`通过 11 / 16（跳过 5，失败 0）`、或带 ✘ 的失败。
+全量门禁里 G10 **默认就会跑**（环境齐时；`UI_GATE=0` 跳过）。每次跑完会往 `_build/ui-gate-ledger.jsonl` 记一行，并打印「连续 N 轮门禁全绿（摘白需连续 3 轮）」——只有门禁发起的执行（`via=gate`）才计数，同一提交重跑不加工。\n\n汇总分三档：`通过 16 / 16`、`通过 11 / 16（跳过 5，失败 0）`、或带 ✘ 的失败。
 **跳过不是通过**：本地模型（`localhost:11434`）没起时，依赖语义解析的 US-1 / US-4 / US-7
 共 5 条断言记「跳过」，G10 也只告警「证据不完整」，不会把 11 条说成 16 条。
 
@@ -246,8 +247,8 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   `--disable-features=LocalNetworkAccessChecks`；不带开关直接启动不会卡死，但只走规则模式。
 - **分发类需求（FR-027 / SC-009）仍在白名单**：T041 已让 GUI 断言无人值守可跑
   （`-Bootstrap` 自起静态服务与无头 Edge、`-Teardown` 收场，G10 一条命令跑 16 条断言），
-  但 G10 需要本机浏览器 + python + 本地模型，CI 上没有，所以默认只告警、不进阻断路径；
-  摘白条件是「连续多轮无人值守 16/16」。`trace_matrix.sh` 里写明理由，不静默通过。
+  G10 在本机环境齐时默认就会跑，但 CI 上没有浏览器与本地模型，且跑红仍只告警、不进阻断路径；
+  摘白条件是「连续 3 个提交上门禁 G10 全绿」（`_build/ui-gate-ledger.jsonl` 可查，同提交不重复计）。`trace_matrix.sh` 里写明理由，不静默通过。
 - **上一轮未覆盖的 GUI 场景已被收进脚本**：心跳超时判离线、中断态 `/retry` 跑完、研讨冲突→升级，
   现在由 `?hb=` / `?demo=` 两个 URL 开关造场景、`ui_story_check.ps1 -Edge` 一次断言 13 条。
 - **「跳过」不等于「通过」**：本地模型（`localhost:11434`）没起时，依赖语义解析的

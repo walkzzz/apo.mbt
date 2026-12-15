@@ -106,7 +106,8 @@ bash scripts/quality_gate.sh
 
 脚本按「先快后慢」编排：`fmt` → `check native --deny-warn` → 四目标 check → `test all` → `test all --release` → `coverage analyze` → 三方对齐（G8/G9：FR/SC 锚点 + Edge 矩阵）→ GUI 验收（G10，按需）。任一环失败即停（fail-fast），符合内联反馈延迟定律（L1：越早发现越便宜）。
 
-**G10 GUI 验收门禁（T041）**：`UI_GATE=1 bash scripts/quality_gate.sh` 启用，`--ui-only` 只跑这一道（改 UI 断言时不必等前九道，一次约 4 分钟）。它自己起缺的服务——`ui_story_check.ps1 -Bootstrap` 探 8790 / 9240，缺静态服务就用 python 起 `http.server`、缺浏览器就起无头 Edge，pid 落 `_build\ui-gate.pids.json`；跑完**无论成败**都补一次 `-Teardown`，不让自启进程留到下一轮被「复用」成假环境。默认只告警、`UI_GATE_ENFORCE=1` 才阻断（L4：先告警再阻断）。另有一条硬规则：把「跳过」和「通过」分开算——本地模型没起时 US-1 / US-4 / US-7 共 5 条断言记 `Skipped`，门禁打印 `! UI 断言跑绿但证据不完整：通过 11 / 16（跳过 5，失败 0）`，不会把这 11 条说成 16 条。
+**G10 GUI 验收门禁（T041 / T042）**：**默认 `auto`**——`dist/` 在、有 `pwsh`、静态服务已在 8790 或本机有 python、调试端口已在 9240 或本机有 Edge，四条齐就自己跑；`UI_GATE=0` 显式关闭（那一轮不计入下面的 streak），`UI_GATE=1` 强制尝试。`--ui-only` 只跑这一道（改 UI 断言时不必等前九道，一次约 4 分钟）。它自己起缺的服务——`ui_story_check.ps1 -Bootstrap` 探 8790 / 9240，缺静态服务就用 python 起 `http.server`、缺浏览器就起无头 Edge，pid 落 `_build\ui-gate.pids.json`；跑完**无论成败**都补一次 `-Teardown`，不让自启进程留到下一轮被「复用」成假环境。默认只告警、`UI_GATE_ENFORCE=1` 才阻断（L4：先告警再阻断）。另有一条硬规则：把「跳过」和「通过」分开算——本地模型没起时 US-1 / US-4 / US-7 共 5 条断言记 `Skipped`，门禁打印 `! UI 断言跑绿但证据不完整：通过 11 / 16（跳过 5，失败 0）`，不会把这 11 条说成 16 条。
+**摘白条件是数字，不是承诺**：每次跑完追加一行到 `_build/ui-gate-ledger.jsonl`（`ts / mode / via / commit / total / pass / skip / fail / llm`）。`via` 由门禁注入 `APO_UI_VIA=gate`，人手单跑记 `manual`；「连续 N 轮门禁全绿」只数 `via=gate` 且零失败零跳过的尾部记录，**同一提交重跑不加工**。达到 3 个提交即满足 FR-027 / SC-009 的摘白条件，`trace_matrix.sh` 里那两条白名单才该被删。手动跑得再好也不计入——证据要看出处。
 
 CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖率 + 逃逸监控）。本地脚本与 CI 命令保持同源，避免「本地绿、CI 红」：
 
