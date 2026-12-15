@@ -644,6 +644,25 @@
       <tr><td>整体门禁</td><td>G1–G10 十道全绿；覆盖率 93.0%；用例 js 254/254、其余 242/242</td></tr>
     </table>
     <div class="callout"><b>这一轮之后的真实状态：</b>「门禁每次都会跑 G10」这件事现在有据可查，摘白条件也从一句承诺变成了一个能数的数——但数到 1 不等于数到 3。仍然没做到的是：streak 只是提交维度的计数、不是时间维度；<code>UI_GATE=0</code> 省下的那 4 分钟会让该轮不计数；<code>auto</code> 只判断能不能跑、不保证跑得稳；台账不进库，换台机器从 0 起算。</div>
+  <section>
+    <h2><span class="n">29</span>缺口不是「可以不问人」的理由（2026-12-15）</h2>
+    <p>上一轮把「无模型时高风险任务走不到挂起点」写进了诚实边界。写下来的东西不该一直待在那栏——它暴露的是<strong>判定顺序错位</strong>：<code>is_high_risk</code> 写在 <code>Ready(plan)</code> 分支里，于是「有没有 Agent 认领这份能力」决定了「要不要问人」。FR-013 的原意是高风险无论如何都要过审批点；能力缺口是<strong>审批时要一并告知的事实</strong>，不是跳过审批的许可。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>高风险先于缺口处置</td><td>边界拒绝分支里先判 <code>is_high_risk</code>，命中则走 <code>hold_high_risk_no_plan</code></td><td>顺序决定语义：先匹配能力再问人，等于让能力表替人做安全决定</td></tr>
+      <tr><td>无计划也能挂起</td><td>不 <code>attach_plan</code>，沿 <code>INIT → PLANNING → … → WAIT_HUMAN</code> 走完上报链</td><td>状态机本来就允许；「没有计划」不等于「不能等人」</td></tr>
+      <tr><td>批准即重判</td><td><code>plan is None</code> 时用规则分解重新 <code>orchestrate_with_boundary</code></td><td>否则 <code>/approve</code> 只能给一句模糊的 <code>NoPlanAvailable</code>，人批了却不知道批出了什么</td></tr>
+      <tr><td>仍缺就中止并写清原因</td><td><code>HUMAN_RESOLVED → ABORTED</code>，消息含缺口原文</td><td>批准不等于能执行；不假装跑过，也不把任务永远吊着</td></tr>
+      <tr><td>US-4 去掉模型门控</td><td>删 <code>if ($script:LlmUp)</code>，收尾接受「任务完成」或「能力缺口仍未解除」</td><td>断言依赖什么，就得能被什么证伪；依赖模型是上一版的历史包袱</td></tr>
+    </table>
+    <div class="callout ok"><b>关键证据：</b>引擎包单测 <b>80/80</b>（新增 3 例：缺口挂起 + 批准仍缺则中止 / 批准前补齐能力则跑完 / 空注册表同样先问人，均无模型、无网络）；全量门禁 <b>G1–G10 十道全绿</b>，用例 native/wasm/wasm-gc <b>245/245</b>、js <b>257/257</b>，覆盖率 <b>93.1%</b>，G10 <code>✓ 通过 16 / 16</code>——<b>US-4 三条断言这次是「通过」而不是「跳过」</b>。行为读数：提交「高风险删除生产库」→ <code>任务已受理：…（高风险：先挂起等人工审批）</code> + <code>HUMAN_REQUEST</code> + <code>[等待人工]</code>，无业务 Agent 回显；<code>/approve</code> 后仍缺能力 → <code>已批准，但能力缺口仍未解除：…</code> 且 <code>/task</code> 显示已中止；先补齐能力再 <code>/approve</code> → <code>批准后重判：能力缺口已补齐</code> → <code>任务完成</code>。</div>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td>D34</td><td>无模型时高风险任务在能力匹配处 <code>ABORTED</code>，挂起链路走不到，US-4 三条断言长年「跳过」</td><td>判定顺序错位：<code>is_high_risk</code> 只在 <code>Ready(plan)</code> 分支生效</td><td>边界拒绝分支先判高风险，无计划挂起</td></tr>
+      <tr><td>D35</td><td><code>/approve</code> 对无计划任务只回「编排器无法确定方案（NoPlanAvailable）」，人批了也不知道批出了什么</td><td><code>resume_after_human</code> 默认「受理必挂方案」</td><td>批准即重判：补齐则执行，仍缺则中止并写明缺口原文</td></tr>
+    </table>
+    <div class="callout"><b>这一轮之后的真实状态：</b>审批点不再被能力表挡在前面，这是产品语义上的一次纠正，不是一次优化。仍然没做到的是：高风险判据仍是「文本含『高风险』」的规则式，换种说法的危险意图抓不到；批准只对「已经补齐能力」的任务有效，不会替人排队等 Agent 上线；「批准即重判」用的是规则分解，挂起时那份 LLM 解析不会被记住；本轮也没停掉本机 Ollama 重跑 G10 去实证「US-4 与模型无关」——依据是无模型的引擎用例加上脚本里已删掉的 LLM 门控。</div>
+  </section>
   </section>
 </section>
 </main>

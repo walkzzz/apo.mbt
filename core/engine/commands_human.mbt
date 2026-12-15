@@ -196,16 +196,85 @@ fn Engine::attach_and_hold(
 }
 
 ///|
+/// T043 高风险前置挂起（能力缺口下仍要问人）：
+/// 判定顺序从「先匹配能力、缺口即中止」改为「高风险先挂起」——
+/// 缺口不是跳过审批的理由，而是审批时要一并告知的事实。
+/// 无计划可挂：INIT → … → WAIT_HUMAN 直接走完上报链（不 attach_plan）。
+fn Engine::hold_high_risk_no_plan(
+  self : Engine,
+  events : Array[@types.EngineEvent],
+  root : @types.TaskNode,
+  gap : String,
+) -> Unit {
+  ignore(self.advance_push(events, root.task_id, @types.TaskStatus::PLANNING))
+  ignore(
+    self.advance_push(events, root.task_id, @types.TaskStatus::CREATE_GROUP),
+  )
+  ignore(self.advance_push(events, root.task_id, @types.TaskStatus::WORKING))
+  ignore(
+    self.advance_push(
+      events,
+      root.task_id,
+      @types.TaskStatus::CONFLICT_ESCALATE,
+    ),
+  )
+  ignore(
+    self.advance_push(events, root.task_id, @types.TaskStatus::ESCALATE_TO_TOP),
+  )
+  ignore(self.advance_push(events, root.task_id, @types.TaskStatus::WAIT_HUMAN))
+  self.audit_log(
+    "HUMAN_REQUEST",
+    root.task_id.text(),
+    "高风险挂起（无可用计划）：" + gap,
+  )
+  events.push(
+    @types.EngineEvent::MessageShown(
+      @types.MsgRole::Alert,
+      @orchestration.human_request_message(
+        root.task_id,
+        @orchestration.EscalationTrigger::HighRiskNeedsApproval,
+        "高风险操作未获人工批准不执行（当前无可用计划：" +
+        gap +
+        "）",
+      ),
+    ),
+  )
+  events.push(
+    @types.EngineEvent::MessageShown(
+      @types.MsgRole::Alert,
+      "能力缺口未解除：" +
+      gap +
+      "——批准不会伪造执行：/approve 会重新判定（期间补齐能力则继续），仍缺则中止；/abort " +
+      root.task_id.text() +
+      " 直接中止",
+    ),
+  )
+  events.push(
+    @types.EngineEvent::AwaitHuman(
+      root.task_id,
+      "任务 " +
+      root.task_id.text() +
+      " 高风险：需人工裁决（能力缺口：" +
+      gap +
+      "）",
+    ),
+  )
+}
+
+///|
 /// 人工裁决后复执：HUMAN_RESOLVED → WORKING → 重跑方案；
 /// 成功 → finish_task；再失败 → 再次逐级上报回 WAIT_HUMAN（人工驱动闭环）。
+/// T043：无计划（高风险前置挂起）时批准即重判——补齐能力则执行，仍缺则如实中止。
 fn Engine::resume_after_human(
   self : Engine,
   events : Array[@types.EngineEvent],
   root : @types.TaskNode,
 ) -> Unit {
-  ignore(self.advance_push(events, root.task_id, @types.TaskStatus::WORKING))
   match root.plan {
     Some(plan) => {
+      ignore(
+        self.advance_push(events, root.task_id, @types.TaskStatus::WORKING),
+      )
       let executed : Result[String, String] = self.execute_plan(
         events, root, plan,
       )
@@ -214,11 +283,61 @@ fn Engine::resume_after_human(
         Err(reason) => self.escalate_to_human(events, root, reason)
       }
     }
-    None =>
-      // 受理必挂方案（不应发生）：保守上报
-      self.escalate_to_human(
-        events, root, "编排器无法确定方案（NoPlanAvailable）",
+    None => {
+      let retry = @orchestration.orchestrate_with_boundary(
+        self.registry,
+        root.task_id,
+        rule_breakdown(root.request),
       )
+      match retry {
+        @orchestration.BoundaryOutcome::Ready(plan) => {
+          ignore(self.tasks.attach_plan(root.task_id, plan) catch { _ => root })
+          ignore(
+            self.advance_push(events, root.task_id, @types.TaskStatus::WORKING),
+          )
+          events.push(
+            @types.EngineEvent::MessageShown(
+              @types.MsgRole::Orchestrator,
+              "批准后重判：能力缺口已补齐，方案就绪（任务 " +
+              root.task_id.text() +
+              "，参与 " +
+              plan.participants.map(a => a.text()).join(",") +
+              "）",
+            ),
+          )
+          let executed : Result[String, String] = self.execute_plan(
+            events, root, plan,
+          )
+          match executed {
+            Ok(output) => self.finish_task(events, root, plan, output)
+            Err(reason) => self.escalate_to_human(events, root, reason)
+          }
+        }
+        other => {
+          // 批准不等于能执行：缺口仍在就中止并写清原因，不留下「已批准」的假象
+          ignore(
+            self.advance_push(events, root.task_id, @types.TaskStatus::ABORTED),
+          )
+          self.audit_log(
+            "TASK_ABORT",
+            root.task_id.text(),
+            "批准后仍无法编排：" +
+            @orchestration.boundary_message(other),
+          )
+          events.push(
+            @types.EngineEvent::MessageShown(
+              @types.MsgRole::Alert,
+              "已批准，但能力缺口仍未解除：" +
+              @orchestration.boundary_message(other) +
+              "——任务中止（" +
+              root.task_id.text() +
+              "）。补齐能力后请重新提交同一需求。",
+            ),
+          )
+          events.push(@types.EngineEvent::AuditAppended)
+        }
+      }
+    }
   }
 }
 

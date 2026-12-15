@@ -216,6 +216,11 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **诚实边界**：streak 是**提交维度**的计数，不是时间维度——它只证明「门禁跑过的这些提交上 G10 都全绿」，不证明「每天都会跑」；`UI_GATE=0` 能省下本机每轮的 ~4 分钟，但那一轮不计入 streak（关掉的东西不能算证据）；`auto` 判据只看「能不能跑」，不看「跑得稳不稳」，稳不稳由 streak 自己在多轮里体现。另：G10 自动跑让本机全量门禁从约 3–4 分钟变成约 8 分钟，这是为了让「每次都会被跑」成立而付的代价，写进 dev-workflow 与 README。
 
+- [x] T043 把「高风险必须先问人」放在能力匹配之前：上一轮把「无模型时高风险任务走不到挂起点」记成边界观察——规则解析把能力标签退化成任务全文，任务在能力匹配处就被「以下能力暂无在线 Agent」中止，`is_high_risk` 的判断写在 `Ready(plan)` 分支里，根本没机会执行。这等于让「有没有 Agent 认领这份能力」决定了「要不要问人」，而 FR-013 的原意是高风险**无论如何**都要过审批点。这轮改四处：① `engine.mbt` 的边界拒绝分支先判 `is_high_risk(text)`——命中则不再收 `ABORTED`，改走 `hold_high_risk_no_plan`（不挂方案，`INIT → … → WAIT_HUMAN` 走完上报链），把能力缺口原文当成审批时要一并告知的事实（`human_request_message(HighRiskNeedsApproval, "…当前无可用计划：" + gap)`）；② `resume_after_human` 去掉「必有计划」的隐含假设：`plan is None` 时**批准即重判**——用规则分解重新 `orchestrate_with_boundary`，`Ready` 则挂方案照常执行到完成（并上屏「批准后重判：能力缺口已补齐」），仍缺则 `HUMAN_RESOLVED → ABORTED` 并写明「已批准，但能力缺口仍未解除：…」；③ `ui_story_check.ps1` 的 US-4 去掉 `if ($script:LlmUp)` 门控——挂起链路不再依赖模型，`审批放行` 的收尾接受「任务完成」或「能力缺口仍未解除」两种诚实结局；④ 补三条引擎用例（缺口挂起+批准仍缺则中止 / 批准前补齐能力则跑完 / 空注册表同样先问人），全部不依赖模型与网络。
+
+  第二十五轮取证：① `moon test --target native`（引擎包 80 例）→ 80/80；② 全量 `bash scripts/quality_gate.sh` → G1–G10 **十道全绿**，用例 native/wasm/wasm-gc **245/245**、js **257/257**，覆盖率 **93.1%**，G10 `✓ 通过 16 / 16`（US-4 三条断言本次为「通过」而非「跳过」）；③ 台账新增一行 `via=gate`，streak 仍按提交去重累计。
+
+  **诚实边界**：高风险的判据仍是规则式——文本含「高风险」二字才算（没说这两个字的高危意图抓不到，语义判定要等 LLM）；批准只能让「已经补齐能力」的任务继续，不会替人排队等 Agent 上线——仍缺就中止，重新提交靠人；「批准即重判」用的是规则分解而非当次 LLM 解析，模型给的方案在挂起期间不会被记住；本轮**没有**停掉本机 Ollama 重跑 G10 来实证「US-4 与模型无关」——依据是三条无模型的引擎用例加上脚本里已删除的 LLM 门控，这条边界写在这里不掩饰。
 ---
 
 ## 📊 Dependency Graph

@@ -844,30 +844,25 @@ $t5 = Wait-Text -Pattern '任务不存在：task-999' -Seconds 30
 $results += Assert-Story 'US-3' '中止越界守卫' @('任务不存在：task-999') $t5
 
 # US-4：高风险任务挂起 → 告警 → /task 显示等待人工 → /approve 放行
-# 前提：任务要能先过能力匹配。规则模式下能力标签退化成任务全文，没有 Agent 认领，
-# 回复是「能力暂无在线 Agent」→ 任务直接中止，挂起链路根本走不到（实测见第二十三轮日志）。
-if ($script:LlmUp) {
-  [void](Submit-Text -Text '高风险删除生产库')
-  $t6 = Wait-Text -Pattern 'HUMAN_REQUEST' -Seconds 60
-  $holdId = $null
-  if ($t6 -match 'HUMAN_REQUEST：任务 (task-\d+)') { $holdId = $Matches[1] }
-  $results += Assert-Story 'US-4' '高风险挂起' @('HUMAN_REQUEST', '未获人工批准不执行') $t6
-  if ($holdId) {
-    [void](Submit-Text -Text "/task $holdId")
-    $t7 = Wait-Text -Pattern '等待人工' -Seconds 30
-    $results += Assert-Story 'US-4' '等待人工可见' @('[等待人工]') $t7
-    [void](Submit-Text -Text "/approve $holdId")
-    $t8 = Wait-Text -Pattern 'HUMAN_APPROVE' -Seconds 60
-    $results += Assert-Story 'US-4' '审批放行' @('HUMAN_APPROVE', '任务完成') $t8
-  } else {
-    $results += [pscustomobject]@{ Id = 'US-4'; Story = '等待人工可见'; Passed = $false; Missing = '未能从告警里取到 task id' }
-    $results += [pscustomobject]@{ Id = 'US-4'; Story = '审批放行'; Passed = $false; Missing = '同上' }
-  }
+# T043 起与模型无关：高风险判定先于能力匹配，能力缺口也先挂起问人——
+# 规则模式下（能力标签退化成任务全文、无 Agent 认领）同样能走到挂起点。
+# 批准后重新判定：补齐能力则执行完成，仍缺则如实中止（两种收尾都算通过）。
+[void](Submit-Text -Text '高风险删除生产库')
+$t6 = Wait-Text -Pattern 'HUMAN_REQUEST' -Seconds 60
+$holdId = $null
+if ($t6 -match 'HUMAN_REQUEST：任务 (task-\d+)') { $holdId = $Matches[1] }
+$results += Assert-Story 'US-4' '高风险挂起' @('HUMAN_REQUEST', '未获人工批准不执行') $t6
+if ($holdId) {
+  [void](Submit-Text -Text "/task $holdId")
+  $t7 = Wait-Text -Pattern '等待人工' -Seconds 30
+  $results += Assert-Story 'US-4' '等待人工可见' @('[等待人工]') $t7
+  [void](Submit-Text -Text "/approve $holdId")
+  $t8 = Wait-Text -Pattern 'HUMAN_APPROVE' -Seconds 60
+  $tail = if ($t8 -match '能力缺口仍未解除') { '能力缺口仍未解除' } else { '任务完成' }
+  $results += Assert-Story 'US-4' '审批放行' @('HUMAN_APPROVE', $tail) $t8
 } else {
-  $why = '本地模型未启动：规则模式能力标签退化为任务全文，任务在能力匹配处中止，走不到挂起点'
-  $results += Skip-Story 'US-4' '高风险挂起' $why
-  $results += Skip-Story 'US-4' '等待人工可见' $why
-  $results += Skip-Story 'US-4' '审批放行' $why
+  $results += [pscustomobject]@{ Id = 'US-4'; Story = '等待人工可见'; Passed = $false; Missing = '未能从告警里取到 task id' }
+  $results += [pscustomobject]@{ Id = 'US-4'; Story = '审批放行'; Passed = $false; Missing = '同上' }
 }
 
 [void](Submit-Text -Text '/audit 3')

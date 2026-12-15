@@ -819,40 +819,60 @@ fn Engine::run_task_text(
       }
       events
     }
-    other => {
-      // 边界拒绝（空注册表/能力缺口）不是"什么都没发生"：根任务已建出来，
-      // 若留在 INIT 就在任务树里成为永久孤儿（D6）。这里显式收终态为 ABORTED，
-      // 并在消息流与审计链留下可追溯记录（拒绝原因 + 状态迁移）。
-      let events : Array[@types.EngineEvent] = [
-        @types.EngineEvent::MessageShown(
-          @types.MsgRole::Orchestrator,
+    other =>
+      // T043：高风险判定先于能力匹配——能力缺口不是「可以不问人」的理由。
+      if is_high_risk(text) {
+        let events : Array[@types.EngineEvent] = [
+          @types.EngineEvent::MessageShown(
+            @types.MsgRole::Orchestrator,
+            "任务已受理：" +
+            text +
+            "（任务 " +
+            root.task_id.text() +
+            "，高风险：先挂起等人工审批）" +
+            note,
+          ),
+        ]
+        self.hold_high_risk_no_plan(
+          events,
+          root,
           @orchestration.boundary_message(other),
-        ),
-      ]
-      let aborted : Result[@types.TaskNode, @types.TaskError] = Ok(
-        self.tasks.transition(root.task_id, @types.TaskStatus::ABORTED),
-      ) catch {
-        e => Err(e)
-      }
-      match aborted {
-        Ok(_) => {
-          self.audit_log(
-            "TASK_REJECT",
-            root.task_id.text(),
-            "边界拒绝：" + @orchestration.boundary_message(other),
-          )
-          events.push(
-            @types.EngineEvent::TaskStatusChanged(
-              root.task_id,
-              @types.TaskStatus::ABORTED,
-            ),
-          )
-          events.push(@types.EngineEvent::AuditAppended)
+        )
+        events
+      } else {
+        // 边界拒绝（空注册表/能力缺口）不是"什么都没发生"：根任务已建出来，
+        // 若留在 INIT 就在任务树里成为永久孤儿（D6）。这里显式收终态为 ABORTED，
+        // 并在消息流与审计链留下可追溯记录（拒绝原因 + 状态迁移）。
+        let events : Array[@types.EngineEvent] = [
+          @types.EngineEvent::MessageShown(
+            @types.MsgRole::Orchestrator,
+            @orchestration.boundary_message(other),
+          ),
+        ]
+        let aborted : Result[@types.TaskNode, @types.TaskError] = Ok(
+          self.tasks.transition(root.task_id, @types.TaskStatus::ABORTED),
+        ) catch {
+          e => Err(e)
         }
-        Err(_) => () // 迁移不合法（不应发生）：保持原状，不伪造状态
+        match aborted {
+          Ok(_) => {
+            self.audit_log(
+              "TASK_REJECT",
+              root.task_id.text(),
+              "边界拒绝：" + @orchestration.boundary_message(other),
+            )
+            events.push(
+              @types.EngineEvent::TaskStatusChanged(
+                root.task_id,
+                @types.TaskStatus::ABORTED,
+              ),
+            )
+            events.push(@types.EngineEvent::AuditAppended)
+          }
+          Err(_) => () // 迁移不合法（不应发生）：保持原状，不伪造状态
+        }
+        events
       }
-      events
-    }
   }
 }
 

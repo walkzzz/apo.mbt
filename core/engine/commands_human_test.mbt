@@ -276,3 +276,106 @@ test "all_offline_discussion_escalates_instead_of_hanging" {
   assert_true(has_shown(tree, @types.MsgRole::System, "[等待人工]"))
   assert_false(has_shown(tree, @types.MsgRole::System, "[已完成]"))
 }
+
+///|
+/// T043 高风险先于能力匹配：缺口不再直接中止，而是挂起等人工——
+/// 批准后重新判定：能力仍缺则如实中止，不伪造执行。
+test "high_risk_gap_holds_then_approve_rejudges" {
+  let engine = @engine.Engine::new(0L)
+  // 只注册不相关能力的 Agent → 高风险任务存在能力缺口
+  let _ = engine.execute(@engine.submit("/register a-1 建模Agent modeling"))
+  let events = engine.execute(@engine.submit("高风险删除生产库"))
+  assert_true(
+    has_shown(
+      events,
+      @types.MsgRole::Orchestrator,
+      "高风险：先挂起等人工审批",
+    ),
+  )
+  assert_true(
+    has_shown(
+      events,
+      @types.MsgRole::Alert,
+      "HUMAN_REQUEST：任务 task-1 高风险操作需审批",
+    ),
+  )
+  assert_true(
+    has_shown(
+      events,
+      @types.MsgRole::Alert,
+      "高风险操作未获人工批准不执行",
+    ),
+  )
+  assert_true(
+    has_shown(events, @types.MsgRole::Alert, "以下能力暂无在线 Agent"),
+  )
+  // 未审批不执行：没有业务 Agent 回显、没有完成消息
+  assert_false(has_role(events, @types.MsgRole::BusinessAgent))
+  assert_false(has_shown(events, @types.MsgRole::Orchestrator, "任务完成"))
+  let tree = engine.execute(@engine.submit("/task"))
+  assert_true(has_shown(tree, @types.MsgRole::System, "[等待人工]"))
+  // 批准但能力仍缺 → 中止，原因写明
+  let approved = engine.execute(@engine.submit("/approve task-1"))
+  assert_true(
+    has_shown(
+      approved,
+      @types.MsgRole::Alert,
+      "已批准，但能力缺口仍未解除",
+    ),
+  )
+  let after = engine.execute(@engine.submit("/task task-1"))
+  assert_true(has_shown(after, @types.MsgRole::System, "已中止"))
+}
+
+///|
+/// T043 批准前补齐能力：批准即重判 → 方案就绪并跑完（审批点的意义）。
+test "high_risk_gap_approve_after_ready_executes" {
+  let engine = @engine.Engine::new(0L)
+  let _ = engine.execute(@engine.submit("/register a-1 建模Agent modeling"))
+  let _ = engine.execute(@engine.submit("高风险删除生产库"))
+  // 期间补注册具备所需能力的 Agent
+  let _ = engine.execute(
+    @engine.submit("/register a-2 运维Agent 高风险删除生产库"),
+  )
+  let approved = engine.execute(@engine.submit("/approve task-1"))
+  assert_true(
+    has_shown(
+      approved,
+      @types.MsgRole::Orchestrator,
+      "批准后重判：能力缺口已补齐",
+    ),
+  )
+  assert_true(
+    has_shown(approved, @types.MsgRole::Orchestrator, "任务完成：task-1"),
+  )
+}
+
+///|
+/// T043 空注册表同样先问人：全员未注册也不能把高风险任务悄悄中止。
+test "high_risk_empty_registry_holds_for_human" {
+  let engine = @engine.Engine::new(0L)
+  let events = engine.execute(@engine.submit("高风险删除生产库"))
+  assert_true(
+    has_shown(
+      events,
+      @types.MsgRole::Alert,
+      "HUMAN_REQUEST：任务 task-1 高风险操作需审批",
+    ),
+  )
+  assert_true(
+    has_shown(
+      events,
+      @types.MsgRole::Alert,
+      "高风险操作未获人工批准不执行",
+    ),
+  )
+  assert_true(
+    has_shown(
+      events,
+      @types.MsgRole::Alert,
+      "注册表为空：请先注册 Agent",
+    ),
+  )
+  let tree = engine.execute(@engine.submit("/task"))
+  assert_true(has_shown(tree, @types.MsgRole::System, "[等待人工]"))
+}
