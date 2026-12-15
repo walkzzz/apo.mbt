@@ -300,8 +300,12 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
      分母差了 4 个 js-only 包。CI 的告警线是 85%，90% 那条线只对 native 成立——两个数字**不可互相引用**。
   5. 于是「什么红」有了结论：**本机全绿是因为这台机器有 `.mooncakes`、CEF 和 gtk/x11，不是因为 CI 上那份代码更好**。
      仍未覆盖的是 `desktop/app` 的 native 编译（该包目前 0 条用例），它只由本地 G4 与 G11 的桌面产物覆盖。
-- **远端已经在变绿**：`ui_gate` 连续三次 success（含 build_web + G11 + G10 16 条 GUI 断言），三平台 `moon test (CI-safe targets)` 全过。
-  唯一还红的是 `pages-deploy` 的 `Deploy` 步骤——它要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，
+- **远端已经在变绿**：`ui_gate` 连续六次 success（含 build_web + G11 + G10 16 条 GUI 断言）。`stable_check` 的三种远端结论要分开读：
+  - **测试步骤真的红** → 门禁问题，去改代码或断言（#19 的 macOS 就是这一类：`set -e` 在 bash 3.2 上隐式退出，已按 D51 修掉）。
+  - **`Internal server error. Correlation ID: …`** → 平台侧故障。它出现在 job 层、不经任何 `run:` 步骤，同一 run 的多个 job 会共用一个 ID。
+  - **`The job was not acquired by Runner of type hosted`** → 平台侧容量（macOS arm64 官方明写会排队）。机器没给到 ≠ 断言失败。
+  后两类读成红会让人去改本来没坏的代码，读成绿会让门禁失去意义——它们要单独归类（T051 的第三项）。
+- **唯一还红的 `Deploy`**：`pages-deploy` 的 `Deploy` 步骤要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，
   这是仓库侧的一次点击，脚本与凭据都改不了，也不假装能修。
 - **别把本机的 245/245 与 93.1% 当成 CI 结论引用**：它们只证明这台机器。远端状态请跑
   `bash scripts/ci_status.sh --steps`；T048 的修法能否让 run 变绿，以推送后的新 run 为准。

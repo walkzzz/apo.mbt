@@ -286,7 +286,17 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **再续（#15–#17）**：`ui_gate` 已经连续五次 success，但 macOS 的 `moon test (CI-safe targets)` 从 #15 起又红了，且**只报一句 `Process completed with exit code 1`**——脚本自己的 `::error::` 一句都没出来。查出 D49：`annotate_error` 用 `tr '\n' '\001'` + `sed 's/\001/%0A/g'` 压行，而 **BSD sed 不认八进制转义**，于是 macOS 上任何真实失败都会在「报错误」这一步再挂一次，真正原因被上报通道吞掉（Linux/Windows 是 GNU sed，所以只有 macOS 中招）。修法：转义改 `tr` + `awk`（`ORS` 拼 `%0A`）+ `ERR` trap 兜底。**但修完仍只报通用退出码**，说明该失败不经过带注解的路径，于是把 step 本身改成留证——`bash -x` 跑、失败时把 `tail -10` 的 trace 逐行打成 `::error::`。**这是把未知变成可观测，不是修好**：macOS 到底是哪条命令死的，要等 #17 的 annotation（当时仍在 queued）。
 
-- [ ] T050 定位 macOS 的 `moon test` 为何退出 1（下一轮候选）：现象是 exit 1 且不经过脚本的失败路径，`bash -x` trace 已就位（`d5f1126`），下一轮先读 #17+ 的 annotation；排在最前的嫌疑是 bash 3.2.57（macOS 系统 bash）与 bash 5 的行为差、以及 `moon check --target native` 在 Darwin 上是否会触发 proton 的 prebuild。若确认是 bash 版本差，就在 workflow 里显式 `shell: bash` 并检查 runner 实际用的是哪个 bash（`bash --version` 已写进 notice，可用于排除）。
+- [x] T050 定位 macOS 的 `moon test` 为何退出 1（第三十一轮完成）：结论是 **D51——`set -e` 的隐式退出**，不是 moon 的问题。
+
+  **怎么逼出来的**：#19 的 `bash -x` trace 显示第一次 js 测试 **257/257 全过**（`[ 257 -lt 250 ]`、`[ 0 -gt 0 ]` 全假），随后脚本静默退出，既没走 `fail()` 也没触发 `ERR` trap。中途有个诱人的误判——trace 里 `+ Total tests: 257, passed: 257, failed: 0.` 看着像「字符串被当命令执行」；本机 `bash -x` 复跑同一条命令确认那是 `out=$(...)` **赋值内容的末行**（续行本就没有 `+` 前缀，annotation 单行化后更看不出来）。**先验证再下结论，省掉一整轮错误修复。**
+
+  **修法**：脚本去掉 `set -e`（保留 `-u` 与 `pipefail`），`run_tests` 显式取 `out` 与 `rc`，`total`/`failed` 用 `case` 断言纯数字（否则 `[ -le ]` 报错会被当成假，等于静默放过），主流程末尾显式 `exit 0`。理由：这个脚本本来就每一步都在显式判定，`set -e` 只会在那之外再插一刀，且**落点随 bash 版本变**（macOS 系统 bash 3.2.57 vs 5.x）。
+
+  **负向取证**（关键）：把下限改成 9999 跑一次 → `::error::失败：…（只跑 257 条，低于下限 9999）` 单行、`%0A` 转义正确、`rc=1`、step summary 落盘；正常全量 → 12 段全过 `rc=0`。
+
+  **未验证**：新提交的 #20 因平台侧故障没跑起来，所以「修完是否变绿」要等下一次能分配到机器的 run。
+
+- [ ] T051 macOS arm64 的容量与 `Internal server error` 怎么处置（下一轮候选）：#18 与 #20 都是 6 个 job 里 5 个报同一句 `Internal server error`（同一 run 共用一个 Correlation ID）+ 1 个 `The job was not acquired by Runner of type hosted`，而同期 `ui_gate` 是 success。这是平台侧，不是门禁判定。三个方向：① 把 `macos-latest` 换成 x86_64 标签（如 `macos-15-intel`）绕开 arm64 容量；② 保留 arm64 但把 macOS job 标成非阻塞并在 summary 里写清理由；③ 让 `ci_status.sh` 把 `Internal server error` / `job was not acquired` 单独归为 infra 类（退出码区分），使「平台没给机器」永远不被读成「门禁红了」或「门禁绿了」。③ 无论选哪个方向都该做。
 
 - [ ] T049 让 native 测试不再被桌面壳拖住（下一轮候选）：`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，于是任何「整模块 native 编译」都要 CEF；且**即使按包排除它，proton 的 prebuild 仍要求 gtk+-3.0/x11**（T048 的根因 C），所以「装 CEF 就够了」是错的判断——CI 上要同时具备 CEF 头文件、gtk+-3.0 与 x11 三套东西。三个方向：① 保持现状（CI 不跑 native，本地 G4 有全套跑全量）；② 把 `desktop/app` 从模块的默认编译面里摘出去（拆子模块/独立 moon.mod），代价是 `desktop-dist` 打包链路要跟着改；③ 给 CI 装 CEF + gtk + x11（体积与许可成本高，且与「核心库不该依赖 GUI 开发库」的方向相反）。取舍必须写进 `TESTING.md` 的「环境缺席表达式」一节，否则下一个人还会把「CI 没跑 native 全量」误读成「native 全绿」。
 

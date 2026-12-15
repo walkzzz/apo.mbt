@@ -805,6 +805,30 @@
     <p>修法有两步。第一步把转义换成 <code>tr</code> + <code>awk</code>（<code>ORS</code> 拼 <code>%0A</code>，两平台语义一致，本机实测输出 <code>::error::演示：第一行%0A第二行 100%25%0A</code>），并加 <code>ERR</code> trap 兜底。第二步发现<b>修完仍只报通用退出码</b>——说明那个失败根本不经过带注解的路径，于是把 step 本身改成留证：<code>bash -x</code> 跑、失败时把 <code>tail -10</code> 的 trace 逐行打成 <code>::error::</code>。</p>
     <div class="callout"><b>这一步的性质要说清楚：</b>它不是修好，是把<b>未知变成可观测</b>。日志正文对未登录 404、annotation 可读，所以让 trace 自己成为公开证据。下一轮 run 的 annotation 会带上「死在哪条命令」，而不是再猜一次 macOS 缺什么。顺带记一句：一个会吞掉错误的错误上报器，比没有上报器更危险——它让人以为「已经查过了」。这条单独记为 <b>D49</b>，与产品缺陷分开，因为它属于取证工具自身的缺陷。</div>
   </section>
+  <section>
+    <h2><span class="n">35</span>测试全过了，脚本还是退出 1（2026-12-15）</h2>
+    <p>上一节把 <code>bash -x</code> trace 铺好了，这一节就来收网。#19 的 trace 终于把范围逼到很小：<strong>第一次 js 测试 257/257 全过</strong>（<code>[ 257 -lt 250 ]</code>、<code>[ 0 -gt 0 ]</code> 全为假），随后脚本<strong>静默退出</strong>——既没走 <code>fail()</code>，也没触发 <code>ERR</code> trap。</p>
+    <p>中途有一个很诱人的误判：trace 里出现一行 <code>+ Total tests: 257, passed: 257, failed: 0.</code>，看着就像「字符串被当命令执行」。本机用 <code>bash -x</code> 复跑同一条命令后确认，那是 <code>out=$(...)</code> <strong>赋值内容的末行</strong>——bash 打印多行赋值时续行本来就没有 <code>+</code> 前缀，被 annotation 单行化之后更看不出来。<strong>先验证再下结论，省掉了一整轮错误修复。</strong></p>
+    <table>
+      <tr><th>缺陷</th><th>症状</th><th>根因</th><th>处理</th></tr>
+      <tr><td><b>D51</b></td><td>macOS 上第一次测试通过后脚本静默 exit 1，不出任何注解</td><td><b><code>set -e</code> 的隐式退出</b>。脚本每一步都在自己判定（检查返回码、解析用例数、断言下限），<code>set -e</code> 等于在那之外再插一刀，<b>而这一刀的落点随 bash 版本变</b>：macOS 系统 bash 是 3.2.57，Linux/Windows 是 5.x</td><td>去掉 <code>-e</code>（保留 <code>-u</code> 与 <code>pipefail</code>）；<code>run_tests</code> 显式取 <code>out</code>/<code>rc</code>；<code>total</code>/<code>failed</code> 用 <code>case</code> 断言纯数字；主流程显式 <code>exit 0</code></td></tr>
+    </table>
+    <p>这类缺陷最难查，因为它<strong>不报错，只是不再往下走</strong>。所以修完之后必须能用「坏掉时是什么样」来证明——这就是负向取证：</p>
+    <table>
+      <tr><th>场景</th><th>期望</th><th>实测</th></tr>
+      <tr><td>把 <code>run_tests 250 --target js</code> 的下限改成 9999</td><td>断言失败、<code>::error::</code> 单行、<code>rc=1</code>、summary 落盘</td><td><code>::error::失败：moon test --target js（只跑 257 条，低于下限 9999）：…%0A</code> ✓、<code>rc=1</code> ✓、summary 有环境块与失败块 ✓</td></tr>
+      <tr><td>正常全量</td><td>12 段全过、<code>rc=0</code></td><td>257/257 + 245/245 ×6，<code>rc=0</code> ✓</td></tr>
+    </table>
+    <h3>另一层问题：平台没给机器，不是门禁红了</h3>
+    <p>#18 与 #20 是同一个模式：6 个 job 里 5 个报 <code>Internal server error. Correlation ID: …</code>（<b>同一 run 的 5 个 job 共用一个 ID</b>），另一个是 <code>The job was not acquired by Runner of type hosted</code>，而同一时刻 <code>ui_gate</code> 是 success。#19 反而是唯一一次 macOS 真跑起来的样本——D51 就出自它。</p>
+    <table>
+      <tr><th>现象（原文）</th><th>归类</th><th>为什么不能当门禁</th></tr>
+      <tr><td><code>Internal server error. Correlation ID: 46ca28a0-…</code></td><td>平台侧故障</td><td>它出现在 job 层、不经任何 <code>run:</code> 步骤，改代码无用</td></tr>
+      <tr><td><code>The job was not acquired by Runner of type hosted</code></td><td>平台侧容量</td><td>官方同页明写 macOS arm64 会排队；<b>机器没给到 ≠ 断言失败</b></td></tr>
+      <tr><td>同一时刻 <code>ui_gate</code> success</td><td>交叉证据</td><td>说明不是全局故障，而是特定 job 拿不到机器</td></tr>
+    </table>
+    <div class="callout"><b>因此多了一条判定纪律：</b>把它读成红，会让人去改本来没坏的代码；读成绿，门禁就失去意义。正确做法是<strong>单独归一类并说清楚</strong>——这也是下一轮 T051 的第三项：让 <code>ci_status.sh</code> 把 <code>Internal server error</code> / <code>job was not acquired</code> 归为 infra 类，用退出码区分。<b>本轮仍有一个未验证项</b>：D51 修完之后的新 run（#20）没跑起来，所以「修完是否变绿」要等下一次能分配到机器的 run。</div>
+  </section>
   </section>
 </section>
 </main>

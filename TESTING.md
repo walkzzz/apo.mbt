@@ -322,6 +322,26 @@ bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow
 
 这条值得单独记，因为它不是产品缺陷，而是**取证工具自身的缺陷**：一个会吞掉错误的错误上报器，比没有上报器更危险——它让人以为「已经查过了」。
 
+### 6.11 第三十一轮：测试全过了，脚本还是退出 1（2026-12-15）
+
+macOS 的 `moon test` 一直 exit 1，annotation 里只有通用退出码。加了 `bash -x` 留 trace 之后（#19）终于看到：**第一次 js 测试 257/257 全过**（`[ 257 -lt 250 ]`、`[ 0 -gt 0 ]` 全为假），随后脚本静默退出，既没走 `fail()`，也没触发 `ERR` trap。
+
+| # | 症状 | 根因分类 | 处理 | 验证 |
+| --- | --- | --- | --- | --- |
+| D51 | macOS 上第一次测试通过后脚本静默 exit 1，不出任何注解 | **`set -e` 的隐式退出**：脚本每一步都自己判定，`set -e` 在那之外再插一刀，落点随 bash 版本变（macOS 是 3.2.57，Linux/Windows 是 5.x） | 去掉 `-e`（保留 `-u` 与 `pipefail`）；`run_tests` 显式取 `out`/`rc`；`total`/`failed` 用 `case` 断言纯数字；主流程显式 `exit 0` | 负向：下限改 9999 → `::error::` 单行、`rc=1`、summary 落盘；正向：12 段全过 `rc=0` |
+
+中途有一个必须记下来的误判：trace 里出现 `+ Total tests: 257, passed: 257, failed: 0.`，看着像「字符串被当命令执行」。本机 `bash -x` 复跑同一脚本后确认，那是 `out=$(...)` **赋值内容的末行**（bash 打印多行赋值时续行没有 `+` 前缀，annotation 单行化后更看不出来）。**先验证再下结论，省掉了一整轮错误修复。**
+
+**平台侧与门禁必须分开读**（#18 / #20 的教训）：
+
+| 现象（原文） | 归类 | 为什么不能当门禁 |
+| --- | --- | --- |
+| `Internal server error. Correlation ID: 46ca28a0-…`（同一 run 的 5 个 job 共用） | 平台侧故障 | 它出现在 job 层，不经任何 `run:` 步骤，改代码无用 |
+| `The job was not acquired by Runner of type hosted` | 平台侧容量 | 官方同页明写 macOS arm64 会排队；机器没给到 ≠ 断言失败 |
+| 同一时刻 `ui_gate` success | 交叉证据 | 说明不是全局故障，而是特定 job 拿不到机器 |
+
+把它读成红，会让人去改本来没坏的代码；读成绿，门禁就失去意义。所以它要**单独归类并说清楚**，这也是 T051 的第三项要做的事。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：
