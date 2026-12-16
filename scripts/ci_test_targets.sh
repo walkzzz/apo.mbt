@@ -8,25 +8,25 @@
 #      "Failed to resolve the module dependency graph"；`moon check`/`test` 只吃本地
 #      registry 缓存，只有 `moon update` 会真的下载。→ build_web.sh 已补前置。
 #
-#   B. 必然被编译的桌面壳要 CEF。`desktop/app` 是全模块唯一 import
+#   B. 必然被编译的桌面壳要 CEF。`desktop/app` 曾是全模块唯一 import
 #      `moonbit-community/proton` 的包，其 native 后端要 `include/capi/cef_browser_capi.h`。
+#      → **T049 已解决**：桌面壳拆成独立模块 `walkzzz/apo-desktop`（`desktop/moon.mod`），
+#        主模块的依赖图里不再有 proton，按包排除的那套逻辑因此退休。
 #
-#   C. 更麻烦的一层：**即使 `-p` 排除了 desktop/app，native 目标仍会跑 proton 的 prebuild**。
-#      runner 上的原文：
-#        Package gtk+-3.0 was not found in the pkg-config search path.
-#        Package 'x11' not found
-#        Failed to run prebuild script for module moonbit-community/proton
-#      也就是说「按包限定」绕不过它——只要目标里有 native，proton 的 `build.mbtx` 就要
-#      gtk+-3.0 / x11 的 pkg-config。本机的 WSL 与 Windows 能跑，是因为它们恰好有这些库。
+#   C. 更麻烦的一层：proton 的 prebuild 要 `pkg-config gtk+-3.0` 与 `x11`。它原是**模块级**
+#      依赖，只要主模块 `moon.mod` 里有它，任何含 native 的目标都会触发 prebuild，
+#      按包 `-p` 排除也绕不过。→ 同 B，拆模块后一并消失。
 #
-# 所以本脚本的默认（auto）模式**不跑 native**：不是省事，是那部分在 runner 上要么要 GUI
-# 开发库、要么要 CEF，两者都属于桌面壳。native 的全量覆盖由本机 G4（`--target all`）负责，
-# 这里把「没跑」明确打印出来，避免被读成「全绿」。
+# 所以 auto 模式的默认目标里**已经包含 native**（T049 之后，native 不再需要 GUI 开发库）。
+# 仍然不跑 native 的只有两处，且都是平台决定而不是代码决定：
+#   - macOS：稳定性优先，只跑 js 与 wasm/wasm-gc（native 由 Linux job 覆盖）；
+#   - Windows：native 需要 MSVC 环境，未在本仓库验证过，暂不纳入。
+# 本机 G4（`--target all`）仍是全量兜底。
 #
 # 用法：
 #   auto                  CI 安全集（默认）：四目标 check + js/wasm/wasm-gc 的 debug 与 release
-#   --local-native       再加 native（按包限定）；要求本机已有 gtk/x11 与 CEF
-#   --all-targets        全模块 `--target all`（等价 G4）；要求 CEF
+#   --local-native       额外再跑一遍 native（本机用；CI 已默认包含）
+#   --all-targets        全模块 `--target all`（等价 G4）
 #   --print-native-pkgs  只导出 native 参测包（供需要的人复用同一份规则）
 #   --targets <list>     只跑列出的目标（js / wasm / wasm-gc / native，逗号分隔）：
 #                        形态是「这些目标的 check + debug + release」。
@@ -251,6 +251,8 @@ run_tests() {
 # exit 1，成了远端 2 个红 job 之一；② 包列表的语义本来就是「仓库里的包」，git 索引最准，
 # 天然不含 .mooncakes / .repos / _build。
 # 再按 moon.pkg 里的 `supported_targets` 过滤掉 native 下不参与的包（4 个 js-only）。
+# `desktop/*` 排除的理由已变：T049 之后它不属于本模块（`desktop/moon.mod` 另立模块），
+# 主模块的 `-p desktop/app` 本来就没有意义。保留这一行是防「有人把包路径写回主模块」。
 pkgs_for_native() {
   git ls-files '*/moon.pkg' 'moon.pkg' 2>/dev/null \
     | sed 's#/moon\.pkg$##; s#^moon\.pkg$#.#' \
@@ -272,7 +274,7 @@ skipped_pkgs() {
     | sed 's#/moon\.pkg$##; s#^moon\.pkg$#.#' \
     | sort -u \
     | while IFS= read -r p; do
-        case "$p" in desktop/*) printf '%s (CEF/gtk)\n' "$p"; continue ;; esac
+        case "$p" in desktop/*) printf '%s (独立模块 apo-desktop)\n' "$p"; continue ;; esac
         f="$p/moon.pkg"
         [ "$p" = "." ] && f="moon.pkg"
         decl=$(grep -E '^[[:space:]]*supported_targets[[:space:]]*=' "$f" 2>/dev/null | head -1 || true)
@@ -291,12 +293,12 @@ fi
 
 if [ "$MODE" = "--all-targets" ]; then
   ensure_deps
-  step "全模块四目标测试（--all-targets：要求本机已有 CEF 与 gtk/x11）"
+  step "全模块四目标测试（--all-targets；T049 之后不再需要 CEF / gtk）"
   run_tests 245 --target all
   step "全模块四目标发布态测试"
   run_tests 245 --target all --release
   echo ""
-  echo "✓ 四目标（含 desktop/app 的 native）全部通过"
+  echo "✓ 四目标全部通过（桌面壳属独立模块，不在本模块的四目标里）"
   exit 0
 fi
 
@@ -328,55 +330,40 @@ else
   echo "  跳过 check（--no-check：由 workflow 里独立的 check step 负责）"
 fi
 
-# 跑一个可直接 `moon test --target` 的目标；native 要按包限定（见文件头 B/C）。
+# 跑一个可直接 `moon test --target` 的目标。
+# T049 之后 native 不再需要 `-p` 限定：桌面壳已拆成独立模块，主模块的 native 编译面
+# 只剩纯 MoonBit 代码，`moon test --target native` 就是全量 245 条。
+# （原来那套 `pkgs_for_native | -p` 是为了绕 proton 的 CEF/gtk，现在它的存在只会多一个
+#   失败面：包列表为空时脚本自己 exit 1。规则保留在 --print-native-pkgs 里备查。）
 run_target() {  # run_target <tgt> [--release]
   local tgt="$1"
   shift
   local floor=240
   [ "$tgt" = js ] && floor=250
-  if [ "$tgt" = native ]; then
-    local pkgs
-    pkgs=$(pkgs_for_native | tr '\n' ' ')
-    if [ -z "${pkgs// /}" ]; then
-      fail "失败：没找到任何 native 包（git ls-files 为空？）" "$(git ls-files '*/moon.pkg' 'moon.pkg' | head -20)"
-    fi
-    # shellcheck disable=SC2086
-    run_tests "$NATIVE_FLOOR" --target native -p $pkgs "$@"
-  else
-    run_tests "$floor" --target "$tgt" "$@"
-  fi
+  run_tests "$floor" --target "$tgt" "$@"
 }
 
-step "测试（${TARGETS}；不需要 CEF / gtk）"
+step "测试（${TARGETS}；不编桌面壳，不需要 CEF / gtk）"
 for tgt in $TARGETS; do run_target "$tgt"; done
 
 step "发布态测试（${TARGETS}）"
 for tgt in $TARGETS; do run_target "$tgt" --release; done
 
 if [ "$MODE" = "--local-native" ]; then
-  PKGS=$(pkgs_for_native | tr '\n' ' ')
-  if [ -z "${PKGS// /}" ]; then
-    fail "失败：没找到任何 native 包（git ls-files 为空？）" "$(git ls-files '*/moon.pkg' 'moon.pkg' | head -20)"
-  fi
-  step "测试（native，按包限定）"
-  echo "  参测包：$(pkgs_for_native | wc -l | tr -d ' ') 个"
-  echo "  已排除：$(skipped_pkgs | tr '\n' ' ')"
-  # shellcheck disable=SC2086
-  run_tests "$NATIVE_FLOOR" --target native -p $PKGS
-  step "发布态测试（native，同样按包限定）"
-  # shellcheck disable=SC2086
-  run_tests "$NATIVE_FLOOR" --target native --release -p $PKGS
+  step "测试（native，本机额外一遍）"
+  run_tests "$NATIVE_FLOOR" --target native
+  step "发布态测试（native，本机额外一遍）"
+  run_tests "$NATIVE_FLOOR" --target native --release
   echo ""
-  echo "✓ 含 native 的全部目标通过（已排除 desktop/app 与 js-only 包）"
+  echo "✓ 含 native 的全部目标通过"
   exit 0
 fi
 
 echo ""
 echo "判定：CI 可判定项全部成立（本段目标：${TARGETS}）"
-echo "- **未跑 native**，两个理由都在 runner 上实测过：① desktop/app 依赖 proton 的 C FFI，要 CEF 头文件；"
-echo "  ② 即使按包排除 desktop/app，native 目标仍会执行 proton 的 prebuild（pkg-config gtk+-3.0 x11）。"
-echo "  两者都属于桌面壳。native 的全量覆盖由本机 G4 负责（bash scripts/quality_gate.sh），"
-echo "  需要在这里跑就加 --local-native（要求 gtk/x11 与 CEF）。"
-echo "- 所以本命令的绿含义是「CI 能判定的都成立」，不是「四目标全绿」。"
+echo "- native 是否在本段里，由调用方传入的 --targets 决定：Linux job 传了 native，"
+echo "  macOS / Windows job 没传。**不要把它读成「首平台差距是代码问题」**——"
+echo "  桌面壳已拆成独立模块（T049），主模块的 native 只需要一个 C 编译器。"
+echo "- 桌面壳（walkzzz/apo-desktop）不在本模块的测试面里：它要 CEF + gtk，属本机链。"
 # 显式收尾：不用 set -e 之后，退出码由这里决定，而不是「最后一条命令碰巧成功」。
 exit 0

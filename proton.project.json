@@ -1,8 +1,8 @@
 {
   "identifier": "walkzzz.apo",
   "backend": {
-    "path": ".",
-    "package": "desktop/app"
+    "path": "desktop",
+    "package": "app"
   },
   "frontend": {
     "path": ".",

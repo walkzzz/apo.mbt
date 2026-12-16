@@ -43,10 +43,26 @@ grep -q '"frontend"' proton.project.json || fail "proton.project.json 缺 fronte
 grep -q '"output"' proton.project.json || fail "proton.project.json 缺 output 段（打包落点）"
 ok "proton.project.json：backend / frontend / output 三段齐"
 
-# native 入口：桌面窗口跑的是 cmd/main，不是 cmd/cli
-test -f cmd/main/main.mbt || fail "缺少 cmd/main/main.mbt（桌面 native 入口）"
+# 桌面壳的模块边界（T049）：它必须是独立模块，否则 proton 会重新挂回主模块的
+# native 依赖图，CI 的四目标（含 native）立刻退回到「要 CEF + gtk」。
+# 这条检查守的不是「文件在不在」，而是「拆分有没有被谁无意撤销」。
+test -f desktop/moon.mod || fail "缺少 desktop/moon.mod：桌面壳必须独立成模块，否则 proton 会挂回主模块"
+grep -q 'name = "walkzzz/apo-desktop"' desktop/moon.mod || fail "desktop/moon.mod 的模块名不是 walkzzz/apo-desktop"
+grep -q 'proton' desktop/moon.mod || fail "desktop/moon.mod 没有声明 proton 依赖"
+if grep -q 'proton' moon.mod; then
+  fail "主模块 moon.mod 又出现了 proton 依赖——这会让 CI 的 native 目标重新要求 CEF / gtk"
+fi
+ok "模块边界：desktop/moon.mod 独立声明 proton，主模块 moon.mod 无 proton"
+
+# 桌面 native 入口：窗口跑的是 desktop/app（async fn main），不是 cmd/main
+test -f desktop/app/main.mbt || fail "缺少 desktop/app/main.mbt（桌面 native 入口）"
+grep -q 'async fn main' desktop/app/main.mbt || fail "desktop/app/main.mbt 里没有 async fn main"
+ok "桌面入口 desktop/app/main.mbt 存在且有 async fn main"
+
+# Web 入口（与桌面壳共用同一份前端产物，但编译目标不同）
+test -f cmd/main/main.mbt || fail "缺少 cmd/main/main.mbt（Web 入口）"
 grep -q 'fn main' cmd/main/main.mbt || fail "cmd/main/main.mbt 里没有 fn main"
-ok "native 入口 cmd/main/main.mbt 存在且有 fn main"
+ok "Web 入口 cmd/main/main.mbt 存在且有 fn main"
 
 # smoke 脚本：桌面形态的验收手段本身也要在仓库里，否则「验过」只是记忆
 test -f scripts/proton/desktop_smoke.ps1 || fail "缺少 scripts/proton/desktop_smoke.ps1（桌面验收脚本）"

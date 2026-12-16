@@ -21,5 +21,4 @@ import {
   "cc06b/mooncry@0.95.0",
   "moonbitstack/moonrand@0.2.1",
   "moonbit-community/rabbita@0.18.0",
-  "moonbit-community/proton@0.11.5",
 }

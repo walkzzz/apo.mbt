@@ -61,15 +61,28 @@ jobs:
       # T048：原来这里是 `moon test --target all` / `--target all --release`，
       # 三平台从第 1 次运行起全红——不是代码错，是 desktop/app 依赖的 proton
       # native 后端要编 C（cef_browser_capi.h），runner 上没有 CEF。
-      # 改成跑 scripts/ci_test_targets.sh：四目标 check + js/wasm/wasm-gc 的 debug/release
-      # + native 按包限定（排除 desktop/app 与 js-only 包，用例数与本机一致 245/245）。
-      # 脚本会解析 `Total tests:` 并断言 >0，防止「包名写错 → 0 条测试 → 退出 0」的假绿。
+      #
+      # T049：桌面壳已拆成独立模块（`desktop/moon.mod` = walkzzz/apo-desktop），
+      # 主模块的依赖图里不再有 proton，于是 **native 不再需要 CEF / gtk**，
+      # 只要一个 C 编译器。因此 Linux job 现在跑**四目标全量**（含 native 245 条），
+      # 这是本仓库第一次把 native 测试放进 CI。
+      #
+      # 为什么只有 Linux 跑 native：ubuntu-latest 自带 gcc，是确定能编的；
+      # windows-latest 的 native 需要 MSVC 环境（未在本仓库验证过），
+      # macOS 侧沿用 T052 的拆分（js 与 wasm 两段）以保住「哪一段消失」的可读性。
+      # **不要为了「三平台对齐」把 native 塞进另外两个 job**——那是拿稳定性换表面一致。
       #
       # T052：macOS 上进程会在「js 257/257 全过之后」直接消失（#19 / #24），
       # 既不走脚本的 fail()，也不触发 ERR trap。一整段跑完才判死活时，
       # 任何消失都只能落到「某处」。所以 macOS 拆成两个 step：
       # 「哪一段消失」由 GitHub 的 step 状态直接回答，不依赖日志正文（未登录 404）。
-      # 另两平台保持一次跑完——它们从未出现这个现象，拆了只会多两个 step。
+      - name: moon test (four targets, incl. native)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          CI_LOG: ci-test-linux.log
+        run: bash scripts/ci_step_wrapper.sh --targets js,wasm,wasm-gc,native
+
       - name: moon test (js)
         if: runner.os == 'macOS'
         shell: bash
@@ -88,9 +101,11 @@ jobs:
       # 退出码 / 耗时 / 日志行数 / bash 版本 / trace 最后 3 条命令 / 关键字 / 末 8 行。
       # `trace 末尾` 那一组是 #24 里唯一没被拿来用的证据——trace 停在 `+ failed=0`
       # 说明下一条语句还没开始，把最后几条 `+` 行打出来就能从「某处」缩到「这一条之后」。
-      - name: moon test (CI-safe targets)
-        if: runner.os != 'macOS'
+      - name: moon test (js / wasm / wasm-gc)
+        if: runner.os == 'Windows'
         shell: bash
+        env:
+          CI_LOG: ci-test-win.log
         run: bash scripts/ci_step_wrapper.sh
 
   escape-watch:
