@@ -47,10 +47,13 @@ jobs:
           git diff --exit-code
 
       # G12：静态检查脚本里的「多字节字符紧邻变量展开」。
-      # 这条不依赖 moon，放在工具链步骤之后、测试之前，任何平台都跑（ubuntu 上就够了）。
-      # 它守的缺陷只在 macOS 的 bash 3.2 上现形（#19 起连续多次「静默消失」的根因），
-      # 在 bash 5 上永远绿——所以必须由静态检查代劳。
+      # 这条守的缺陷只在 macOS 的 bash 3.2 上现形（#19 起连续多次「静默消失」的根因），
+      # 但检查本身与平台无关——脚本内容是同一份，所以在 Linux 上跑一遍就够。
+      # 只在 Linux 跑还有个副作用值得记：#30 里这道门禁在 macOS 上 exit 1 却没有任何
+      # 输出（python3 在那台机器上的行为没查清），现在门禁会把自身的 stderr 一起打出来，
+      # 再出问题不会再是「静默 exit 1」——那正是它要防的那种失败。
       - name: multibyte-var guard (bash 3.2 hazard)
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/check_multibyte_var.sh
 

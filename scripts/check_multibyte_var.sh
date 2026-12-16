@@ -34,36 +34,51 @@ else
   exit 0
 fi
 
-"$PY" - "$@" <<'PY'
+OUT=$("$PY" - "$@" <<'PY' 2>&1
 import pathlib
 import re
 import sys
+import traceback
 
-# `$name` / `$1` / `$*` … 后面紧跟非 ASCII 字节，且没有 `{}` 界定。
-PAT = re.compile(r"\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!])([^\x00-\x7f])")
+try:
+    # `$name` / `$1` / `$*` … 后面紧跟非 ASCII 字节，且没有 `{}` 界定。
+    PAT = re.compile(r"\$(\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!])([^\x00-\x7f])")
 
-roots = sys.argv[1:] or ["scripts"]
-bad = []
-for root in roots:
-    for p in sorted(pathlib.Path(root).rglob("*.sh")):
-        text = p.read_text(encoding="utf-8", errors="replace")
-        for i, line in enumerate(text.splitlines(), 1):
-            if line.lstrip().startswith("#"):
-                continue
-            for m in PAT.finditer(line):
-                if m.group(1).startswith("{"):
+    roots = sys.argv[1:] or ["scripts"]
+    bad = []
+    for root in roots:
+        for p in sorted(pathlib.Path(root).rglob("*.sh")):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            for i, line in enumerate(text.splitlines(), 1):
+                if line.lstrip().startswith("#"):
                     continue
-                bad.append(f"{p}:{i}: {m.group(0)!r}  ← 多字节字符紧邻变量展开，改用 ${{}} 界定")
+                for m in PAT.finditer(line):
+                    if m.group(1).startswith("{"):
+                        continue
+                    bad.append(f"{p}:{i}: {m.group(0)!r}  ← 多字节字符紧邻变量展开，改用 ${{}} 界定")
 
-if bad:
-    print("✗ 发现多字节字符紧邻变量展开（bash 3.2 会读串变量名，set -u 下直接退出）：")
-    for b in bad:
-        print("  " + b)
-    print("")
-    print("  写法：`" + "$" + "total（`  →  错误；  `${total}（`  →  正确")
-    print("  这条缺陷在 Linux/Windows 的 bash 5 上不会出现，只有 macOS 的 bash 3.2 暴露。")
-    print(f"::error::多字节字符紧邻变量展开 {len(bad)} 处（bash 3.2 下会 unbound 退出）")
+    if bad:
+        print("✗ 发现多字节字符紧邻变量展开（bash 3.2 会读串变量名，set -u 下直接退出）：")
+        for b in bad:
+            print("  " + b)
+        print("")
+        print("  写法：`" + "$" + "total（`  →  错误；  `${total}（`  →  正确")
+        print("  这条缺陷在 Linux/Windows 的 bash 5 上不会出现，只有 macOS 的 bash 3.2 暴露。")
+        raise SystemExit(1)
+
+    print(f"✓ 多字节字符紧邻变量展开：0 处（检查了 {', '.join(roots)}）")
+except SystemExit:
+    raise
+except BaseException:  # noqa: BLE001
+    # 检查脚本自己出错也必须看得见：否则「静默 exit 1」会重演它正在防的那种失败。
+    print("✗ 检查脚本自身异常：")
+    traceback.print_exc()
     raise SystemExit(1)
-
-print(f"✓ 多字节字符紧邻变量展开：0 处（检查了 {', '.join(roots)}）")
 PY
+)
+rc=$?
+printf '%s\n' "$OUT"
+if [ "$rc" -ne 0 ] && [ -n "${GITHUB_ACTIONS:-}" ]; then
+  printf '::error::%s\n' "$(printf '%s' "$OUT" | tail -n 3 | tr '\n' ' ' | cut -c1-1500)"
+fi
+exit "$rc"
