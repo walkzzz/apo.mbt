@@ -1161,8 +1161,18 @@ step 7: Complete job                  -&gt; success</code></pre>
     <p><strong>本机门禁</strong>：G1–G13 全过（G10 为 14/16，跳过 2 项因本地模型不在线，属已知常态）。</p>
   </div>
 
+  <h3>这个开关当天就用上了</h3>
+  <p>它造出来当天就给出这一轮最有说服力的一组对照：</p>
+  <table>
+    <tr><th>run</th><th>提交</th><th>内容</th><th>结论</th><th>时长</th></tr>
+    <tr><td><code>#40</code></td><td><code>2368ada</code></td><td>T055</td><td><code>failure</code>，6 job 全 <code>internal-server-error</code>；<code>--run 40</code> 复盘判 <strong>rc=3 平台侧</strong></td><td>15m3s</td></tr>
+    <tr><td><code>#41</code></td><td><code>be27f83</code></td><td>T056（本轮）</td><td><code>success</code>，<strong>rc=0</strong></td><td><strong>2m8s</strong></td></tr>
+  </table>
+
+  <p><code>#39</code> 是 15m4s、<code>#40</code> 是 15m3s——<strong>两次「失败」的时长几乎相同，而真正跑起来的那次只用了 2 分 8 秒</strong>。如果把这 15 分钟读成「测试很慢」，就会去优化根本不慢的东西；如果读成「代码坏了」，就会去改本来没坏的代码。</p>
+
   <div class="callout">
-    <p><strong>边界</strong>：① <code>--run</code> 只能在窗口内找（默认 25 次），更早的 run 仍需放大 <code>--limit</code>；② 它判的是<strong>归因</strong>，不改变「红在平台侧也不算绿」这条铁律——<code>#40</code>、<code>#41</code> 仍要自己跑绿，本轮写作时 <code>#40</code> 仍 <code>queued</code>、<code>#41</code> <code>in_progress</code>，所以本轮<strong>没有</strong>任何一次远端全绿可以作为收尾证据；③ <code>#39</code> 的红虽然查明在平台侧，但「平台为什么 15 分钟才把它判死」我没有答案——<code>Correlation ID</code> 是给 GitHub 支持用的，我读不到它背后的东西。</p>
+    <p><strong>边界</strong>：① <code>--run</code> 只能在窗口内找（默认 25 次），更早的 run 仍需放大 <code>--limit</code>；② 它判的是<strong>归因</strong>，不改变「红在平台侧也不算绿」这条铁律——<code>#40</code> 按 3 处理，同一份代码要另一次真跑绿才算数，<code>#41</code> 的 <code>success 2m8s</code> 才是那个绿；③ <code>#39</code>／<code>#40</code> 为何都要 15 分钟才被平台判死，我没有答案——<code>Correlation ID</code> 是给 GitHub 支持用的，我读不到它背后的东西，能说的只有「step 级全绿 + 注解在 job 层」。</p>
   </div>
 </section>
 </main>
