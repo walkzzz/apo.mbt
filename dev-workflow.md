@@ -111,3 +111,14 @@ git config core.hooksPath .githooks   # 仓库内已配置
    重载后旧执行上下文失效再读会抛 `Illegal invocation`。对策：清场前先关同源页面，重载后重取页面并重试读数。
 
 判断标准只有一条：**能不能用一条命令重复跑出同一组读数**。跑不出，就先怀疑验收脚本，而不是先改产品。
+
+## 7. 读远端状态的三条纪律
+
+1. **没有结论 ≠ 红**。`queued` / `in_progress` 是「还没跑」，不是「跑坏了」（T055）。退出码 `2` 同时表示
+   「读不到」和「未跑完」——两者都在说「此刻不能判」，此时唯一正确的动作是等，不是改代码。
+2. **红在平台侧 ≠ 门禁失败**（退出码 `3`）。`Internal server error. Correlation ID: …` 与
+   `The job was not acquired by Runner` 出现在 job 层、不经任何 `run:`。判据不是「注解里有没有这句话」，
+   而是「有没有任何 step 级失败」——`#39` 的 job `153266167533` 从 `Set up job` 到 `Complete job` 全 success。
+3. **判之前先确认你看的是哪个 run**。默认只判最新一次，而平台抖动时下一次推送会立刻把它盖住（T056）。
+   复盘历史用 `--run <N> --workflow <file>`；`--run` 单给会被拦下，因为 run 号是每个 workflow 各自的序列。
+

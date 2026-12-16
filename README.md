@@ -187,6 +187,7 @@ bash scripts/check_desktop_contract.sh      # 单跑 G13：桌面壳契约（sin
 bash scripts/check_desktop_contract.sh --selftest  # 自测：造坏样本，断言每条检查都会红
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
+bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
 bash scripts/ci_test_targets.sh --all-targets  # 全模块四目标一次跑完（等价 G4）
 bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（规则备查；运行已不再需要它）
@@ -317,6 +318,9 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   - **`The job was not acquired by Runner of type hosted`** → 平台侧容量（macOS arm64 官方明写会排队）。机器没给到 ≠ 断言失败。
   后两类读成红会让人去改本来没坏的代码，读成绿会让门禁失去意义——所以 `scripts/ci_status.sh` 直接把它们分开：
   `0` 全绿 / `1` 门禁失败 / `2` 证据不足 / `3` 红在平台侧。看远端状态时用退出码判断，别只看 ✗ 的个数。
+- **复盘某一个历史 run**：默认只判「最新一次」，而平台抖动时下一个 run 会立刻盖住上一个（`#39` 排了 15 分钟才判死，
+  同时 `#40` 已在排队，「#39 算红还是平台侧」就查不了了）。用 `bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps`
+  指定那一个 run；`--run` **必须**配 `--workflow`，因为 run 号是每个 workflow 各自的序列（`stable_check` 的 #39 与 `ui_gate` 的 #39 无关）。
 - **唯一还红的 `Deploy`**：`pages-deploy` 的 `Deploy` 步骤要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，
   这是仓库侧的一次点击，脚本与凭据都改不了，也不假装能修。
 - **别把本机的 245/245 与 93.1% 当成 CI 结论引用**：它们只证明这台机器。远端状态请跑

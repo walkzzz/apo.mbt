@@ -1499,6 +1499,59 @@ stable_check.yml  #39  queued  Queued  356c850
 
 **诚实边界**：① 这次修的只是**读法**，`#39` 本身的结论我并不知道——它在写作时仍在排队（macOS arm64 容量，`Due to capacity constraints` 那句警告又出现了），「不知道」就要说不知道；② 退出码 2 现在有两个来源（读不到 / 未跑完），两者在输出里分节打印以示区别，但**调用方若只看退出码，无法区分**——这是刻意的：凡「没有结论」都不该被当成红或绿；③ `pages-deploy.yml` 的 `#39` 是 `success 34s`，`Deploy` 不再红——那是仓库 Settings → Pages 被改成「GitHub Actions」的结果，不是这一轮改的。
 
+### 2026-12-16（第四十轮）— T056：只认「最新一次」，等于没有历史
+
+**`#39` 后来有了结论，而它证明 T055 修对了方向、也暴露了下一个洞。**
+
+排了 15 分 4 秒之后，平台把 `#39` 判成 `failure`，6 个 job **全部**带同一条注解：
+
+```
+Internal server error. Correlation ID: 01552663-a929-4577-be20-7b5f5cbed7b7
+```
+
+其中一个 macOS job 另带 `was not acquired by Runner of type hosted` 和 `Due to capacity constraints`。抽查 job `153266167533` 的全部 step：
+
+```
+step 1: Set up job                  -> success
+step 2: Run actions/checkout@v4     -> success
+step 3: escape rate watch           -> success
+step 6: Post Run actions/checkout@v4 -> success
+step 7: Complete job                -> success
+```
+
+**从 `Set up job` 到 `Complete job`，没有一条 `run:` 失败。** 这个红不在本仓库的任何一行上。这正是退出码 3 存在的理由。
+
+**但当时判不出来**：`ci_status.sh` 只认「最新一次」。`#39` 红掉的同时 `#40`（`2368ada`）已经推上去并排队，latest 立刻变成了一个 `queued` 的 run。于是「`#39` 到底算红还是平台侧」这件事，**只能靠翻网页**——判定器自己看不见它。
+
+这与前面几轮仍是一族：T031 读不到就判红、T055 没跑完就判红，这一轮是**看得见却不许看**。三次都是「没有信息被当成信息」，只是这次「没有信息」是我自己造成的：我把窗口开在「最新」，历史就永远在窗口外。
+
+**修法**：
+
+| 用法 | 行为 |
+| --- | --- |
+| `--run <N>` | 只判指定的那一个 run；窗口里没有它 → 记「读不到」并退出码 2，**不悄悄退回最新一次** |
+| `--run` 未配 `--workflow` | 直接拦下，退出码 2 |
+| 不给 `--run` | 行为与之前完全一致 |
+
+第三条规则是这一轮真正学到的：**run 号是每个 workflow 各自的一条序列**。`stable_check` 的 `#39` 和 `ui_gate` 的 `#39` 是两个毫不相干的 run。第一次试 `--run 39 --limit 3` 时，`ui_gate` 最近 25 次里根本没有 39 号，它被记成「读不到」，整体退回退出码 2——**一个纯粹的用法错误，长得跟网络故障一模一样**。这类错误不该靠人眼看输出分辨，应该在入口断掉。
+
+**同一份 `#39` 数据，三种读法**：
+
+```
+--run 39（不配 workflow）                     → rc=2「必须配 --workflow」
+--run 39 --workflow stable_check.yml --steps  → rc=3「平台侧，不是门禁判定」
+                                              job 153266167533：internal-server-error
+                                              job 153266167799：internal-server-error
+                                              job 153266167096：internal-server-error
+                                              job 153266167495：internal-server-error、runner-not-acquired、capacity
+                                              job 153266167721：internal-server-error
+                                              job 153266167863：internal-server-error
+```
+
+而在 T055 修好之前，同一份数据得到的是「✗ 门禁判定失败 / rc=1」。
+
+**诚实边界**：① `--run` 只能在窗口内找（默认 25 次），更早的 run 仍需放大 `--limit`；② 它判的是**归因**，不改变「红在平台侧也不算绿」这条铁律——`#40`、`#41` 仍要自己跑绿，本轮写作时 `#40` 仍 `queued`、`#41` `in_progress`，所以本轮**没有**任何一次远端全绿可以作为收尾证据；③ `#39` 的红虽然查明在平台侧，但「平台为什么 15 分钟才把它判死」我没有答案——`Correlation ID` 是给 GitHub 支持用的，我读不到它背后的东西；④ 本机 G1–G13 全过（G10 为 14/16，跳过 2 项因本地模型不在线，属已知常态）。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）

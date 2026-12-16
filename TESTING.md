@@ -488,6 +488,42 @@ T049 把桌面壳拆成独立模块之后，暴露了一个更难看的空白：
 
 **边界**：① 这次修的是**读法**，`#39` 本身的结论当时并不知道（仍在排队，macOS arm64 容量的警告又出现了）——「不知道」就说不知道；② 退出码 2 现在有两个来源（读不到 / 未跑完），输出里分节打印以示区别，但只看退出码无法区分，这是刻意的：凡「没有结论」都不该被当成红或绿；③ `pages-deploy.yml` 的 `#39` 是 `success 34s`，`Deploy` 不再红——那是仓库 Settings → Pages 被改成「GitHub Actions」的结果，不是这一轮改的。
 
+**6.17 T056：只认「最新一次」，等于没有历史**
+
+`#39` 后来有了结论：排 **15m4s** 后被判 `failure`，6 个 job **全部**带同一条 `Internal server error. Correlation ID: 01552663-a929-4577-be20-7b5f5cbed7b7`，其中一个 macOS job 另带 `was not acquired by Runner of type hosted` 与 `Due to capacity constraints`。抽查 job `153266167533` 的全部 step：
+
+```
+step 1: Set up job                   -> success
+step 2: Run actions/checkout@v4      -> success
+step 3: escape rate watch            -> success
+step 6: Post Run actions/checkout@v4 -> success
+step 7: Complete job                 -> success
+```
+
+**从 `Set up job` 到 `Complete job` 没有一条 `run:` 失败。** 这个红不在本仓库任何一行上。
+
+但当时判不出来：判定只认 latest，而 `#40`（`2368ada`）一推上去并排队，latest 立刻变成一个 `queued` 的 run。**「`#39` 到底算红还是平台侧」这件事只能靠翻网页**——判定器自己看不见它。这与 T031、T055 仍是一族，只是「没有信息」这次是我自己造成的：窗口开在「最新」，历史就永远在窗口外。
+
+| 用法 | 行为 |
+| --- | --- |
+| `--run <N>` | 只判指定那一个 run；窗口里没有它 → 「读不到」，退出码 2，**不悄悄退回最新一次** |
+| `--run` 未配 `--workflow` | 直接拦下，退出码 2 |
+| 不给 `--run` | 与之前完全一致 |
+
+第三条是这一轮真正学到的：**run 号是每个 workflow 各自的一条序列**。`stable_check` 的 `#39` 与 `ui_gate` 的 `#39` 毫不相干。第一次试 `--run 39 --limit 3` 时，`ui_gate` 最近 25 次里没有 39 号，被记成「读不到」，整体退回退出码 2——**一个纯粹的用法错误，长得跟网络故障一模一样**。这类错误不该靠人眼分辨，应该在入口断掉。
+
+同一份 `#39` 数据，三种读法：
+
+```
+--run 39（不配 workflow）                     → rc=2「必须配 --workflow」
+--run 39 --workflow stable_check.yml --steps  → rc=3「平台侧，不是门禁判定」
+```
+
+而 T055 修好之前，同一份数据得到的是 rc=1「门禁判定失败」。
+
+**边界**：① `--run` 只能在窗口内找（默认 25 次），更早的 run 仍需放大 `--limit`；② 它判的是**归因**，不改变「红在平台侧也不算绿」——`#40`、`#41` 仍要自己跑绿，写作时 `#40` 仍 `queued`、`#41` `in_progress`，故本轮没有远端全绿可作收尾证据；③ `#39` 为何 15 分钟才被平台判死仍无答案，`Correlation ID` 只对 GitHub 支持有意义，我读不到它背后；④ 本机 G1–G13 全过（G10 为 14/16，跳过 2 项因本地模型不在线）。
+
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

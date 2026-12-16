@@ -1114,6 +1114,57 @@ ok --target js --release（257 条）/ native --release（245 条） …</code><
     <p><strong>边界</strong>：① 这次修的只是<strong>读法</strong>，<code>#39</code> 本身的结论我并不知道——它在写作时仍在排队（macOS arm64 容量，<code>Due to capacity constraints</code> 那句警告又出现了），「不知道」就要说不知道；② 退出码 2 现在有两个来源（读不到 / 未跑完），两者在输出里分节打印以示区别，但<strong>调用方若只看退出码无法区分</strong>——这是刻意的：凡「没有结论」都不该被当成红或绿；③ <code>pages-deploy.yml</code> 的 <code>#39</code> 是 <code>success 34s</code>，<code>Deploy</code> 不再红——那是仓库 Settings → Pages 被改成「GitHub Actions」的结果，不是这一轮改的。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">42</span>第四十轮：只认「最新一次」，等于没有历史</h2>
+
+  <p><code>#39</code> 后来有了结论，而它证明 T055 修对了方向、也暴露了下一个洞。</p>
+
+  <p>排了 <strong>15 分 4 秒</strong>之后，平台把 <code>#39</code> 判成 <code>failure</code>，6 个 job <strong>全部</strong>带同一条注解：</p>
+  <pre><code>Internal server error. Correlation ID: 01552663-a929-4577-be20-7b5f5cbed7b7</code></pre>
+
+  <p>其中一个 macOS job 另带 <code>was not acquired by Runner of type hosted</code> 和 <code>Due to capacity constraints</code>。抽查 job <code>153266167533</code> 的全部 step：</p>
+  <pre><code>step 1: Set up job                    -&gt; success
+step 2: Run actions/checkout@v4       -&gt; success
+step 3: escape rate watch             -&gt; success
+step 6: Post Run actions/checkout@v4  -&gt; success
+step 7: Complete job                  -&gt; success</code></pre>
+
+  <p><strong>从 <code>Set up job</code> 到 <code>Complete job</code>，没有一条 <code>run:</code> 失败。</strong>这个红不在本仓库的任何一行上——正是退出码 3 存在的理由。</p>
+
+  <p>但当时判不出来：<code>ci_status.sh</code> 只认「最新一次」。<code>#39</code> 红掉的同时 <code>#40</code>（<code>2368ada</code>）已经推上去并排队，latest 立刻变成了一个 <code>queued</code> 的 run。于是「<code>#39</code> 到底算红还是平台侧」这件事，<strong>只能靠翻网页</strong>。</p>
+
+  <p>这与前面几轮仍是一族：T031 读不到就判红、T055 没跑完就判红，这一轮是<strong>看得见却不许看</strong>。三次都是「没有信息被当成信息」，只是这次「没有信息」是我自己造成的：我把窗口开在「最新」，历史就永远在窗口外。</p>
+
+  <h3>修法</h3>
+  <table>
+    <tr><th>用法</th><th>行为</th></tr>
+    <tr><td><code>--run &lt;N&gt;</code></td><td>只判指定的那一个 run；窗口里没有它 → 记「读不到」并退出码 2，<strong>不悄悄退回最新一次</strong></td></tr>
+    <tr><td><code>--run</code> 未配 <code>--workflow</code></td><td>直接拦下，退出码 2</td></tr>
+    <tr><td>不给 <code>--run</code></td><td>行为与之前完全一致</td></tr>
+  </table>
+
+  <p>第三条是这一轮真正学到的：<strong>run 号是每个 workflow 各自的一条序列</strong>。<code>stable_check</code> 的 <code>#39</code> 和 <code>ui_gate</code> 的 <code>#39</code> 是两个毫不相干的 run。第一次试 <code>--run 39 --limit 3</code> 时，<code>ui_gate</code> 最近 25 次里根本没有 39 号，它被记成「读不到」，整体退回退出码 2——<strong>一个纯粹的用法错误，长得跟网络故障一模一样</strong>。这类错误不该靠人眼看输出分辨，应该在入口断掉。</p>
+
+  <h3>同一份 <code>#39</code> 数据，三种读法</h3>
+  <pre><code>--run 39（不配 workflow）                     -&gt; rc=2「必须配 --workflow」
+--run 39 --workflow stable_check.yml --steps  -&gt; rc=3「平台侧，不是门禁判定」
+                                              job 153266167533：internal-server-error
+                                              job 153266167799：internal-server-error
+                                              job 153266167096：internal-server-error
+                                              job 153266167495：internal-server-error、runner-not-acquired、capacity
+                                              job 153266167721：internal-server-error
+                                              job 153266167863：internal-server-error</code></pre>
+
+  <p>而在 T055 修好之前，同一份数据得到的是「<code>✗ 门禁判定失败 / rc=1</code>」。</p>
+
+  <div class="callout ok">
+    <p><strong>本机门禁</strong>：G1–G13 全过（G10 为 14/16，跳过 2 项因本地模型不在线，属已知常态）。</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① <code>--run</code> 只能在窗口内找（默认 25 次），更早的 run 仍需放大 <code>--limit</code>；② 它判的是<strong>归因</strong>，不改变「红在平台侧也不算绿」这条铁律——<code>#40</code>、<code>#41</code> 仍要自己跑绿，本轮写作时 <code>#40</code> 仍 <code>queued</code>、<code>#41</code> <code>in_progress</code>，所以本轮<strong>没有</strong>任何一次远端全绿可以作为收尾证据；③ <code>#39</code> 的红虽然查明在平台侧，但「平台为什么 15 分钟才把它判死」我没有答案——<code>Correlation ID</code> 是给 GitHub 支持用的，我读不到它背后的东西。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
