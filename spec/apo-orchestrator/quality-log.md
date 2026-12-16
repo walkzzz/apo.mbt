@@ -1898,6 +1898,8 @@ bash scripts/quality_gate.sh                                        # rc=0
 ⑤ 本机改过用户环境变量 `OLLAMA_ORIGINS=https://proton.localhost`（D64 的取证需要）。撤销：`[Environment]::SetEnvironmentVariable('OLLAMA_ORIGINS',$null,'User')`。撤销后 `-Fix` 依然可用——它不依赖这个变量，而是启动时直接传。
 ⑥ 191 行起的 `desktop/app` 仍然 0 条单元测试。本轮新增的全是脚本与判据，`moon test` 覆盖不到；取证靠上面四段实跑输出。
 
+⑦ 远端读数：`8e29c84` 三个 workflow 均 success（`pages-deploy` #52 36s / `stable_check` #52 1m26s / `ui_gate` #45 1m53s），`ci_status.sh --limit 2` rc=0。查这一次时公众号 HTTPS 到 github.com 连续三次 `WinError 10060/10054`、`TimeoutError`——**读不到就是读不到**，脚本 rc=2 如实说「证据不足」，等通了再判，没有把超时写成绿。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）
