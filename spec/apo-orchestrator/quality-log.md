@@ -1318,7 +1318,20 @@ scripts/ci_test_targets.sh: line 308: TARGETS: unbound variable
 | 每个 `step` 实时写 step summary + `::notice::` | step summary 是逐行追加的，进程后来死了，之前写的行仍在——这是「静默消失」时唯一还能读的进度 |
 | `EXIT` trap 兜底 | 覆盖一切**未经 `fail()`** 的退出（unbound variable、语法错、别处的 exit），带 rc 与最后一条命令。它盖不住 SIGKILL，那半边仍交给 wrapper |
 
-**诚实边界**：① **macOS 是否真的变绿，这一轮还没有证据**——D55 的修复推上去之后的新 run（`e42a199`）在收尾时还没读到，所以只能说「根因已定位、写法已全量修正、门禁已就位」，不能说「CI 已绿」；② D51/D53 的结论要撤回：D51 的改动（去掉 `set -e`）不影响正确性，可以保留，但**它不是根因**，文档里此前的归因已在此处更正；③ G12 在 macOS 上的那次 `exit 1` 仍未查明具体原因（已改为只在 Linux 跑，并把自身 stderr 打出来），属于「已知未解」，不当作已修。
+**修复之后 macOS 真的绿了（这是本轮唯一一条不需要推断的结论）**：
+
+`#31`（`e42a199`）与 `#32`（`d191dbb`）连续两次整体 `SUCCESS`。`#32` 的 macOS job `153157498809` 上，两条 notice 是原文：
+
+```
+moon test (js)              step 结束 --targets js --no-check：rc=0 耗时=16s 日志=358 行
+moon test (wasm / wasm-gc)  step 结束 --targets wasm,wasm-gc --no-check：rc=0 耗时=18s 日志=600 行
+```
+
+同一 job 的 `ok --target` 行给出用例数：js `257` ×2（debug + release）、wasm `245` ×2、wasm-gc `245` ×2；环境行是 `Darwin 25.6.0 arm64；bash 3.2.57(1)-release`。
+
+对照 `#29` 的同一台机器：check 略过之后 **1 秒内退出、rc=1、`line 308: TARGETS: unbound variable`**。同一份测试、同一台 runner 型号、同一个 bash 3.2.57，改的只是 28 处 `${var}`——**这就是根因的判决性证据**。
+
+**诚实边界**：① macOS 变绿的范围是「CI 可判定集」：四目标 check + js / wasm / wasm-gc 的 debug 与 release；**native 测试仍不在 CI 里**（CEF / gtk 依赖，本机 G4 负责），这条老边界没有变；② `pages-deploy` 的 `Deploy` 仍红，需要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧一次点击，本轮无法代做；③ G12 在 macOS 上那次 `exit 1` 的具体原因仍未查明（该 step 已限定 Linux 跑，并把自身 stderr 打出来），属于「已知未解」，不当作已修；④ D51（`set -e`）与 D53（进程被杀）的结论撤回：前者改动无害可留，后者只是推测。
 
 ---
 ## 逃逸缺陷回写通道（L4 外环）

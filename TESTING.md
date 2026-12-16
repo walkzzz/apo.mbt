@@ -398,6 +398,8 @@ line 308 是 `step "测试（$TARGETS；…）"`。**bash 3.2 在 `$var` 紧跟�
 
 G12 自己也在同一轮踩了坑：`#30` 里它在 macOS 上 `exit 1` 却零输出——正是它要防的「静默退出」发生在自己身上。处置：捕获 python 的 stdout+stderr 一起打印、异常走 traceback，并把该 step 限定在 Linux（脚本是同一份，跑一遍就够）。这一条仍是「已知未解」，不写成已修。
 
+**验绿**：`#31`（`e42a199`）与 `#32`（`d191dbb`）连续两次整体 SUCCESS。`#32` 的 macOS job 上，`moon test (js)` 与 `moon test (wasm / wasm-gc)` 分别 `rc=0 耗时=16s` 与 `rc=0 耗时=18s`，用例数 257×2 / 245×2 / 245×2，环境 `Darwin 25.6.0 arm64；bash 3.2.57`。对照 `#29` 同机「1 秒内退出 + `TARGETS: unbound variable`」，即为判决性证据。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：
