@@ -158,6 +158,12 @@ run_tests() {
     fail "失败：moon test $*（$failed 条用例失败）" "$out"
   fi
   echo "  ✓ $total/$total（moon test $*）"
+  # 每段完成都打一条公开可读的记录。macOS 上脚本曾在「这段刚过、下一段还没开始」
+  # 时直接消失（#24 的 trace 停在 failed=0，连下一条 if 的 trace 都没有），
+  # 那种消失没有任何注解可查。这条 notice 让人至少能说清「最后完成的是哪一段」。
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    printf '::notice::ok %s（%s 条）\n' "$*" "$total"
+  fi
 }
 
 # 包列表：用 `git ls-files` 而不是 `find`。
