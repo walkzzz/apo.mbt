@@ -1687,6 +1687,64 @@ US-1   多步编排闭环   —   跳过：本地模型探测失败（…），�
 
 **诚实边界**：① `2041–2061ms` 是**这台机器**的读数，别处的 Ollama 可能更快或更慢，10 秒不是普适真理而是五倍余量；② 三次重试与 500ms 间隔也是经验值，`probe_failed` 的真因（连接被拒 vs 超时）只体现在异常类型上，没有细分；③ `APO_LLM_PROBE_URL` 只为取证存在，**它能让探测失败，也能让人把地址指到别处去凑一个 16/16**——这是一条刻意的后门，代价写在这里；④ 本机 G1–G13 全过，G10 为 **16/16**。
 
+### 2026-12-16（第四十三轮）— T059：全仓库唯一能证明「窗口真能开」的脚本，从没被跑过
+
+**先确认这一轮要补的不是旧账。** 上几轮一直挂着的 `FR-027` / `SC-009` 摘白，这轮先查了一遍现状：
+
+```
+FR-027   ✅ closed(v) 验证器 scripts/check_distribution.sh：…
+SC-009   ✅ closed(v) 验证器 scripts/check_distribution.sh：…
+汇总：closed=38（含验证器形态 2）untested=0 orphaned=0 missing=0 pending=0
+```
+
+白名单已经是空的。T045 的「显式验证器」形态确实把那条洞堵上了，这一轮不需要再动它。
+
+**真正的洞在另一处。** G13 的脚本头自己写着「一条 grep 换不来一次真实启动，这里不假装能换」，把这件事交给了 `scripts/proton/desktop_smoke.ps1`；G11 的判据是「`desktop_smoke.ps1` 存在且含 `remote-debugging-port`」。把两句放在一起看，问题是显然的：
+
+> 全仓库唯一能证明「桌面窗口真能开、首屏真能读、IndexedDB 真能恢复」的脚本，**没有任何门禁驱动它**。它要求人先手动启动打包应用，于是「它还能跑」只是记忆，不是证据。
+
+而这恰好是 `desktop/app` 长期「0 条用例」的另一半含义：不是没人写，是**它的验收形态注定不是单元测试**（32 行全是 Proton API 调用，没有可单测的纯逻辑），于是证据只能来自「真的跑一次」——而「真的跑一次」从没被自动化。
+
+**做法**：新增 G14 `scripts/check_desktop_runtime.sh`，四步闭环：
+
+| 步骤 | 做什么 | 为什么这样做 |
+| --- | --- | --- |
+| 起 | 启动 `desktop-dist/apo/apo.exe`（带 `--remote-debugging-port=9223` + LNA 开关） | 不带 LNA 开关时 loopback 请求会悬停（D12/D13） |
+| 等 | 轮询 CDP 端口，上限 40s | 实测 1 秒内就绪，40s 是留给冷启动的余量 |
+| 探 | `desktop_smoke.ps1 -Probe`（只读） | 只读就不需要 Ollama，也不改持久层 |
+| 收 | `trap` + `taskkill //T //F` 杀进程树 | 与 G10 同一规矩：不留自启进程给下一轮复用成假环境 |
+
+一个细节值得写下来：端口已有人听时**复用它，不启动也不杀**。原因是 `single_instance(enabled=true)`——新起的第二个实例会把参数交给第一个然后自己退出，我拿到的 PID 会立刻消失，而 CDP 端口仍然属于别人。与其猜，不如认下来。
+
+**取证**：
+
+```
+负向：bash scripts/check_desktop_runtime.sh --selftest
+  ✓ 负向①：产物缺失被识别为 expected-absent
+  ✓ 负向②：CDP 连不上时探针返回非零
+
+常态：bash scripts/check_desktop_runtime.sh
+  ✓ CDP 就绪（约 0s）
+  ✓ 窗口能开、首屏能读：[2/4] 首屏：APO 编排台 | 任务 0 | 消息 3
+  ✓ 持久层可恢复（SC-007 的桌面路径）
+  EVIDENCE: cond=verified
+```
+
+持久层那行是完整的原文：`注册表 2 项｜任务 3 条｜审计链 21 条｜…`——这不是脚本自说自话，是页面从 IndexedDB 里真读出来的。跑完 `apo.exe` 进程数归零。
+
+**G12 当场抓住了写这个脚本的人。** 第一次全量门禁直接红在 G12：
+
+```
+scripts\check_desktop_runtime.sh:47: '$SMOKE（'
+scripts\check_desktop_runtime.sh:77: '$EXE）'
+scripts\check_desktop_runtime.sh:137: '$rc（' / '$OUT）'
+scripts\check_desktop_runtime.sh:150: '$miss（' / '$OUT）'
+```
+
+**6 处，全是我刚写的。** 改成 `${var}` 后归零。这件事比新增一条门禁更能说明 G12 的价值：它不认作者，也不因为「这段是今天写的」就放过——而它防的那个缺陷（macOS bash 3.2 把中文首字节并进变量名）在这台 Windows 上永远复现不了。
+
+**诚实边界**：① 它证明「窗口能开 + 首屏能读 + 持久层能恢复」，**不证明**「提交任务能跑出编排」——后者要 Ollama 且要几分钟，仍属人工验收（`desktop_smoke.ps1 -Task ...`）；② 它验的是**已存在的产物**，不重新打包，因此发现不了「改了源码忘了重打包」，那由 `proton/package.sh` 负责；③ 没有产物时打印 `EVIDENCE: cond=expected-absent` 并**如实缺席**，不当通过——CI 上这个文件永远不存在，所以 G14 不进 CI；④ 本机 G1–G14 全过，G10 为 **16/16**（T058 之后第一次完整读数）。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）

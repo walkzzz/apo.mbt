@@ -123,6 +123,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
 | 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | `ui_gate.yml` 的 `distribution` job（ubuntu，先 `build_web.sh` 再 `DIST_ARTIFACT_EXPECT=absent`） |
 | 桌面壳契约（T054） | G13 `check_desktop_contract.sh` | `stable_check.yml` 的 `desktop shell contract` 步骤（三平台，纯 grep） |
+| 桌面壳真实启动（T059） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → `desktop_smoke.ps1 -Probe` → 杀进程树） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 
@@ -579,6 +580,22 @@ step 7: Complete job                 -> success
 **正向**：同一台机器、同一套断言，只改阈值 → `在线`，**通过 16 / 16，跳过 0**，`跳过预算 2 条，实际 0 条`。**负向**（`APO_LLM_PROBE_URL=http://localhost:9/api/tags`）→ `探测失败（第 3 次失败：HttpRequestException（4110ms））`，14/16、跳过 2、理由写「不能判定为「未启动」」、`rc=0`——探测失败既没被吞成通过，也没被判成红。
 
 **边界**：① 2041–2061ms 是这台机器的读数，10 秒是五倍余量而非普适真理；② `APO_LLM_PROBE_URL` 能给探查造失败，也能被用来凑一个 16/16——刻意的后门，代价写明；③ 本机 G1–G13 全过，G10 为 **16/16**。
+
+**6.20 T059：全仓库唯一能证明「窗口真能开」的脚本，从没被跑过**
+
+先确认这一轮要补的不是旧账：`FR-027` / `SC-009` 的摘白早已由 T045 的「显式验证器」形态闭环，`trace_matrix.sh` 当前 `closed=38（含验证器 2）untested=0 pending=0`、白名单为空。
+
+真正的洞在别处。G13 的脚本头写着「一条 grep 换不来一次真实启动」，把这件事交给 `scripts/proton/desktop_smoke.ps1`；G11 的判据只是「该脚本存在且含 `remote-debugging-port`」。两句合起来即：**全仓库唯一能证明「窗口真能开、首屏真能读、IndexedDB 真能恢复」的脚本，没有任何门禁驱动它**——它要求人先手动启动应用，于是「它还能跑」只是记忆。
+
+这也解释了 `desktop/app` 长期「0 条用例」的另一半含义：不是没人写，是**验收形态注定不是单元测试**（32 行全是 Proton API 调用），证据只能来自「真的跑一次」。
+
+新增 G14 `scripts/check_desktop_runtime.sh`：起（产物 + `--remote-debugging-port=9223` + LNA 开关）→ 等（CDP 就绪，40s 上限）→ 探（`desktop_smoke.ps1 -Probe`，只读、不需要 Ollama）→ 收（`trap` + `taskkill //T //F` 杀进程树）。端口已有人听时**复用而不启动也不杀**——`single_instance` 下新起的第二个实例会把参数交给第一个然后自己消失。
+
+**取证**：负向 `--selftest` 两条（产物缺失 → `expected-absent`；端口 1 上探针返回非零）；常态 `EVIDENCE: cond=verified`，首屏 `APO 编排台 | 任务 0 | 消息 3`、持久层 `注册表 2 项｜任务 3 条｜审计链 21 条`，跑完进程数归零。
+
+**G12 当场抓住了写这个脚本的人**：首次全量门禁红在 G12，6 处 `$var（` 全是本轮新写的；改 `${var}` 后归零。它防的那个缺陷（bash 3.2 把中文首字节并进变量名）在这台 Windows 上永远复现不了。
+
+**边界**：① 不证明「提交任务能跑出编排」（要 Ollama，仍属人工验收）；② 不重新打包，发现不了「改了源码忘了重打包」；③ 无产物时 `EVIDENCE: cond=expected-absent` 如实缺席、不当通过，因此不进 CI；④ 本机 G1–G14 全过，G10 为 16/16。
 
 
 ## 7. 规范漂移迁移说明

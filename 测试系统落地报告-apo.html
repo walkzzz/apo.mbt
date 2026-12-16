@@ -1270,6 +1270,55 @@ US-1   多步编排闭环   —   跳过：本地模型探测失败（…），�
     <p><strong>边界</strong>：① 2041–2061ms 是<strong>这台机器</strong>的读数，别处的 Ollama 可能更快或更慢，10 秒不是普适真理而是五倍余量；② 三次重试与 500ms 间隔同样是经验值，<code>probe_failed</code> 的真因（连接被拒 vs 超时）只体现在异常类型上，没有细分；③ <code>APO_LLM_PROBE_URL</code> 只为取证存在——<strong>它能让探测失败，也能让人把地址指到别处去凑一个 16/16</strong>，这是一条刻意的后门，代价写在这里；④ 本机 G1–G13 全过，G10 为 <strong>16/16</strong>。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">45</span>第四十三轮：全仓库唯一能证明「窗口真能开」的脚本，从没被跑过</h2>
+
+  <p>先确认这一轮要补的不是旧账。上几轮一直挂着的 <code>FR-027</code> / <code>SC-009</code> 摘白，先查了一遍现状：</p>
+  <pre><code>FR-027   ✅ closed(v) 验证器 scripts/check_distribution.sh
+SC-009   ✅ closed(v) 验证器 scripts/check_distribution.sh
+汇总：closed=38（含验证器形态 2）untested=0 orphaned=0 missing=0 pending=0</code></pre>
+  <p>白名单已经是空的。T045 的「显式验证器」形态确实把那条洞堵上了，这一轮不需要再动它。</p>
+
+  <p><strong>真正的洞在另一处。</strong>G13 的脚本头自己写着「一条 grep 换不来一次真实启动，这里不假装能换」，把这件事交给了 <code>scripts/proton/desktop_smoke.ps1</code>；G11 的判据是「<code>desktop_smoke.ps1</code> 存在且含 <code>remote-debugging-port</code>」。把两句放在一起看，问题就显出来了：</p>
+
+  <div class="callout">
+    <p>全仓库唯一能证明「桌面窗口真能开、首屏真能读、IndexedDB 真能恢复」的脚本，<strong>没有任何门禁驱动它</strong>。它要求人先手动启动打包应用，于是「它还能跑」只是记忆，不是证据。</p>
+  </div>
+
+  <p>这正是 <code>desktop/app</code> 长期「0 条用例」的另一半含义：不是没人写，是<strong>它的验收形态注定不是单元测试</strong>——32 行全是 Proton API 调用，没有可单测的纯逻辑。证据只能来自「真的跑一次」，而「真的跑一次」从没被自动化。</p>
+
+  <h3>G14：起 → 等 → 探 → 收</h3>
+  <table>
+    <tr><th>步骤</th><th>做什么</th><th>为什么这样做</th></tr>
+    <tr><td>起</td><td>启动 <code>desktop-dist/apo/apo.exe</code>（<code>--remote-debugging-port=9223</code> + LNA 开关）</td><td>不带 LNA 开关时 loopback 请求会悬停（D12/D13）</td></tr>
+    <tr><td>等</td><td>轮询 CDP 端口，上限 40s</td><td>实测 1 秒内就绪，40s 是留给冷启动的余量</td></tr>
+    <tr><td>探</td><td><code>desktop_smoke.ps1 -Probe</code>（只读）</td><td>只读就不需要 Ollama，也不改持久层</td></tr>
+    <tr><td>收</td><td><code>trap</code> + <code>taskkill //T //F</code> 杀进程树</td><td>与 G10 同一规矩：不留自启进程给下一轮复用成假环境</td></tr>
+  </table>
+
+  <p>一个细节值得写下来：端口已有人听时<strong>复用它，不启动也不杀</strong>。因为 <code>single_instance(enabled=true)</code> 会让新起的第二个实例把参数交给第一个然后自己退出——我拿到的 PID 会立刻消失，而 CDP 端口仍属于别人。与其猜，不如认下来。</p>
+
+  <h3>取证</h3>
+  <pre><code>负向：bash scripts/check_desktop_runtime.sh --selftest
+  ✓ 负向①：产物缺失被识别为 expected-absent
+  ✓ 负向②：CDP 连不上时探针返回非零
+
+常态：bash scripts/check_desktop_runtime.sh
+  ✓ CDP 就绪（约 0s）
+  ✓ 窗口能开、首屏能读：[2/4] 首屏：APO 编排台 | 任务 0 | 消息 3
+  ✓ 持久层可恢复（SC-007 的桌面路径）
+  EVIDENCE: cond=verified</code></pre>
+
+  <p>持久层那行是完整原文：<code>注册表 2 项｜任务 3 条｜审计链 21 条｜…</code>——这不是脚本自说自话，是页面从 IndexedDB 里真读出来的。跑完 <code>apo.exe</code> 进程数归零。</p>
+
+  <div class="callout ok">
+    <p><strong>G12 当场抓住了写这个脚本的人。</strong>第一次全量门禁直接红在 G12：<code>scripts\check_desktop_runtime.sh</code> 的 47 / 77 / 137 / 150 行共 <strong>6 处 <code>$var（</code></strong>，全是本轮新写的。改成 <code>${var}</code> 后归零。它防的那个缺陷（macOS bash 3.2 把中文首字节并进变量名）在这台 Windows 上永远复现不了——<strong>门禁不认作者，也不因为「这段是今天写的」就放过。</strong></p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 它证明「窗口能开 + 首屏能读 + 持久层能恢复」，<strong>不证明</strong>「提交任务能跑出编排」——后者要 Ollama，仍属人工验收（<code>desktop_smoke.ps1 -Task ...</code>）；② 它验的是<strong>已存在的产物</strong>，不重新打包，因此发现不了「改了源码忘了重打包」；③ 没有产物时打印 <code>EVIDENCE: cond=expected-absent</code> 并<strong>如实缺席</strong>，不当通过——CI 上这个文件永远不存在，所以 G14 不进 CI；④ 本机 G1–G14 全过，G10 为 <strong>16/16</strong>。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

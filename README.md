@@ -185,6 +185,8 @@ UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，�
 bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约（FR-027 / SC-009）
 bash scripts/check_desktop_contract.sh      # 单跑 G13：桌面壳契约（single_instance / asset / dist 路径 / debug 关）
 bash scripts/check_desktop_contract.sh --selftest  # 自测：造坏样本，断言每条检查都会红
+bash scripts/check_desktop_runtime.sh       # 单跑 G14：起打包产物 → 等 CDP → 只读探针（首屏 / 持久层）→ 杀掉进程树
+bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失要如实缺席、CDP 连不上要报错
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
