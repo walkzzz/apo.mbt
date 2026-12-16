@@ -42,3 +42,49 @@ test "llm_downgrade_notice：真失败仍然指向白名单，且不复用「慢
   assert_true(text.contains("OLLAMA_ORIGINS"))
   assert_false(text.contains("不是降级"))
 }
+
+///|
+// T063：等待要看得见。
+//
+// 240 秒的等待和「卡死」在用户眼里没有区别，而两者的处置完全相反——一个该等，
+// 一个该去查。进度文案唯一的职责就是把这件区别说出来，所以它必须自己带上
+// 「界面可用」这个事实，而不是只报一个数字。
+
+///|
+test "llm_waiting_notice：报秒数，并明说界面可用" {
+  let text = llm_waiting_notice("本地 Ollama（qwen3:8b）", 15)
+  assert_true(text.contains("已等 15 秒"))
+  assert_true(text.contains("界面可用"))
+  // 这不是错误，不能出现降级/失败的字眼，否则又变成「一句话盖两件事」。
+  assert_false(text.contains("降级"))
+  assert_false(text.contains("失败"))
+}
+
+///|
+test "llm_waiting_notice：三档随等待时长变化，不会一直说同一句话" {
+  let early = llm_waiting_notice("本地 Ollama（qwen3:8b）", 15)
+  let mid = llm_waiting_notice("本地 Ollama（qwen3:8b）", 60)
+  let late = llm_waiting_notice("本地 Ollama（qwen3:8b）", 150)
+  // 15s 还在「加载到显存」的阶段。
+  assert_true(early.contains("加载到显存"))
+  // 60s 已经进入生成阶段，不该还停在「正在加载」。
+  assert_false(mid.contains("加载到显存"))
+  assert_true(mid.contains("生成"))
+  // 150s 该指向真正的嫌疑：显存装不下、部分层跑 CPU——并给出怎么确认。
+  assert_true(late.contains("PROCESSOR"))
+  assert_true(late.contains("ollama ps"))
+}
+
+///|
+test "llm_waiting_notice：慢提示与进度提示不会互相冒充" {
+  let waiting = llm_waiting_notice("本地 Ollama（qwen3:8b）", 150)
+  let slow = llm_slow_notice(
+    "http://localhost:11434/v1/chat/completions", "本地 Ollama（qwen3:8b）",
+    "qwen3:8b", 240,
+  )
+  // 「仍在等」是进度（还会继续），「没有在 N 秒内返回」是结论（已放弃预取）。
+  assert_true(waiting.contains("仍在等"))
+  assert_false(waiting.contains("没有在"))
+  assert_true(slow.contains("没有在"))
+  assert_false(slow.contains("仍在等"))
+}

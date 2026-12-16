@@ -194,6 +194,10 @@ pub extern "js" fn prefetch_stat(kind : String) -> Unit =
 /// 保险丝（那里被 LNA 悬停就是整个界面卡死）。异步 fetch 有 `AbortController` 兜底，
 /// 不会悬死；若也吃这个旧标记，就会出现「服务已经起来了，页面还按不可达处理」的怪状态。
 /// 所以这条照发，成功时顺手把标记与自愈循环都翻正。
+/// **T063：等待要看得见**。慢不等于死——但一个没有反馈的 200 秒，用户只会以为点漏了。
+/// 所以多挂一个 `on_tick(elapsed_sec)`：每 15 秒报一次已等多久，预取一结束就停。
+/// 有了它，超时就可以给到「覆盖真实冷启动」的量级（本机 8B 187s），而不是给一个
+/// 只够小模型的短值、然后把大模型推回同步通道去冻界面。
 pub extern "js" fn fetch_post_json_async(
   url : String,
   headers_json : String,
@@ -201,22 +205,30 @@ pub extern "js" fn fetch_post_json_async(
   timeout_ms : Int32,
   on_ok : (String) -> Unit,
   on_err : (String) -> Unit,
+  on_tick : (Int32) -> Unit,
 ) -> Unit =
-  #| (url, headersJson, body, timeoutMs, onOk, onErr) => {
+  #| (url, headersJson, body, timeoutMs, onOk, onErr, onTick) => {
   #|   let settled = false;
   #|   let guard = null;
   #|   let timer = null;
+  #|   let ticker = null;
   #|   let timedOut = false;
+  #|   let startedAt = Date.now();
   #|   const finish = (fn, arg) => {
   #|     if (settled) { return; }
   #|     settled = true;
   #|     if (timer) { clearTimeout(timer); }
   #|     if (guard) { clearTimeout(guard); }
+  #|     if (ticker) { clearInterval(ticker); }
   #|     fn(arg);
   #|   };
   #|   try {
   #|     const headers = JSON.parse(headersJson);
   #|     const ctrl = new AbortController();
+  #|     ticker = setInterval(() => {
+  #|       if (settled) { return; }
+  #|       try { onTick(Math.round((Date.now() - startedAt) / 1000)); } catch (e) {}
+  #|     }, 15000);
   #|     timer = setTimeout(() => { timedOut = true; try { ctrl.abort(); } catch (e) {} }, timeoutMs);
   #|     guard = setTimeout(() => finish(onErr, "预取超时：请求未在限定时间内结束"), timeoutMs + 2000);
   #|     fetch(url, { method: "POST", headers, body, signal: ctrl.signal })

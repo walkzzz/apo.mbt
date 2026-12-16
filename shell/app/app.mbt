@@ -146,11 +146,12 @@ fn prefetch_cmd(
       req.endpoint,
       req.headers_json,
       req.body,
-      // 超时只保护「界面别无限等」，不是「模型可用性」的判据（T062）。
-      // 本机实测冷启动：qwen3:0.6b 100% GPU 13.9s；qwen3:8b 6.0GB 装不下，
-      // 31%/69% CPU/GPU 溢出到 CPU，187s。所以 30s 能覆盖住全 GPU 的小模型，
-      // 装不下的大模型仍然会超时——那种超时要如实说「慢」，不能说「不可用」。
-      30_000,
+      // T063：这一条是「异步通道能等多久」，不是「模型多久算坏」。
+      // 给足 240s 是为了让 8B 那种冷启动（本机实测 187s，6.0GB 装不进显存、
+      // 31% 溢出到 CPU）也能在**异步阶段**跑完——异步期间界面照常响应；
+      // 而一旦转进同步通道，界面会整整冻住那 187s（同步 XHR 没有超时可用）。
+      // 所以「等」要尽量留在这里，配上 on_tick 的进度提示，等待才是看得见的。
+      240_000,
       fn(body : String) {
         // 解析成功才放槽位；失败就让引擎按原路走（降级链/规则），
         // 不在这里造一个「假装解析过」的结果。
@@ -174,7 +175,7 @@ fn prefetch_cmd(
           scheduler.add(
             emit(
               @ui.UiMsg::LlmSlow(
-                llm_slow_notice(req.endpoint, source, plan.model, 30),
+                llm_slow_notice(req.endpoint, source, plan.model, 240),
               ),
             ),
           )
@@ -191,6 +192,13 @@ fn prefetch_cmd(
         }
         // 网络失败：同样交给引擎走降级路径（会留下「LLM 不可用」提示）。
         scheduler.add(emit(@ui.UiMsg::TaskReady(text)))
+      },
+      // T063 进度回调：每 15 秒报一次「已等 N 秒」。没有它，240 秒的等待和卡死
+      // 在用户眼里没有区别——而这两件事的处置方式完全相反（一个该等，一个该查）。
+      fn(elapsed_sec : Int32) {
+        scheduler.add(
+          emit(@ui.UiMsg::LlmWaiting(llm_waiting_notice(source, elapsed_sec))),
+        )
       },
     )
   })
@@ -224,6 +232,29 @@ fn llm_downgrade_notice(
   "本页起源是 " +
   origin +
   "，把它加进 OLLAMA_ORIGINS 并重启 Ollama 即可。"
+}
+
+///|
+/// 「还在等」的进度文案（T063）：每 15 秒一次，写在系统角色里。
+///
+/// 为什么值得单独一条消息：240 秒里界面是**活的**（异步 fetch 不占主线程），
+/// 但用户看不见这件事。没有进度的长等待会被读成「点漏了」或「卡死了」，
+/// 于是人去点第二遍、第三遍——那才是真正制造混乱的地方。
+fn llm_waiting_notice(source : String, elapsed_sec : Int32) -> String {
+  let stage = if elapsed_sec < 30 {
+    "模型可能正在加载到显存"
+  } else if elapsed_sec < 90 {
+    "仍在生成（小模型正常，大模型首次会久）"
+  } else {
+    "很慢：多半是显存装不下、部分层跑在 CPU 上（用 ollama ps 看 PROCESSOR 列）"
+  }
+  "仍在等 " +
+  source +
+  "：已等 " +
+  elapsed_sec.to_string() +
+  " 秒（界面可用，可以继续操作）。\n" +
+  "  " +
+  stage
 }
 
 ///|

@@ -267,7 +267,7 @@ if [ "$DEEP" = "1" ]; then
   DEEP_OUT="_build/desktop_deep.log"
   TASK_DEEP="${DESKTOP_DEEP_TASK:-撰写技术方案}"
   "$PWSH" -NoProfile -File "$SMOKE" -Port "$PORT" -Task "$TASK_DEEP" \
-    -TimeoutSec "${DESKTOP_DEEP_TIMEOUT:-240}" > "$DEEP_OUT" 2>&1
+    -TimeoutSec "${DESKTOP_DEEP_TIMEOUT:-420}" > "$DEEP_OUT" 2>&1
   drc=$?
   case "$drc" in
     0)
@@ -294,7 +294,7 @@ if [ "$DEEP" = "1" ]; then
       sed -n '1,20p' "$DEEP_OUT" | sed 's/^/      /' >&2
       ;;
     4)
-      bad "深验超时：${DESKTOP_DEEP_TIMEOUT:-240}s 内本轮没有任务受理（详见 ${DEEP_OUT}）"
+      bad "深验超时：${DESKTOP_DEEP_TIMEOUT:-420}s 内本轮没有任务受理（详见 ${DEEP_OUT}）"
       sed -n '1,20p' "$DEEP_OUT" | sed 's/^/      /' >&2
       ;;
     *)

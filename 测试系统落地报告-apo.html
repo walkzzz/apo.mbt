@@ -1502,6 +1502,50 @@ qwen3:8b     6.0 GB   31%/69% CPU/GPU    4096      冷启动 187s</code></pre>
     <p><strong>边界</strong>：① <strong>8B 在这台机器上依然慢</strong>（187s 冷启动，28%/72% CPU/GPU）。本轮没有改默认模型——那是产品决策，不是缺陷修法；但提示现在会告诉你「换 qwen3:0.6b」或「先 <code>ollama run</code> 预热」。② 30s 是<strong>实测得出的保守值</strong>，不是自适应；换一台更慢的机器，小模型也可能超 30s，那时会进「慢」档（诚实），但不会更聪明。③ <strong>同步通道仍然没有超时</strong>，8B 冷启动时界面会冻结约三分钟——这是引擎同步契约（<code>HttpTransport::post_json</code>）的代价，要根治得等引擎支持异步适配器，那是另一件事。④ 三条用例只覆盖文案与判据的措辞，<strong>不覆盖「超时真的发生」</strong>；超时行为靠 deep 的实跑取证，不靠断言。⑤ 冷启动取证会卸载模型（<code>ollama stop</code>），所以这一轮结束后模型是热的；想复现要再停一次。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">49</span>第四十七轮：把「冻结三分钟」换成「看得见的三分钟」</h2>
+
+  <p>上一轮的边界③写着：「同步通道仍然没有超时，8B 冷启动时界面会冻结约三分钟」。这一轮就是把这句话消掉。</p>
+
+  <h3>先说清冻结是怎么来的</h3>
+
+  <p>预取是异步的（界面活着），一旦它超时，装配层就发 <code>TaskReady</code>，引擎随即用<strong>同步 XHR</strong> 再请求一次——而同步 XHR <strong>没有可用的超时</strong>（<code>xhr.timeout</code> 对同步请求按规范无效）。于是那 187 秒全部落在主线程上，界面彻底不动。</p>
+
+  <p>所以修法不是「给同步通道加超时」（做不到），而是<strong>别让它进去</strong>：</p>
+
+  <table>
+    <tr><th>编号</th><th>现象</th><th>根因</th><th>修法</th></tr>
+    <tr><td>D69</td><td>8B 冷启动时界面冻结约 187 秒，期间点任何东西都没反应</td><td>预取超时 30s 后转同步 XHR 硬等，同步通道无超时可用</td><td>预取超时 30s → <strong>240s</strong>（覆盖实测 187s），让「等」尽量留在异步阶段</td></tr>
+    <tr><td>D70</td><td>把等待拉长到 240s，又变成「点完任务三分钟没有任何反馈」——和卡死在用户眼里一样</td><td>长等待没有进度就没有语义：用户会以为点漏了、去点第二遍第三遍</td><td><code>on_tick(elapsed_sec)</code> 每 15 秒报一次；新 <code>UiMsg::LlmWaiting</code> 上屏「仍在等…已等 N 秒（界面可用，可以继续操作）」</td></tr>
+    <tr><td>D71</td><td>进度每 15 秒一条，240 秒会堆 16 条，把真正的编排消息挤出屏幕</td><td>追加式写消息流</td><td><code>replace_last_waiting</code>：<strong>只替换自己写的上一条</strong>（按「仍在等 」前缀认，不按位置），别人的消息一条不动</td></tr>
+  </table>
+
+  <p>三档进度文案：&lt;30s「模型可能正在加载到显存」；&lt;90s「仍在生成（小模型正常，大模型首次会久）」；≥90s「很慢：多半是显存装不下、部分层跑在 CPU 上（用 <code>ollama ps</code> 看 PROCESSOR 列）」。</p>
+
+  <h3>取证：卸掉模型制造真冷启动</h3>
+
+  <pre><code>bash scripts/check_desktop_runtime.sh --deep      # rc=0
+  ✓ LLM 通路：起源白名单已放行（桌面壳能用上模型）
+  ✓ 编排闭环：桌面端完成一次任务编排
+  ✓ LLM 参与本轮解析：本地 Ollama（qwen3:8b）
+  EVIDENCE: cond=verified+deep
+
+# 同一轮页面消息（只这一条进度，后面直接是结果）
+[系统]仍在等 本地 Ollama（qwen3:8b）：已等 150 秒（界面可用，可以继续操作）。
+[主编排]任务已受理：撰写技术方案（任务 task-50，拓扑 |&gt;，参与 doc-agent,model-agent）（LLM 解析：本地 Ollama（qwen3:8b））</code></pre>
+
+  <div class="callout">
+    <p><strong>注意这两行之间的空白</strong>：15/30/…/150 一共十条进度，页面上只留了<strong>最后一条</strong>——替换逻辑真的在工作，不是「写了一大堆然后看起来像一条」。而且这一轮里<strong>没有出现</strong>「同轮混合」也没有「不是降级」的结论，说明它全程没进同步通道：<strong>界面那 150 秒是活的</strong>。</p>
+  </div>
+
+  <h3>新增 7 条用例（js 260→267）</h3>
+
+  <p><code>shell/app/llm_notice_wbtest.mbt</code> +4：进度文案必须带「已等 N 秒」与「界面可用」、不得出现「降级」「失败」；三档随等待时长真的变化（15s 说加载、60s 说生成、150s 指 PROCESSOR）；进度与结论不互相冒充（「仍在等」vs「没有在 N 秒内返回」）。<code>shell/ui/waiting_wbtest.mbt</code> +4（新文件）：第一条进度是追加、第二条是替换且不新增、别人的消息一条不动、进度夹在中间也不越界。</p>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① <strong>这只是把等待挪到能动的地方，不是把等待消掉</strong>——8B 冷启动仍然要 187 秒，只是这 187 秒里界面可用、有进度。要真的快只能换小模型或预热，提示里已经这么写了。② <strong>超过 240s 仍会转同步通道并冻结</strong>，那时 <code>LlmSlow</code> 会如实说「没有在 240 秒内返回，改走同步通道继续等」，用户至少知道接下来会卡。③ 进度是<strong>每 15 秒</strong>，不是实时，也没有加载百分比——非流式接口不提供；要做得流式化是另一件事。④ <code>on_tick</code> 只在本机验证过，CI 不跑桌面壳，这条链路的自动化覆盖仍然是零。⑤ <code>--deep</code> 默认超时从 240s 提到 420s：因为「等到 187s 才成功」现在是<strong>正常路径</strong>而不是失败路径，门禁不该把它判成超时。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

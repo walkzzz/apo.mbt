@@ -61,6 +61,9 @@ pub(all) enum UiMsg {
   /// LLM 只是慢，不是坏（T062）：预取超时后引擎还会走同步通道再试一次，
   /// 把这种「等不及」报成「降级」，会让人去查网络和 CORS，而原因只是模型没加载完。
   LlmSlow(String)
+  /// 等待进度（T063）：每 15 秒一条「已等 N 秒」。它不是错误也不是降级，
+  /// 存在的理由是让「界面还活着」这件事看得见——否则 240 秒和卡死没有区别。
+  LlmWaiting(String)
   /// 后台心跳（定时器到点）：本包不做事，由装配层借这个信号去扫注册表。
   /// 放在消息里而不是让 UI 自己持有引擎，是为了守住「本包不持有引擎」的边界。
   HeartbeatTick
@@ -198,6 +201,36 @@ pub fn UiModel::apply(self : UiModel, msg : UiMsg) -> (UiModel, Array[String]) {
         },
         [],
       )
+    // 进度也留痕，但**只留最后一条**（T063）：每 15 秒一条会很快把消息流刷满，
+    // 把用户真正要看的东西挤出去。替换上一条自己写的进度，语义仍是「现在等到哪了」。
+    LlmWaiting(text) =>
+      ({ ..self, lines: replace_last_waiting(self.lines, text), }, [])
+  }
+}
+
+///|
+/// 把「上一条进度」换成新的一条（T063）。
+///
+/// 判据是「这条是我们自己写的进度」——用文本前缀认，而不是位置：
+/// 位置会被别的消息插进来，而前缀是这个函数唯一写得出的形态。
+fn replace_last_waiting(lines : Array[UiLine], text : String) -> Array[UiLine] {
+  let prefix = "仍在等 "
+  let out : Array[UiLine] = []
+  let mut replaced = false
+  for i = lines.length() - 1; i >= 0; i = i - 1 {
+    let line = lines[i]
+    if !replaced && line.text.has_prefix(prefix) {
+      out.push({ role: line.role, text, })
+      replaced = true
+    } else {
+      out.push(line)
+    }
+  }
+  let reversed = out.rev()
+  if replaced {
+    reversed
+  } else {
+    reversed + [{ role: @types.MsgRole::System, text, }]
   }
 }
 
