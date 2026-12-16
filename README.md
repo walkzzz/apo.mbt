@@ -185,9 +185,9 @@ UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，�
 bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约（FR-027 / SC-009）
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
-bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native 按包限定
-bash scripts/ci_test_targets.sh --all-targets  # 本机有 CEF 时跑全模块四目标（含 desktop/app）
-bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（排除 desktop/app 与 js-only 包）
+bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
+bash scripts/ci_test_targets.sh --all-targets  # 全模块四目标一次跑完（等价 G4）
+bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（规则备查；运行已不再需要它）
 ```
 
 **GUI 逐故事验收（T034 / T041 / T042）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，
@@ -288,18 +288,27 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
      实测 0.004–0.006 秒就失败于 `Failed to resolve the module dependency graph`（四条依赖全 not found）。
      本机有 `.mooncakes/` 与 registry 缓存所以从不缺依赖；runner 每次都是干净的。现在脚本在缺 `.mooncakes` 时先 `moon update`，
      失败时会直说「到 registry 不通」而不是让 6 毫秒的解析错冒充构建错。
-  2. **`moon test --target all` 会编译桌面壳**。`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，
+  2. **`moon test --target all` 会编译桌面壳**。`desktop/app` 曾是全模块唯一 import `moonbit-community/proton` 的包，
      其 native 后端要编 C（`#include "include/capi/cef_browser_capi.h"`），CEF 只在本机存在。
      干净 Ubuntu 上 `check --target all` ✓、`js` ✓ 257/257、`wasm`/`wasm-gc` ✓ 245/245，只有 `native` 挂在 CEF 上；
      而 `moon test --target native -p core/engine` 是 80/80——**按包限定就能绕开**。
+     这一条与第 3 条已在 **T049 从根上消解**：桌面壳拆成独立模块 `walkzzz/apo-desktop`（`desktop/moon.mod`），
+     主模块的依赖图里不再有 proton，于是 **native 不再需要 CEF**，CI 的 Linux job 现在跑四目标全量（含 native 245 条）。
   3. **即使按包排除桌面壳，目标含 native 也会触发 GUI 开发库**。`proton` 的 prebuild 是**模块级**的，不看 `-p`：
      CI ubuntu 的原文是 `Package gtk+-3.0 was not found` / `Package 'x11' not found` / `Failed to run prebuild script`。
      本机 WSL 一度能跑 native，只是因为它恰好装了 gtk+-3.0 与 x11 的 pkg-config——**这台机器能跑，不等于 runner 能跑**。
-     所以 CI 的默认模式不跑 native，native 全量交给本地 G4（脚本会把「未跑 native」打印成判定的一部分）。
+     拆模块之后这条不再成立；但「这台机器能跑 ≠ runner 能跑」这句判断本身仍然有效，所以留着它。
+     判据用的是更硬的一条：干净 clone 里 `rm -rf .mooncakes _build` 再 `moon check --target native`，
+     `.mooncakes/` 下**一个 proton 包都不出现**（只有 rabbita），46 个任务就跑完了。
   4. **覆盖率是两个口径**：native 93.1%（2469/2657，本机 G7，只有它能出未覆盖行清单）与 js 86.9%（2404/2766，CI），
      分母差了 4 个 js-only 包。CI 的告警线是 85%，90% 那条线只对 native 成立——两个数字**不可互相引用**。
   5. 于是「什么红」有了结论：**本机全绿是因为这台机器有 `.mooncakes`、CEF 和 gtk/x11，不是因为 CI 上那份代码更好**。
-     仍未覆盖的是 `desktop/app` 的 native 编译（该包目前 0 条用例），它只由本地 G4 与 G11 的桌面产物覆盖。
+     拆完模块后，CI 的四目标（含 native）已经能跑；剩下的唯一空白是**桌面壳自己的编译**——
+     `desktop/app` 目前 0 条用例，且它的 native 构建要 CEF，只由本机 G4 与 G11 的桌面产物覆盖。
+     **不要把「CI 四目标全绿」读成「桌面壳也验过了」**：那是两个不同的东西。
+- **T049 的边界说清楚**：native 只进 Linux job（ubuntu-latest 自带 gcc，确定能编）。
+  Windows 的 native 需要 MSVC 环境、本仓库没验过；macOS 沿用 T052 的两段拆分以保住「哪一段消失」的可读性。
+  **不要为了「三平台对齐」把 native 塞进另外两个 job**——那是拿稳定性换表面一致。
 - **远端已经在变绿**：`ui_gate` 连续六次 success（含 build_web + G11 + G10 16 条 GUI 断言）。`stable_check` 的三种远端结论要分开读：
   - **测试步骤真的红** → 门禁问题，去改代码或断言（#19 的 macOS 就是这一类：`set -e` 在 bash 3.2 上隐式退出，已按 D51 修掉）。
   - **`Internal server error. Correlation ID: …`** → 平台侧故障。它出现在 job 层、不经任何 `run:` 步骤，同一 run 的多个 job 会共用一个 ID。

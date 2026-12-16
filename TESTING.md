@@ -422,6 +422,33 @@ multibyte-var guard (bash 3.2 hazard)  return codecs.charmap_encode(input,self.e
 
 **验绿**：`#35`（`fbd83ec`）整体 SUCCESS，6 个 job 全绿——Windows 四目标 check + js 257 / wasm 245 / wasm-gc 245（debug 与 release 各一遍）；macOS `moon test (js) rc=0 耗时=13s`、`moon test (wasm / wasm-gc) rc=0 耗时=14s`；Ubuntu coverage 走 notice。这是连续第三次整体绿（`#31`、`#32`、`#35`），中间只夹了一次由自己加的检查引起的红。
 
+**6.14 T049：native 第一次进 CI——把「这台机器能跑」变成「哪台机器都能跑」**
+
+过去三轮对「CI 跑不了 native」的处理都是**绕**：`-p` 按包限定、auto 模式不跑 native、把「未跑 native」打印成判定的一部分。都对，但都只是把问题标注清楚。这一轮换了角度：**不是让 native 穿过 proton，而是让 proton 不在这条路上**。
+
+| 实验 | 结果 |
+| --- | --- |
+| 往 `desktop/app/main.mbt` 注入语法错，跑主模块 `moon check --target native` | 报 `desktop/app/main.mbt:34` → 它在编译面里 |
+| 新建 `desktop/moon.mod` 后重复上一步 | `Finished. moon: no work to do` → **模块边界是硬的** |
+
+**做法**：桌面壳拆成 `walkzzz/apo-desktop`（`desktop/moon.mod`），主模块 `moon.mod` 去掉 proton，依赖只剩 `mooncry` / `moonrand` / `rabbita`。
+
+**判据（比「我这台能跑」硬）**：干净 clone 里 `rm -rf .mooncakes _build` 后跑 `moon check --target native --deny-warn`，46 个任务完成，`.mooncakes/moonbit-community/` 下只有 `rabbita`，`grep -c proton` 为 **0**。不是「这次碰巧不需要」，而是**依赖图里根本没有它**。
+
+> 本想用 WSL 做「拆分前红 / 拆分后绿」的对照，但 WSL 恰好装过 gtk 与 x11 的 pkg-config，拆分前也是绿的——**这个对照不成立**，于是改用依赖图判据。这件事本身复现了 README 里的老话：这台机器能跑，不等于 runner 能跑。
+
+**收益**：CI 的 Linux job 从「js / wasm / wasm-gc」变成四目标全量。`#37`（`f00dc6b`）整体 SUCCESS，Linux job `153239491041` 的 notice：
+
+```
+moon test (four targets, incl. native)
+  ▶ 测试（js wasm wasm-gc native；不编桌面壳，不需要 CEF / gtk）
+  ok --target js（257 条）/ wasm（245 条）/ wasm-gc（245 条）/ native（245 条）
+```
+
+**顺带修掉一个空洞**：G11 声称检「native 入口」，实际检的是 `cmd/main/main.mbt`——那是 **Web** 入口（`supported_targets = "js"`）。拆模块后这个错位更刺眼。现改为检四件事：`desktop/moon.mod` 存在且模块名正确、它声明了 proton、**主模块 `moon.mod` 没有 proton**、`desktop/app/main.mbt` 有 `async fn main`；Web 入口另立一条。负向验过：往主模块加回 proton → `✗ … 这会让 CI 的 native 目标重新要求 CEF / gtk`，rc=1。
+
+**边界**：① native 只进 Linux job；Windows 的 native 要 MSVC（未验过），macOS 沿用 §6.12 的两段拆分保可读性——**不为表面一致把 native 塞进另外两个 job**；② 桌面壳自己的编译仍在 CI 之外（要 CEF），`desktop/app` 目前 0 条用例，**「CI 四目标全绿」不等于「桌面壳验过了」**；③ 新增 `desktop/.mooncakes` 缓存目录（已 gitignore），首次构建在 `desktop/` 下 `moon update`。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

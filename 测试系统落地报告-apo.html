@@ -973,6 +973,63 @@
     <p><strong>边界</strong>：① G12 现在只在 Linux 上守，macOS 侧的多字节行为由真实运行验证（<code>#35</code> 的 <code>rc=0</code> 即证据），静态检查不再覆盖它；② native 测试仍不在 CI（CEF / gtk 依赖），由本机 G4 与 G7 负责，口径未变；③ <code>pages-deploy · Deploy</code> 仍红，需仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧一次点击，本轮无法代做。</p>
   </div>
 </section>
+
+<section>
+  <h2><span class="n">39</span>第三十七轮：native 第一次进 CI</h2>
+
+  <p>过去三轮对「CI 跑不了 native」的处理都是<strong>绕</strong>：<code>-p</code> 按包限定、auto 模式不跑 native、把「未跑 native」打印成判定的一部分。这些做法都对，但它们只是把问题标注清楚，没有消解它。</p>
+  <p>这一轮换了个角度：<strong>问题不是让 native 穿过 proton，而是让 proton 不在这条路上。</strong></p>
+
+  <h3>先证明假设，再动手</h3>
+  <table>
+    <tr><th>实验</th><th>结果</th></tr>
+    <tr><td>往 <code>desktop/app/main.mbt</code> 注入语法错，跑主模块 <code>moon check --target native</code></td><td>报 <code>desktop/app/main.mbt:34</code> 的错 → 它在编译面里</td></tr>
+    <tr><td>新建 <code>desktop/moon.mod</code>（内容只有一个模块名与 proton 依赖），重复上一步</td><td><code>Finished. moon: no work to do</code> → <strong>模块边界是硬的</strong></td></tr>
+  </table>
+  <p>第二个实验只输出了一句 <code>no work to do</code>，但它把整件事定下来了：子目录里放一个 <code>moon.mod</code>，那就是另一个模块，主模块的编译图不再包含它。</p>
+
+  <h3>做法</h3>
+  <ul>
+    <li>桌面壳拆成 <code>walkzzz/apo-desktop</code>（<code>desktop/moon.mod</code>），只声明 proton。</li>
+    <li>主模块 <code>moon.mod</code> 去掉 proton，依赖只剩 <code>mooncry</code> / <code>moonrand</code> / <code>rabbita</code>。</li>
+    <li><code>proton.project.json</code> 的 <code>backend.path</code> 改为 <code>desktop</code>、<code>package</code> 改为 <code>app</code>——<strong>打包链路只改这两行</strong>，比预想的便宜。</li>
+    <li><code>ci_test_targets.sh</code> 的 <code>run_target</code> 去掉 <code>-p</code> 包限定：它原本是绕 CEF 的手段，现在只会多一个「包列表为空」的失败面。</li>
+  </ul>
+
+  <h3>判据：比「我这台能跑」硬</h3>
+  <p>在干净 clone 里删掉依赖缓存与构建产物，再跑 native check：</p>
+  <pre><code>rm -rf .mooncakes _build
+moon check --target native --deny-warn
+  Finished. moon: ran 46 tasks
+
+ls .mooncakes/moonbit-community/   →  rabbita
+grep -c proton .mooncakes          →  0</code></pre>
+  <p><strong>一个 proton 包都没拉。</strong>这比「在没有 gtk 的机器上跑通了」更强：不是这次碰巧不需要，而是依赖图里根本没有它，于是任何一台有 C 编译器的机器都能跑。</p>
+
+  <div class="callout">
+    <p><strong>一个被放弃的对照</strong>：本想用 WSL 做「拆分前红 / 拆分后绿」的对照，结果 WSL 恰好装过 gtk 与 x11 的 pkg-config，拆分前也是绿的——对照不成立。于是改用上面的依赖图判据。这件事本身复现了 README 里的老话：<strong>这台机器能跑，不等于 runner 能跑</strong>。</p>
+  </div>
+
+  <h3>收益</h3>
+  <p>CI 的 Linux job 从「js / wasm / wasm-gc」变成四目标全量。<code>#37</code>（<code>f00dc6b</code>）整体 <code>SUCCESS</code>，Linux job <code>153239491041</code> 的 notice 原文：</p>
+  <pre><code>▶ 测试（js wasm wasm-gc native；不编桌面壳，不需要 CEF / gtk）
+ok --target js（257 条）/ wasm（245 条）/ wasm-gc（245 条）/ native（245 条）
+▶ 发布态测试（js wasm wasm-gc native）
+ok --target js --release（257 条）/ native --release（245 条） …</code></pre>
+  <p><strong>这是本仓库第一次在 CI 上跑 native 测试。</strong></p>
+
+  <h3>顺带修掉一个空洞</h3>
+  <p>G11 声称检「native 入口」，代码却检的是 <code>cmd/main/main.mbt</code>——那是 <strong>Web</strong> 入口（<code>supported_targets = "js"</code>）。这个错位一直存在，只是拆模块之后变得更刺眼：桌面壳搬走了，G11 仍在看旧位置。</p>
+  <p>现在检四件事：<code>desktop/moon.mod</code> 存在且模块名正确、它声明了 proton、<strong>主模块 <code>moon.mod</code> 没有 proton</strong>、<code>desktop/app/main.mbt</code> 有 <code>async fn main</code>；Web 入口另立一条。负向验过：往主模块加回 proton → <code>✗ 主模块 moon.mod 又出现了 proton 依赖——这会让 CI 的 native 目标重新要求 CEF / gtk</code>，rc=1。</p>
+
+  <div class="callout ok">
+    <p><strong>可以确定的部分</strong>：拆分前「改坏桌面壳 → 主模块 native check 报错」，拆分后「改坏也不报」，两端都有原文；干净 clone 的依赖图里 <code>proton</code> 计数为 0；<code>#37</code> 上 native 245 条通过。<strong>证据等级：判决性。</strong></p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① native 只进 Linux job（ubuntu-latest 自带 gcc，确定能编）；Windows 的 native 要 MSVC 环境、本仓库没验过，macOS 沿用 §38 的两段拆分保可读性——<strong>不为「三平台对齐」把 native 塞进另外两个 job</strong>；② 桌面壳自己的编译仍在 CI 之外（它要 CEF），<code>desktop/app</code> 目前 0 条用例，只由本机 G4 与 G11 的桌面产物覆盖，<strong>「CI 四目标全绿」不等于「桌面壳验过了」</strong>；③ 新增 <code>desktop/.mooncakes</code> 缓存目录（已 gitignore），首次构建要在 <code>desktop/</code> 下 <code>moon update</code>；④ <code>pages-deploy · Deploy</code> 仍需用户侧一次点击。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

@@ -1372,6 +1372,56 @@ multibyte-var guard (bash 3.2 hazard)  return codecs.charmap_encode(input,self.e
 **诚实边界**：① `python` 与 `python3` 在 macOS 上是**两件不同的事**，这条已写进脚本注释与 `TESTING.md`，避免下次有人「顺手改回 python」；② G12 现在只在 Linux 上守，**macOS 侧的多字节行为由真实运行验证**（`#35` 的 macOS 测试段 rc=0 就是证据），静态检查不再覆盖它；③ `pages-deploy` 的 `Deploy` 仍需仓库 Settings → Pages 把 Source 设为「GitHub Actions」，本轮无法代做；④ native 测试仍不在 CI（CEF / gtk 依赖），由本机 G4 与 G7 负责，口径与之前一致。
 
 ---
+
+### 2026-12-16（第三十七轮）— T049：把「这台机器能跑」变成「哪台机器都能跑」
+
+**问题一直很清楚，只是没被当成问题**：CI 的 native 目标跑不起来，因为 `moonbit-community/proton` 要 CEF 头文件、prebuild 要 gtk+-3.0 / x11。过去三轮的处理方式是**绕**——`-p` 按包限定、auto 模式不跑 native、把「未跑 native」打印成判定的一部分。这些都对，但都只是把问题标注清楚，没有消解它。
+
+这一轮换了个角度：**不是让 native 穿过 proton，而是让 proton 不在这条路上**。
+
+**取证（先证明假设，再动手）**：
+
+| 实验 | 结果 |
+| --- | --- |
+| 往 `desktop/app/main.mbt` 注入语法错，跑主模块 `moon check --target native` | 报的是 `desktop/app/main.mbt:34` 的错 → 它在编译面里 |
+| 新建 `desktop/moon.mod`（内容只有一个模块名与 proton 依赖）后重复上一步 | `Finished. moon: no work to do` → **模块边界生效，主模块完全不碰它** |
+
+第二个实验只说了一句 `no work to do`，但它把整件事定下来了：MoonBit 的模块边界是硬的，子目录里有 `moon.mod` 就成了另一个模块，主模块的编译图不再包含它。
+
+**做法**：桌面壳拆成 `walkzzz/apo-desktop`（`desktop/moon.mod`），主模块 `moon.mod` 去掉 proton。依赖只剩 `mooncry` / `moonrand` / `rabbita`。
+
+**判据（比「我这台能跑」硬）**：在干净 clone 里 `rm -rf .mooncakes _build`，再跑 `moon check --target native --deny-warn`：
+
+```
+Finished. moon: ran 46 tasks
+.mooncakes/moonbit-community/  →  rabbita
+出包计数：grep -c proton .mooncakes  →  0
+```
+
+**一个 proton 包都没拉**。这比「在没有 gtk 的机器上跑通了」更强：不是这次碰巧不需要，而是**依赖图里根本没有它**，于是任何一台有 C 编译器的机器都能跑。
+
+*（补充：本来想在 WSL 里做「拆分前红 / 拆分后绿」的对照，结果 WSL 恰好装过 gtk 与 x11 的 pkg-config，拆分前也是绿的——这个对照不成立。所以改用上面的依赖图判据。记下来是因为它验证了 README 里那句老话：**这台机器能跑，不等于 runner 能跑**。）*
+
+**收益**：CI 的 Linux job 从「js / wasm / wasm-gc」变成「四目标全量，含 native 245 条」。
+
+`#37`（`f00dc6b`）整体 `SUCCESS`，Linux job `153239491041` 的 notice 原文：
+
+```
+moon test (four targets, incl. native)
+  ▶ 测试（js wasm wasm-gc native；不编桌面壳，不需要 CEF / gtk）
+  ok --target js（257 条） / wasm（245 条） / wasm-gc（245 条） / native（245 条）
+  ▶ 发布态测试（js wasm wasm-gc native）
+  ok --target js --release（257 条） / native --release（245 条） …
+```
+
+**这是本仓库第一次在 CI 上跑 native 测试。**
+
+**顺带修掉一个空洞**：G11 声称检「native 入口」，代码却检的是 `cmd/main/main.mbt`——那是 **Web** 入口（`supported_targets = "js"`）。这个错位一直存在，只是拆模块之后它变得更刺眼：桌面壳搬走了，G11 仍在看旧位置。现在改成检四件事：`desktop/moon.mod` 存在且模块名正确、它声明了 proton、**主模块 `moon.mod` 没有 proton**、`desktop/app/main.mbt` 有 `async fn main`；Web 入口另立一条。负向验过：往主模块加回 proton → `✗ 主模块 moon.mod 又出现了 proton 依赖——这会让 CI 的 native 目标重新要求 CEF / gtk`，rc=1。
+
+**诚实边界**：① native 只进 Linux job（ubuntu-latest 自带 gcc，确定能编）；Windows 的 native 要 MSVC 环境、本仓库没验过，macOS 沿用 T052 的两段拆分保可读性——**不为「三平台对齐」把 native 塞进另外两个 job**；② 桌面壳自己的编译仍不在 CI（它要 CEF），`desktop/app` 目前 0 条用例，只由本机 G4 与 G11 的桌面产物覆盖，**「CI 四目标全绿」不等于「桌面壳验过了」**；③ `desktop/.mooncakes` 是新增的依赖缓存目录（已 gitignore），首次构建要在 `desktop/` 下 `moon update`；④ `pages-deploy · Deploy` 仍需用户侧一次点击，与上一轮相同。
+
+---
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

@@ -43,13 +43,15 @@
 | G8 | `scripts/trace_matrix.sh --enforce` | 需求—实现—用例三点对不上（missing / orphaned / untested） |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | spec 的 10 条 Edge 与真实用例不一一对应 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
-| G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
+| G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / **桌面壳模块边界** / native 与 Web 两个入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 
 **G10/G11 也在 CI 上**：`.github/workflows/ui_gate.yml`——G11 跑 ubuntu（先 `build_web.sh`，`DIST_ARTIFACT_EXPECT=absent`），G10 跑 windows-latest（自带 Edge，与本地同一份脚本）。本地绿而远端红，说明证据依赖了本机状态；那种绿不能算绿。别把新门禁只挂本地，也别在 CI 上换一套实现去「跑通」。
 
-**CI 的测试面用 `scripts/ci_test_targets.sh`，不要直接写 `moon test --target all`**：runner 上没有 CEF，而 `desktop/app` 依赖 `proton`、其 native 后端要编 C，`--target all` 会连带编译它，于是三平台必红（`cef_browser_capi.h` 缺失）。脚本按 `moon.pkg` 的 `supported_targets` 推导参测包，排除 `desktop/app` 与 js-only 包，用例数与本机一致；`--all-targets` 留给有 CEF 的本机。改 workflow 时改脚本，不要把包清单抄到 yaml 里。
+**CI 的测试面用 `scripts/ci_test_targets.sh`，不要直接写 `moon test --target all`**：脚本负责「干净检出先 `moon update`」与「解析 `Total tests:` 断言非零」这两件必做的事（后者防「包名写错 → 0 条 → 退出 0」的假绿）。~~runner 上没有 CEF，而 `desktop/app` 依赖 `proton`~~ ——**这一段已过时**：T049 把桌面壳拆成独立模块 `walkzzz/apo-desktop`（`desktop/moon.mod`），主模块依赖图里不再有 proton，CI 的 Linux job 现在跑四目标（含 native 245 条）。改 workflow 时改脚本，不要把包清单抄到 yaml 里。
+
+**拆模块的代价要记住**（T049）：桌面壳有自己的依赖缓存 `desktop/.mooncakes`（已 gitignore），首次构建要在 `desktop/` 下 `moon update`；`proton.project.json` 的 `backend.path` 是 `desktop`。`check_distribution.sh`（G11）会检三件事防止拆分被无意撤销：`desktop/moon.mod` 存在且模块名正确、它声明了 proton、**主模块 `moon.mod` 里没有 proton**。往主模块加回 proton 会让 CI 的四目标立刻退回「要 CEF」，G11 会红并说明后果。
 
 同理，**干净检出里 `moon build` 不会自己解析依赖**（0.006 秒失败于 `Failed to resolve the module dependency graph`）：任何在 CI 上调构建的脚本，都要在缺 `.mooncakes` 时先 `moon update`，否则红在准备不足、被误读成交付坏了。
 
