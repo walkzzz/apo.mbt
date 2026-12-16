@@ -304,7 +304,8 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   - **测试步骤真的红** → 门禁问题，去改代码或断言（#19 的 macOS 就是这一类：`set -e` 在 bash 3.2 上隐式退出，已按 D51 修掉）。
   - **`Internal server error. Correlation ID: …`** → 平台侧故障。它出现在 job 层、不经任何 `run:` 步骤，同一 run 的多个 job 会共用一个 ID。
   - **`The job was not acquired by Runner of type hosted`** → 平台侧容量（macOS arm64 官方明写会排队）。机器没给到 ≠ 断言失败。
-  后两类读成红会让人去改本来没坏的代码，读成绿会让门禁失去意义——它们要单独归类（T051 的第三项）。
+  后两类读成红会让人去改本来没坏的代码，读成绿会让门禁失去意义——所以 `scripts/ci_status.sh` 直接把它们分开：
+  `0` 全绿 / `1` 门禁失败 / `2` 证据不足 / `3` 红在平台侧。看远端状态时用退出码判断，别只看 ✗ 的个数。
 - **唯一还红的 `Deploy`**：`pages-deploy` 的 `Deploy` 步骤要求仓库 Settings → Pages 的 Source 设为「GitHub Actions」，
   这是仓库侧的一次点击，脚本与凭据都改不了，也不假装能修。
 - **别把本机的 245/245 与 93.1% 当成 CI 结论引用**：它们只证明这台机器。远端状态请跑

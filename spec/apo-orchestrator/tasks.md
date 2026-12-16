@@ -296,7 +296,7 @@ description: "Task list for APO Trusted Agent Orchestration Framework (apo-orche
 
   **未验证**：新提交的 #20 因平台侧故障没跑起来，所以「修完是否变绿」要等下一次能分配到机器的 run。
 
-- [ ] T051 macOS arm64 的容量与 `Internal server error` 怎么处置（下一轮候选）：#18 与 #20 都是 6 个 job 里 5 个报同一句 `Internal server error`（同一 run 共用一个 Correlation ID）+ 1 个 `The job was not acquired by Runner of type hosted`，而同期 `ui_gate` 是 success。这是平台侧，不是门禁判定。三个方向：① 把 `macos-latest` 换成 x86_64 标签（如 `macos-15-intel`）绕开 arm64 容量；② 保留 arm64 但把 macOS job 标成非阻塞并在 summary 里写清理由；③ 让 `ci_status.sh` 把 `Internal server error` / `job was not acquired` 单独归为 infra 类（退出码区分），使「平台没给机器」永远不被读成「门禁红了」或「门禁绿了」。③ 无论选哪个方向都该做。
+- [ ] T051 macOS arm64 的容量与 `Internal server error` 怎么处置（第三十一轮完成第三项，①②待定）：**③ 已做**——`ci_status.sh` 增加退出码 3「红在平台侧」，判定依据是「没有任何 step 级失败，且至少一个 job 的公开 annotation 命中 `Internal server error` / `was not acquired by Runner` / `capacity constraints`」；归因读不到单列 `unknown` 走退出码 2，不再把不可读判成红。#21 是第一个真实样本：`stable_check` 6 个 job 全 `internal-server-error`（一个还带 `runner-not-acquired` 与 `capacity`）判为平台侧，`pages-deploy · step Deploy` 判为门禁红，判定「1 个门禁失败」。剩两个方向待定：① 把 `macos-latest` 换成 x86_64 标签（如 `macos-15-intel`）绕开 arm64 容量；② 保留 arm64 但把 macOS job 标成非阻塞并在 summary 里写清理由。**选之前先等一次能拿到机器的 run**——D51 的修复至今没验证过（#18/#20/#21 连续三次 6 个 job 全 infra 错）。
 
 - [ ] T049 让 native 测试不再被桌面壳拖住（下一轮候选）：`desktop/app` 是全模块唯一 import `moonbit-community/proton` 的包，于是任何「整模块 native 编译」都要 CEF；且**即使按包排除它，proton 的 prebuild 仍要求 gtk+-3.0/x11**（T048 的根因 C），所以「装 CEF 就够了」是错的判断——CI 上要同时具备 CEF 头文件、gtk+-3.0 与 x11 三套东西。三个方向：① 保持现状（CI 不跑 native，本地 G4 有全套跑全量）；② 把 `desktop/app` 从模块的默认编译面里摘出去（拆子模块/独立 moon.mod），代价是 `desktop-dist` 打包链路要跟着改；③ 给 CI 装 CEF + gtk + x11（体积与许可成本高，且与「核心库不该依赖 GUI 开发库」的方向相反）。取舍必须写进 `TESTING.md` 的「环境缺席表达式」一节，否则下一个人还会把「CI 没跑 native 全量」误读成「native 全绿」。
 

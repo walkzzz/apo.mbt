@@ -1188,6 +1188,32 @@ rc=$?
 
 **诚实边界**：① macOS 在 #19 的退出原因已定位（`set -e` 的隐式退出）并已按 D51 修掉，但**新提交的 run（#20）没跑起来**，所以「修完是否变绿」本轮仍**未验证**；② `Internal server error` 与 macOS 容量问题属 GitHub 侧，本机无法复现、更无法修；③ `pages-deploy` 的 `Deploy` 仍要仓库 Settings → Pages 的 Source 设为「GitHub Actions」。
 
+**同轮续（T051 第三项）**：既然平台侧的红会持续出现，光在文档里说「要分开读」不够——**判定工具自己得会分**。于是给 `ci_status.sh` 加了第四种退出码：
+
+| 退出码 | 含义 | 判定依据 |
+| --- | --- | --- |
+| 0 | 全部 success | — |
+| 1 | **门禁失败** | 至少一个 job 有 step 级失败（`data-conclusion` 非 success/skipped） |
+| 2 | 证据不足 | 页面读不到，或「不是 success 且归因也读不到」 |
+| 3 | **红在平台侧** | 没有任何 step 级失败，且至少一个 job 的公开 annotation 命中 `Internal server error` / `was not acquired by Runner` / `capacity constraints` |
+
+**#21 是这套判定的第一个真实样本**，一次把三类分开：
+
+```
+⚠ stable_check #21：平台侧，不是门禁判定
+    job 152652665342：internal-server-error、runner-not-acquired、capacity
+    （另有 5 个 job 同为 internal-server-error）
+✗ pages-deploy #21：门禁判定失败
+    job 152653214987 · step Deploy: 2（failure）
+判定：1 个 workflow 最近一次是门禁失败（退出码 1）
+```
+
+同一份证据，**过去只能说「2 个红」，现在能说清 1 个是平台的、1 个是我们的**。「我们那个」就是 `Deploy` 缺仓库设置，与代码无关——这句话现在有工具背书，不再靠人记。
+
+顺带修掉两个同源的毛病：① `except` 原本只列了 `URLError`/`HTTPError`，实测被 RST 时抛的是 `ConnectionResetError`，于是打出 traceback，把「读不到 → 退出码 2」的设计丢了——现在兜住所有异常；② 「归因读不到」原本被算成门禁红，等于**把不可读判成红**，现在单列 `unknown` 走退出码 2。
+
+**D51 的验证仍欠着**：#18、#20、#21 连续三次，`stable_check` 的 6 个 job 全部 `internal-server-error`，macOS 一次也没拿到机器。所以「去掉 `set -e` 之后 macOS 是否变绿」这句话，仍**没有证据**。
+
 ---
 ## 逃逸缺陷回写通道（L4 外环）
 

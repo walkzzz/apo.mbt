@@ -828,6 +828,24 @@
       <tr><td>同一时刻 <code>ui_gate</code> success</td><td>交叉证据</td><td>说明不是全局故障，而是特定 job 拿不到机器</td></tr>
     </table>
     <div class="callout"><b>因此多了一条判定纪律：</b>把它读成红，会让人去改本来没坏的代码；读成绿，门禁就失去意义。正确做法是<strong>单独归一类并说清楚</strong>——这也是下一轮 T051 的第三项：让 <code>ci_status.sh</code> 把 <code>Internal server error</code> / <code>job was not acquired</code> 归为 infra 类，用退出码区分。<b>本轮仍有一个未验证项</b>：D51 修完之后的新 run（#20）没跑起来，所以「修完是否变绿」要等下一次能分配到机器的 run。</div>
+    <h3>补记：让判定工具自己会分</h3>
+    <p>「要分开读」写进文档还不够——<b>判定工具自己得会分</b>，否则下一个人还是只能在两种红之间猜。于是 <code>ci_status.sh</code> 多了第四种退出码：</p>
+    <table>
+      <tr><th>退出码</th><th>含义</th><th>判定依据</th></tr>
+      <tr><td>0</td><td>全部 success</td><td>—</td></tr>
+      <tr><td>1</td><td><b>门禁失败</b></td><td>至少一个 job 有 step 级失败（<code>data-conclusion</code> 非 success/skipped）</td></tr>
+      <tr><td>2</td><td>证据不足</td><td>页面读不到，或「不是 success 且归因也读不到」</td></tr>
+      <tr><td>3</td><td><b>红在平台侧</b></td><td>没有任何 step 级失败，且至少一个 job 的公开 annotation 命中 <code>Internal server error</code> / <code>was not acquired by Runner</code> / <code>capacity constraints</code></td></tr>
+    </table>
+    <p><code>#21</code> 是这套判定的第一个真实样本，一次把三类分开：</p>
+    <table>
+      <tr><th>结论</th><th>证据</th></tr>
+      <tr><td>⚠ <code>stable_check</code> #21 → <b>平台侧，不是门禁判定</b></td><td>job 152652665342：<code>internal-server-error</code>、<code>runner-not-acquired</code>、<code>capacity</code>（另有 5 个 job 同为 <code>internal-server-error</code>）</td></tr>
+      <tr><td>✗ <code>pages-deploy</code> #21 → <b>门禁判定失败</b></td><td>job 152653214987 · <code>step Deploy: 2（failure）</code></td></tr>
+      <tr><td>判定</td><td>1 个 workflow 最近一次是门禁失败（退出码 1）</td></tr>
+    </table>
+    <div class="callout ok"><b>同一份证据，过去只能说「2 个红」，现在能说清 1 个是平台的、1 个是我们的。</b>「我们那个」就是 <code>Deploy</code> 缺仓库设置——这句话现在有工具背书，不再靠人记。顺带修掉两个同源毛病：① <code>except</code> 原本只列 <code>URLError</code>/<code>HTTPError</code>，实测被 RST 时抛的是 <code>ConnectionResetError</code>，于是打 traceback，把「读不到 → 退出码 2」的设计丢了，现在兜住所有异常；② 「归因读不到」原本被算成门禁红，等于<b>把不可读判成红</b>，现在单列 <code>unknown</code> 走退出码 2。</div>
+    <div class="callout"><b>欠着的一条：</b>#18、#20、#21 连续三次，<code>stable_check</code> 的 6 个 job 全是 <code>internal-server-error</code>，macOS 一次也没拿到机器。所以「去掉 <code>set -e</code> 之后 macOS 是否变绿」仍<b>没有证据</b>——D51 的修复写进了代码，但还没被任何一次真实的绿证明过。这条不许在总结里说成「已修复」。</div>
   </section>
   </section>
 </section>

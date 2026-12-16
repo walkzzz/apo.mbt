@@ -340,7 +340,18 @@ macOS 的 `moon test` 一直 exit 1，annotation 里只有通用退出码。加�
 | `The job was not acquired by Runner of type hosted` | 平台侧容量 | 官方同页明写 macOS arm64 会排队；机器没给到 ≠ 断言失败 |
 | 同一时刻 `ui_gate` success | 交叉证据 | 说明不是全局故障，而是特定 job 拿不到机器 |
 
-把它读成红，会让人去改本来没坏的代码；读成绿，门禁就失去意义。所以它要**单独归类并说清楚**，这也是 T051 的第三项要做的事。
+把它读成红，会让人去改本来没坏的代码；读成绿，门禁就失去意义。所以它要**单独归类并说清楚**——这件事不能只写在文档里，判定工具自己得会分：
+
+| 退出码 | 含义 | 判定依据 |
+| --- | --- | --- |
+| 0 | 全部 success | — |
+| 1 | **门禁失败** | 至少一个 job 有 step 级失败 |
+| 2 | 证据不足 | 页面读不到，或「不是 success 且归因也读不到」 |
+| 3 | **红在平台侧** | 没有任何 step 级失败，且至少一个 job 的公开 annotation 命中平台文案 |
+
+`#21` 是第一个真实样本：`stable_check` 的 6 个 job 全是 `internal-server-error`（其中一个还带 `runner-not-acquired` 与 `capacity`）→ 归平台；`pages-deploy` 的 `job 152653214987 · step Deploy: 2（failure）`→ 门禁红；判定「1 个门禁失败（退出码 1）」。同一份证据，过去只能说「2 个红」，现在能说清哪个是平台的、哪个是我们的。
+
+顺带修了两个同源毛病：`except` 原本只列了 `URLError`/`HTTPError`，实测被 RST 时抛 `ConnectionResetError` 会打 traceback（把「读不到 → 退出码 2」的设计丢掉），现在兜住所有异常；「归因读不到」原本被算成门禁红，等于**把不可读判成红**，现在单列 `unknown` 走退出码 2。
 
 ## 7. 规范漂移迁移说明
 
