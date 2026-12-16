@@ -51,6 +51,33 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
+# 兜底注解（EXIT trap）：任何**没经过 fail()** 的退出都要留下一条注解。
+# 为什么需要它：#28 的 macOS job 是 `rc=1`、日志 69 行、trace 停在「✓ check 通过（…）」，
+# 远端**一条我们自己的注解都没有**——既不是 fail()（那会有「失败：…」），
+# 也不是被信号杀（那会是 137/143）。说明 run_tests 之外还有别的退出路径，
+# 而它此前对远端完全不可见。EXIT trap 覆盖：unbound variable、语法错、别处的 exit。
+# 注意它**盖不住 SIGKILL**，也盖不住没装 handler 的 SIGTERM——那类消失只能靠
+# 外部（wrapper 的 rc / notice / step summary）判断，两套机制各管一半。
+# 安放在参数解析之前：连「参数写错」这种退出也要被看见。
+APO_FAILED=""
+on_exit() {
+  local rc=$?
+  if [ "$rc" -eq 0 ] || [ -n "${APO_FAILED:-}" ]; then
+    return 0
+  fi
+  local where="rc=$rc 最后命令=${BASH_COMMAND:-?}"
+  if command -v summary_block >/dev/null 2>&1; then
+    summary_block "异常退出（未经 fail）" "$where"
+  fi
+  if command -v annotate_error >/dev/null 2>&1; then
+    annotate_error "异常退出（未经 fail）" "$where" || true
+  elif [ -n "${GITHUB_ACTIONS:-}" ]; then
+    printf '::error::异常退出（未经 fail）：%s\n' "$where"
+  fi
+  return 0
+}
+trap on_exit EXIT
+
 # 参数解析（T052 起支持「只跑一部分目标」）：
 #   --targets js,wasm       只跑这些目标（js / wasm / wasm-gc / native，逗号分隔）
 #   --no-check              跳过脚本内的四目标 check（workflow 里已有独立 check step）
@@ -79,7 +106,7 @@ while [ $# -gt 0 ]; do
       exit 0
       ;;
     *)
-      echo "✗ 未知参数：$1（可用 auto / --local-native / --all-targets / --print-native-pkgs / --targets <list> / --no-check）" >&2
+      echo "✗ 未知参数：${1}（可用 auto / --local-native / --all-targets / --print-native-pkgs / --targets <list> / --no-check）" >&2
       exit 2
       ;;
   esac
@@ -90,13 +117,27 @@ for tgt in $TARGETS; do
   case "$tgt" in
     native | js | wasm | wasm-gc) ;;
     *)
-      echo "✗ 未知目标：$tgt（可用 native / js / wasm / wasm-gc）" >&2
+      echo "✗ 未知目标：${tgt}（可用 native / js / wasm / wasm-gc）" >&2
       exit 2
       ;;
   esac
 done
 
-step() { echo ""; echo "▶ $1"; }
+step() {
+  echo ""
+  echo "▶ $1"
+  # 实时进度：写进 step summary 与 notice。
+  # 这是「进程被外部收走」时唯一还留在远端的东西——summary 是逐行追加的，
+  # 进程后来死了，之前写的行仍在；::notice:: 不占 error 注解配额。
+  # #28 的 macOS job 就是「check 全过之后 2 秒 rc=1、日志 69 行、零 fail 注解」，
+  # 有了这行，至少能回答「最后开始的是哪一段」。
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf -- '- `%s` ▶ %s\n' "$(date -u +%H:%M:%S 2>/dev/null || echo '--:--:--')" "$1" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+  fi
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    printf '::notice::▶ %s\n' "$1"
+  fi
+}
 
 ensure_deps() {
   [ -d .mooncakes ] && return 0
@@ -142,6 +183,7 @@ annotate_error() {
 fail() {  # fail <标题> <正文>
   summary_block "$1" "$2"
   annotate_error "$1" "$2" || true
+  APO_FAILED=1
   exit 1
 }
 
@@ -169,7 +211,7 @@ run_tests() {
     # （#23 的 annotation 里就只剩一串 EVENT>，看不出错在哪）。
     echo "$out" | grep -E '^\[.*(failed|FAILED)|^error|Error:|panic' | head -10 || true
     echo "$out" | tail -30
-    fail "失败：moon test $*（退出码 $rc）" "$out"
+    fail "失败：moon test ${*}（退出码 ${rc}）" "$out"
   fi
   total=$(echo "$out" | grep -oE 'Total tests: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
   failed=$(echo "$out" | grep -oE 'failed: [0-9]+' | tail -1 | grep -oE '[0-9]+' || true)
@@ -177,7 +219,7 @@ run_tests() {
   case "${total:-}" in
     '' | *[!0-9]*)
       echo "$out" | tail -20
-      fail "失败：moon test $*（没有解析出 Total tests）" "$out"
+      fail "失败：moon test ${*}（没有解析出 Total tests）" "$out"
       ;;
   esac
   case "${failed:-0}" in
@@ -185,17 +227,17 @@ run_tests() {
   esac
   if [ "$total" -le 0 ]; then
     echo "$out" | grep -iE 'warning|not found' | head -5 || true
-    fail "失败：moon test $*（0 条用例，等于没跑到）" "$out"
+    fail "失败：moon test ${*}（0 条用例，等于没跑到）" "$out"
   fi
   if [ "$total" -lt "$floor" ]; then
     echo "$out" | grep -iE 'warning' | head -5 || true
-    fail "失败：moon test $*（只跑 $total 条，低于下限 $floor）" "$out"
+    fail "失败：moon test ${*}（只跑 $total 条，低于下限 ${floor}）" "$out"
   fi
   if [ "$failed" -gt 0 ]; then
     echo "$out" | grep -E '^\[.*failed|FAILED' | head -10 || true
-    fail "失败：moon test $*（$failed 条用例失败）" "$out"
+    fail "失败：moon test ${*}（$failed 条用例失败）" "$out"
   fi
-  echo "  ✓ $total/$total（moon test $*）"
+  echo "  ✓ $total/${total}（moon test ${*}）"
   # 每段完成都打一条公开可读的记录。macOS 上脚本曾在「这段刚过、下一段还没开始」
   # 时直接消失（#24 的 trace 停在 failed=0，连下一条 if 的 trace 都没有），
   # 那种消失没有任何注解可查。这条 notice 让人至少能说清「最后完成的是哪一段」。
@@ -271,7 +313,7 @@ echo "  moon: $(moon version 2>&1 | head -1)"
 
 # check 段固定四目标，**不随 --targets 收缩**：check 不编 C，不需要 CEF/gtk，代价很小，
 # 而 native 的静态检查是「这台机器不跑 native 测试」时唯一还留在 CI 里的 native 信号。
-# （本轮改 --targets 时一度把它写成遍历 $TARGETS，实测日志显示只剩 js/wasm/wasm-gc，
+# （本轮改 --targets 时一度把它写成遍历 ${TARGETS}，实测日志显示只剩 js/wasm/wasm-gc，
 #   native check 被静默丢掉——自己发现的回归，不是远端报的。）
 step "静态检查（四目标；check 不编 C，不需要 CEF / gtk）"
 if [ "$DO_CHECK" = 1 ]; then
@@ -305,10 +347,10 @@ run_target() {  # run_target <tgt> [--release]
   fi
 }
 
-step "测试（$TARGETS；不需要 CEF / gtk）"
+step "测试（${TARGETS}；不需要 CEF / gtk）"
 for tgt in $TARGETS; do run_target "$tgt"; done
 
-step "发布态测试（$TARGETS）"
+step "发布态测试（${TARGETS}）"
 for tgt in $TARGETS; do run_target "$tgt" --release; done
 
 if [ "$MODE" = "--local-native" ]; then
@@ -330,7 +372,7 @@ if [ "$MODE" = "--local-native" ]; then
 fi
 
 echo ""
-echo "判定：CI 可判定项全部成立（本段目标：$TARGETS）"
+echo "判定：CI 可判定项全部成立（本段目标：${TARGETS}）"
 echo "- **未跑 native**，两个理由都在 runner 上实测过：① desktop/app 依赖 proton 的 C FFI，要 CEF 头文件；"
 echo "  ② 即使按包排除 desktop/app，native 目标仍会执行 proton 的 prebuild（pkg-config gtk+-3.0 x11）。"
 echo "  两者都属于桌面壳。native 的全量覆盖由本机 G4 负责（bash scripts/quality_gate.sh），"

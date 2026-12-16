@@ -87,7 +87,7 @@ gate_ui() {
     have_br=1
   fi
   if [ "$have_http" = 0 ] || [ "$have_br" = 0 ]; then
-    echo "  - 跳过：环境不具备（静态服务自启能力=$have_http，浏览器=$have_br；UI_GATE=1 可强制尝试）"
+    echo "  - 跳过：环境不具备（静态服务自启能力=${have_http}，浏览器=${have_br}；UI_GATE=1 可强制尝试）"
     return 0
   fi
   if ! port_open 11434; then
@@ -108,14 +108,14 @@ gate_ui() {
   ui_line=$(grep -E '^通过 ' _build/gate_ui.log | tail -n 1 || true)
   if [ "$ui_rc" -eq 0 ]; then
     if echo "$ui_line" | grep -q '跳过'; then
-      warn "UI 断言跑绿但证据不完整：$ui_line（见 _build/gate_ui.log）"
+      warn "UI 断言跑绿但证据不完整：${ui_line}（见 _build/gate_ui.log）"
     else
       pass "$ui_line"
     fi
   elif [ "${UI_GATE_ENFORCE:-0}" = "1" ]; then
-    fail "UI 断言失败：$ui_line（见 _build/gate_ui.log）"
+    fail "UI 断言失败：${ui_line}（见 _build/gate_ui.log）"
   else
-    warn "UI 断言失败但不阻断：$ui_line（UI_GATE_ENFORCE=1 可阻断；见 _build/gate_ui.log）"
+    warn "UI 断言失败但不阻断：${ui_line}（UI_GATE_ENFORCE=1 可阻断；见 _build/gate_ui.log）"
   fi
 }
 
@@ -247,6 +247,15 @@ bash scripts/check_distribution.sh > _build/gate_distribution.log 2>&1 \
   || fail "分发形态校验未通过（见 _build/gate_distribution.log）"
 
 gate_ui
+
+step "G12 多字节字符紧邻变量展开（check_multibyte_var.sh）"
+# 为什么值得单独立一道门禁（第三十四轮）：macOS 的 job 从 #19 起一直「静默消失」，
+# 先后被归因为 set -e、进程被杀，直到 #29 拿到原文 `line 308: TARGETS: unbound variable`。
+# 真相是 bash 3.2 把紧跟 `$var` 的多字节字符首字节并进了变量名，`set -u` 下直接退出。
+# 这类缺陷在 bash 5 上完全不出现（本机、Linux、Windows 全绿），只能靠静态检查拦住。
+bash scripts/check_multibyte_var.sh > _build/gate_multibyte.log 2>&1 \
+  && pass "$(tail -n 1 _build/gate_multibyte.log | sed 's/^✓ //')" \
+  || fail "多字节字符紧邻变量展开（bash 3.2 下会 unbound 退出；见 _build/gate_multibyte.log）"
 
 echo ""
 echo "============================================"

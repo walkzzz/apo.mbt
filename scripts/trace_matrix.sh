@@ -86,7 +86,7 @@ for id in $IDS; do
        && grep -q "$vpath" scripts/quality_gate.sh \
        && grep -q "$(basename "$vpath")" TESTING.md; then
       verdict="✅ closed(v)"; CLOSED=$((CLOSED+1)); CLOSED_V=$((CLOSED_V+1))
-      note="验证器 $vpath：$vwhy"
+      note="验证器 ${vpath}：$vwhy"
     else
       verdict="⚠ untested"; UNTESTED=$((UNTESTED+1))
       note="验证器未满足四条件（存在/含编号锚点/进 quality_gate/进 TESTING）：$vpath"
@@ -112,7 +112,7 @@ done
 
 {
   echo ""
-  echo "汇总：closed=$CLOSED（含验证器形态 $CLOSED_V）untested=$UNTESTED orphaned=$ORPHANED missing=$MISSING pending=${#SPEC_PENDING[@]}"
+  echo "汇总：closed=${CLOSED}（含验证器形态 ${CLOSED_V}）untested=$UNTESTED orphaned=$ORPHANED missing=$MISSING pending=${#SPEC_PENDING[@]}"
   echo "缺口：${GAPS:-无}"
 } >> "$OUT"
 

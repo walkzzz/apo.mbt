@@ -68,7 +68,7 @@ EXE="${DIST_EXE_PATH:-desktop-dist/apo/apo.exe}"
 EXPECT="${DIST_ARTIFACT_EXPECT:-any}"
 case "$EXPECT" in
   any | absent | present) ;;
-  *) fail "DIST_ARTIFACT_EXPECT 取值非法：$EXPECT（只接受 any / absent / present）" ;;
+  *) fail "DIST_ARTIFACT_EXPECT 取值非法：${EXPECT}（只接受 any / absent / present）" ;;
 esac
 
 if [ -f "$EXE" ]; then

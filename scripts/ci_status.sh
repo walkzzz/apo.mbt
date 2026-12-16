@@ -67,7 +67,7 @@ done
 ORIGIN=$(git remote get-url origin 2>/dev/null || true)
 REPO=$(printf '%s' "$ORIGIN" | sed -E 's#\.git$##' | sed -E 's#.*github\.com[:/]([^/]+/[^/]+)$#\1#')
 if [ -z "$REPO" ] || [ "$REPO" = "$ORIGIN" ]; then
-  echo "✗ 无法从 origin 推出 owner/repo（origin=$ORIGIN）" >&2
+  echo "✗ 无法从 origin 推出 owner/repo（origin=${ORIGIN}）" >&2
   exit 2
 fi
 

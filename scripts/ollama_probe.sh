@@ -22,7 +22,7 @@ FAIL=0
 echo "▶ 1/3 端点可达：$BASE/v1/models"
 MODELS="$(curl -s --max-time 8 "$BASE/v1/models" || true)"
 if [ -z "$MODELS" ]; then
-  echo "  ✗ 无法访问 $BASE（Ollama 未启动？）"
+  echo "  ✗ 无法访问 ${BASE}（Ollama 未启动？）"
   exit 2
 fi
 echo "  ✓ 端点响应正常"
@@ -31,7 +31,7 @@ echo "▶ 2/3 模型已就绪：$MODEL"
 if printf '%s' "$MODELS" | grep -q "\"$MODEL\""; then
   echo "  ✓ 已找到 $MODEL"
 else
-  echo "  ✗ 未找到 $MODEL（可 ollama pull $MODEL，或用 OLLAMA_MODEL 指定已拉取的模型）"
+  echo "  ✗ 未找到 ${MODEL}（可 ollama pull ${MODEL}，或用 OLLAMA_MODEL 指定已拉取的模型）"
   echo "    当前可用：$(printf '%s' "$MODELS" | grep -o '"id":"[^"]*"' | sed 's/"id":"//;s/"//' | paste -sd, - 2>/dev/null || true)"
   FAIL=1
 fi

@@ -19,7 +19,7 @@ for arg in "$@"; do
   case "$arg" in
     --build) MODE="build" ;;
     --release) MODE="release" ;;
-    *) echo "未知参数：$arg（可用：--build / --release）" >&2; exit 2 ;;
+    *) echo "未知参数：${arg}（可用：--build / --release）" >&2; exit 2 ;;
   esac
 done
 

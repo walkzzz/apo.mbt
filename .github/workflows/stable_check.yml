@@ -46,6 +46,14 @@ jobs:
           moon info
           git diff --exit-code
 
+      # G12：静态检查脚本里的「多字节字符紧邻变量展开」。
+      # 这条不依赖 moon，放在工具链步骤之后、测试之前，任何平台都跑（ubuntu 上就够了）。
+      # 它守的缺陷只在 macOS 的 bash 3.2 上现形（#19 起连续多次「静默消失」的根因），
+      # 在 bash 5 上永远绿——所以必须由静态检查代劳。
+      - name: multibyte-var guard (bash 3.2 hazard)
+        shell: bash
+        run: bash scripts/check_multibyte_var.sh
+
       # T048：原来这里是 `moon test --target all` / `--target all --release`，
       # 三平台从第 1 次运行起全红——不是代码错，是 desktop/app 依赖的 proton
       # native 后端要编 C（cef_browser_capi.h），runner 上没有 CEF。
