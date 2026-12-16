@@ -171,6 +171,7 @@ bash scripts/quality_gate.sh
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
 | G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过数超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
+| G15 | `scripts/ci_status.sh --selftest`（纯本地，不联网） | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
 
 其它可单独跑的脚本：
 
@@ -191,6 +192,7 @@ bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失如实
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
+bash scripts/ci_status.sh --selftest        # 单跑 G15：归因分类器自检（整 run 服务端故障 / 真容量 / 局部）
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
 bash scripts/ci_test_targets.sh --all-targets  # 全模块四目标一次跑完（等价 G4）
 bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（规则备查；运行已不再需要它）
@@ -365,6 +367,11 @@ TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭�
   - **`The job was not acquired by Runner of type hosted`** → 平台侧容量（macOS arm64 官方明写会排队）。机器没给到 ≠ 断言失败。
   后两类读成红会让人去改本来没坏的代码，读成绿会让门禁失去意义——所以 `scripts/ci_status.sh` 直接把它们分开：
   `0` 全绿 / `1` 门禁失败 / `2` 证据不足 / `3` 红在平台侧。看远端状态时用退出码判断，别只看 ✗ 的个数。
+  **退出码 3 内部还要再分三种**（T064）：`server-all` 整 run 的 job 全都报 Internal server error——
+  这时连 ubuntu 的 job 也挂，处置方向是**等平台恢复后用同一提交重跑**，换 runner 标签是白费功夫；
+  `capacity` 只有部分 job 带 `capacity`/`runner-not-acquired`——这才是机器没给到，处置是换标签或降级；
+  `server-part` 部分 job 服务端错误。归因输出现在会把每个 job 的名字一起打出来（`check (macos-latest)`、
+  `coverage`…），因为「挂的是哪台机器」正是区分这两者的唯一线索——以前那里是光秃秃的 job id，读不出来。
 - **复盘某一个历史 run**：默认只判「最新一次」，而平台抖动时下一个 run 会立刻盖住上一个（`#39` 排了 15 分钟才判死，
   同时 `#40` 已在排队，「#39 算红还是平台侧」就查不了了）。用 `bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps`
   指定那一个 run；`--run` **必须**配 `--workflow`，因为 run 号是每个 workflow 各自的序列（`stable_check` 的 #39 与 `ui_gate` 的 #39 无关）。

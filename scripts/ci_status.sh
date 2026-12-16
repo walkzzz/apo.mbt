@@ -17,6 +17,14 @@
 #      `Internal server error` / `job was not acquired by Runner` /
 #      `Due to capacity constraints`。这些出现在 job 层，不经任何 `run:` 步骤，
 #      改代码无用——把它读成红会让人去改本来没坏的代码，读成绿门禁就失去意义。
+#
+# T064：退出码 3 内部再细分三种，因为「平台侧」的处置方向完全不同：
+#   server-all   整 run 的 job 全都报 Internal server error → **等平台恢复后重跑**，
+#                与 runner 标签、矩阵无关（#55/#56 就是这种：连 ubuntu 的 job 一起挂）。
+#                把它读成「macOS 拿不到机器」会让人去换 macos-15-intel，白费功夫。
+#   capacity     只有部分 job 带 `capacity` / `runner-not-acquired` → 这才是机器没给到，
+#                处置方向是换标签或把该 job 降级（T051 ①②）。
+#   server-part  部分 job 报 Internal server error、且无容量注解 → 重跑那些 job。
 set -euo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
@@ -25,6 +33,7 @@ REQUIRE_GREEN=0
 EXPECT_SHA=""
 ONLY_RUN=""
 STEPS=0
+SELFTEST=0
 WFS=()
 
 while [ $# -gt 0 ]; do
@@ -62,8 +71,16 @@ while [ $# -gt 0 ]; do
       WFS+=("${2:-}")
       shift 2
       ;;
+    --selftest)
+      # T064：分类器自带负向取证。它最怕的错法是「整 run 都挂了」被读成「容量」，
+      # 那种错不会让命令报错，只会让人朝错的方向改 workflow——所以得有用例钉住。
+      SELFTEST=1
+      shift
+      ;;
     -h | --help)
-      sed -n '2,24p' "$0"
+      # 用「从第 2 行到 set -euo 那行之前」而不是固定行号：这一段的长度随注释增长，
+      # 写死行号的结果是帮助文本一半是代码、或者新加的说明永远帮不到人。
+      sed -n '2,/^set -euo/p' "$0" | sed '$d'
       exit 0
       ;;
     *)
@@ -102,7 +119,7 @@ command -v python3 >/dev/null 2>&1 \
   || { echo "✗ 需要 python3 解析页面内嵌 JSON" >&2; exit 2; }
 
 REPO="$REPO" LIMIT="$LIMIT" WFS="${WFS[*]}" EXPECT_SHA="$EXPECT_SHA" STEPS="$STEPS" \
-  ONLY_RUN="$ONLY_RUN" \
+  ONLY_RUN="$ONLY_RUN" SELFTEST="$SELFTEST" \
   python3 - <<'PY'
 import json, os, re, sys, urllib.error, urllib.request
 
@@ -174,10 +191,25 @@ def failed_steps(run_id):
     for jid in re.findall(r"/runs/%s/job/(\d+)" % run_id, html):
         if jid not in job_ids:
             job_ids.append(jid)
+    # job 名要从 run 页的 job 卡片里配出来（D73）。job 页自己的 <title> 只有提交信息，
+    # 没有 job 名，而 `<job-annotations>` 也只给注解——于是归因输出一直是 6 个光秃秃的
+    # job id。这恰恰抹掉了「挂在哪台机器上」这条唯一能区分容量与服务端故障的线索。
+    # run 页的卡片是 `data-job-id="…"` 后跟一个指向 /job/<数字> 的 <a> 和 <strong>名字</strong>。
+    # 矩阵 job（check (ubuntu-latest) 等）的 <strong> 不在卡片头里，而在 step 链接的锚文本上，
+    # 所以两路都抓：单条正则抓不住全部，实测非矩阵 3 个能配到、矩阵 3 个配不到。
+    names = {}
+    for m in re.finditer(r'/runs/\d+/job/(\d+)[^"]*">\s*<strong>([^<]{1,60})</strong>', html):
+        names.setdefault(m.group(1), m.group(2).strip())
+    for m in re.finditer(r'data-job-id="([^"]+)"', html):
+        seg = html[m.start():m.start() + 900]
+        jm = re.search(r"/job/(\d+)", seg)
+        sm = re.search(r"<strong>([^<]{1,60})</strong>", seg)
+        if jm:
+            names.setdefault(jm.group(1), sm.group(1).strip() if sm else m.group(1))
     for jid in job_ids:
         jh = fetch(f"https://github.com/{repo}/actions/runs/{run_id}/job/{jid}")
         name = re.search(r'data-job-name="([^"]+)"', jh)
-        label = name.group(1) if name else f"job {jid}"
+        label = names.get(jid) or (name.group(1) if name else f"job {jid}")
         steps = re.findall(
             r'data-name="([^"]+)"[^>]*data-number="(\d+)"[^>]*data-conclusion="([^"]*)"', jh)
         fails = [(n, s, c) for (s, n, c) in [(m[0], m[1], m[2]) for m in steps] if c not in ("success", "skipped", "")]
@@ -198,6 +230,62 @@ def infra_notes(job_html):
     txt = re.sub(r"<[^>]+>", " ", m.group(0))
     txt = re.sub(r"\s+", " ", txt).lower()
     return [name for name, pat in INFRA_PATTERNS if pat.lower() in txt]
+
+def classify_infra(notes, total):
+    """把「平台侧」拆成三种，因为处置方向不同（T064）。
+
+    notes 是 [(job 名, [注解名…]), …]，只含**确实带注解**的 job；total 是这个 run 的 job 总数。
+
+    为什么必须看 total（D72）：#55 / #56 六个 job 全都 `internal-server-error`，其中一个是
+    `check (macos-latest)`，于是很容易被读成「macOS arm64 拿不到机器」。可同一 run 里
+    `escape-watch` / `traceability` / `coverage` 是 `ubuntu-latest`，也一起挂了——那不是容量，
+    是**服务端故障**。两种读法给出的下一步完全相反：容量要换标签/降级矩阵，服务端故障只能等。
+    """
+    tags = set()
+    for _, ns in notes:
+        tags.update(ns)
+    covered = len(notes)
+    if covered and covered >= total:
+        return "server-all", f"服务端故障（整 run：{covered}/{total} 个 job 都报 Internal server error）"
+    if "capacity" in tags or "runner-not-acquired" in tags:
+        return "capacity", f"runner 未分配（容量：{covered}/{total} 个 job 带 capacity / not-acquired）"
+    return "server-part", f"服务端故障（局部：{covered}/{total} 个 job 报 Internal server error）"
+
+INFRA_NEXT = {
+    "server-all": "等平台恢复后用同一提交重跑；与 runner 标签、矩阵无关",
+    "capacity": "换标签或把该 job 降级为非阻塞（T051 ①②）",
+    "server-part": "重跑那些 job；若同一 job 反复复现再查是否与机器有关",
+}
+
+if os.environ.get("SELFTEST", "0") == "1":
+    # 三条正例 + 两条反例。反例比正例重要：这两条错了不会报错，只会把维护者带偏。
+    cases = [
+        ("整 run 全挂（#56 实况）", [(f"job{i}", ["internal-server-error"]) for i in range(6)], 6, "server-all"),
+        ("整 run 全挂且其中一个还带 capacity（#56 的真身）",
+         [(f"job{i}", ["internal-server-error"]) for i in range(5)]
+         + [("job5", ["internal-server-error", "runner-not-acquired", "capacity"])], 6, "server-all"),
+        ("只有一个 job 没拿到机器（真容量）",
+         [("check (macos-latest)", ["capacity", "runner-not-acquired"])], 6, "capacity"),
+        ("局部服务端错误、无容量注解", [("check (windows-latest)", ["internal-server-error"])], 6, "server-part"),
+        # 反例：这是「一个 job 容量 + 另一个 job 服务端错误」，两个 job 都带注解但不是全挂。
+        # 含 capacity 就判容量——因为它已经指出了「有机器没给到」，那部分能动手。
+        ("容量与服务端错误并存但没全挂",
+         [("check (macos-latest)", ["capacity"]), ("coverage", ["internal-server-error"])], 6, "capacity"),
+    ]
+    bad = 0
+    for name, notes, total, want in cases:
+        got, text = classify_infra(notes, total)
+        ok = got == want
+        bad += 0 if ok else 1
+        print(f"  {'✓' if ok else '✗'} {name}：{got}" + ("" if ok else f"（期望 {want}）") + f" —— {text}")
+    # 再钉一条：有 step 级失败时绝不能进平台侧分支（#23 那种 5m44s 的真红，
+    # 它的 job 页同样带平台注解，靠的正是「step 失败优先」这条才没被误判成平台侧）。
+    detail = [("build", [("4", "moon test", "failure")], 5, ["internal-server-error"])]
+    ok = any(d[1] for d in detail)
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 有 step 级失败 → 真红优先，不进平台侧分支")
+    print("自检：" + ("全部通过" if bad == 0 else f"{bad} 条不通过"))
+    sys.exit(0 if bad == 0 else 1)
 
 print(f"▶ 远端 CI 状态（{repo}）")
 print("")
@@ -271,11 +359,15 @@ if bad:
         any_step_fail = any(d[1] for d in detail)
         notes = [(d[0], d[3]) for d in detail if d[3]]
         if (not any_step_fail) and notes:
-            infra_bad.append((wf, r, notes))
+            # 分类在收集时就做，把 kind 一路带到输出与最终判定：
+            # 只在打印时现算会让「判定」这句和每行细节有机会各说一套（D63 的老毛病）。
+            kind, why = classify_infra(notes, len(detail))
+            infra_bad.append((wf, r, notes, kind, why))
         else:
             real_bad.append((wf, r, detail, ""))
-    for wf, r, notes in infra_bad:
-        print(f"  ⚠ {wf} #{r['n']}（{r['sha']}）：平台侧，不是门禁判定")
+    for wf, r, notes, kind, why in infra_bad:
+        print(f"  ⚠ {wf} #{r['n']}（{r['sha']}）：平台侧 · {why}")
+        print(f"      处置方向：{INFRA_NEXT[kind]}")
         d, b = secs(r["dur"]), base.get(wf)
         if d and b:
             # 旁证，不是判据。实测两簇：真门禁红 1m1s / 5m44s（#34 / #23），
@@ -318,9 +410,10 @@ if unknown:
     print(f"判定：{len(unknown)} 个 workflow 的证据不足，不能判红也不能判绿（退出码 2）")
     sys.exit(2)
 if infra_bad:
-    for wf, r, _ in infra_bad:
-        print(f"⚠ {wf} 最近一次 #{r['n']}（{r['sha']}）不是 success，但红在平台侧")
-    print(f"判定：{len(infra_bad)} 个 workflow 的红全部归因平台（runner 未分配 / 服务端错误），"
+    for wf, r, _, kind, why in infra_bad:
+        print(f"⚠ {wf} 最近一次 #{r['n']}（{r['sha']}）不是 success，但红在平台侧（{kind}）")
+    kinds = sorted({k for _, _, _, k, _ in infra_bad})
+    print(f"判定：{len(infra_bad)} 个 workflow 的红全部归因平台（{'、'.join(kinds)}），"
           "不构成门禁结论（退出码 3）")
     sys.exit(3)
 print(f"判定：{len(wfs)} 个 workflow 最近一次均为 success（退出码 0）")

@@ -1546,6 +1546,62 @@ qwen3:8b     6.0 GB   31%/69% CPU/GPU    4096      冷启动 187s</code></pre>
     <p><strong>边界</strong>：① <strong>这只是把等待挪到能动的地方，不是把等待消掉</strong>——8B 冷启动仍然要 187 秒，只是这 187 秒里界面可用、有进度。要真的快只能换小模型或预热，提示里已经这么写了。② <strong>超过 240s 仍会转同步通道并冻结</strong>，那时 <code>LlmSlow</code> 会如实说「没有在 240 秒内返回，改走同步通道继续等」，用户至少知道接下来会卡。③ 进度是<strong>每 15 秒</strong>，不是实时，也没有加载百分比——非流式接口不提供；要做得流式化是另一件事。④ <code>on_tick</code> 只在本机验证过，CI 不跑桌面壳，这条链路的自动化覆盖仍然是零。⑤ <code>--deep</code> 默认超时从 240s 提到 420s：因为「等到 187s 才成功」现在是<strong>正常路径</strong>而不是失败路径，门禁不该把它判成超时。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">50</span>第四十八轮：「平台侧」不是一个结论，是一个还没归因的桶</h2>
+
+  <p>T063 推上去之后，<code>stable_check</code> 连红两次：<code>#55</code>（47cb8b6）与 <code>#56</code>（0694d78），都是 <code>failure 15m 3s</code>。第一次的判断是「macOS arm64 又拿不到机器了」——那是 T051 留下来的老说法。第二次不忍了，把 <strong>job 名</strong>打出来看，才发现根本不是那么回事。</p>
+
+  <pre><code>⚠ stable_check.yml #56（0694d78）：平台侧 · 服务端故障（整 run：6/6 个 job 都报 Internal server error）
+    处置方向：等平台恢复后用同一提交重跑；与 runner 标签、矩阵无关
+    escape-rate (outer loop)：internal-server-error
+    requirement-trace (three-point alignment)：internal-server-error
+    coverage：internal-server-error
+    check (macos-latest)：internal-server-error、runner-not-acquired、capacity
+    check (windows-latest)：internal-server-error
+    check (ubuntu-latest)：internal-server-error</code></pre>
+
+  <p><code>escape-watch</code>、<code>traceability</code>、<code>coverage</code> 都是 <code>ubuntu-latest</code>。加上 <code>check (ubuntu-latest)</code> 和 <code>check (windows-latest)</code>，<strong>4 个 ubuntu job 一起挂了</strong>。那不叫「macOS 容量」。</p>
+
+  <h3>两个缺陷，一个代价</h3>
+
+  <table>
+    <tr><th>编号</th><th>现象</th><th>根因</th><th>修法</th></tr>
+    <tr><td>D72</td><td>退出码 3 只有一句「平台侧（runner 未分配 / 服务端错误）」，把「整 run 全挂」与「一台机器没给到」混成一句</td><td>判定只看「有没有 step 失败 + 有没有平台注解」，<strong>没看带注解的 job 占 run 的多少</strong></td><td><code>classify_infra(notes, total)</code> 拆成 <code>server-all</code> / <code>capacity</code> / <code>server-part</code>，每种配一句处置方向</td></tr>
+    <tr><td>D73</td><td>归因里 6 行全是 <code>job 153496344952</code> 这种数字 id</td><td>job 名不在 job 页（它的 <code>&lt;title&gt;</code> 只有提交信息），从没去 run 页的卡片里配过</td><td>从 run 页两路正则配名字：<code>data-job-id</code> 卡片 + step 链接里的 <code>&lt;strong&gt;check (ubuntu-latest)&lt;/strong&gt;</code></td></tr>
+  </table>
+
+  <p>这两个错误都不会让命令报错，只会让人朝错的方向改 workflow：D72 会让人去换 <code>macos-15-intel</code> 或降级 macOS job，白费功夫；反过来的误读会让人一直等一个不会自己好的队列。</p>
+
+  <h3>三个 kind，三种相反的处置</h3>
+
+  <table>
+    <tr><th>kind</th><th>判据</th><th>处置</th><th>真实样本</th></tr>
+    <tr><td><code>server-all</code></td><td>带注解 job 数 ≥ run 的 job 总数，且有 <code>internal-server-error</code></td><td>等平台恢复，<strong>同一提交重跑</strong>；换标签/降级矩阵无用</td><td>#39 / #40 / #55 / #56，四次都是 6/6</td></tr>
+    <tr><td><code>capacity</code></td><td>只有部分 job 带 <code>capacity</code> / <code>runner-not-acquired</code></td><td>换标签或把该 job 降级（T051 ①②）</td><td><strong>没有</strong>，只有 fixture</td></tr>
+    <tr><td><code>server-part</code></td><td>部分 job 报 <code>internal-server-error</code>、无容量注解</td><td>重跑那些 job；反复复现再查机器</td><td><strong>没有</strong>，只有 fixture</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>这顺带推翻了 T051 的前提</strong>。把 <code>#21</code>/<code>#39</code>/<code>#40</code>/<code>#55</code>/<code>#56</code> 五个样本逐个重判，<strong>五次都是 <code>server-all</code>（6/6）</strong>；<code>check (macos-latest)</code> 只是恰好带了一个 <code>capacity</code> 注解。也就是说这个仓库至今<strong>没有一次真正的 runner 容量不足</strong>——T051 剩下的两个方向（换 <code>macos-15-intel</code> / 把 macOS job 标成非阻塞）一直挂在那里等一个不存在的问题。归因错了，后面所有「待定方向」都在为一个幻觉排队。</p>
+  </div>
+
+  <h3>G15：把这条判据钉进门禁</h3>
+
+  <p>新增 <code>ci_status.sh --selftest</code>，6 条纯本地用例（不联网、不依赖 Actions 当时状态），挂成 <strong>G15</strong>。第 2 条和第 6 条是反例——它们错了不会报错，只会把人带向错的修法：</p>
+
+  <pre><code>$ bash scripts/ci_status.sh --selftest
+  ✓ 整 run 全挂（#56 实况）：server-all —— 服务端故障（整 run：6/6 个 job 都报 Internal server error）
+  ✓ 整 run 全挂且其中一个还带 capacity（#56 的真身）：server-all —— 服务端故障（整 run：6/6 个 job 都报 Internal server error）
+  ✓ 只有一个 job 没拿到机器（真容量）：capacity —— runner 未分配（容量：1/6 个 job 带 capacity / not-acquired）
+  ✓ 局部服务端错误、无容量注解：server-part —— 服务端故障（局部：1/6 个 job 报 Internal server error）
+  ✓ 容量与服务端错误并存但没全挂：capacity —— runner 未分配（容量：2/6 个 job 带 capacity / not-acquired）
+  ✓ 有 step 级失败 → 真红优先，不进平台侧分支
+自检：全部通过</code></pre>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① <code>capacity</code> 与 <code>server-part</code> <strong>没有真实样本</strong>，只有 fixture——判据成立但未被现实验证过，真出现时要回来核对。② 只判「这一次 run 的形态」，不解释平台为什么坏；<code>Correlation ID</code> 只对 GitHub 支持有意义，我们没拿它做任何判断。③ 归因读的是公开 HTML，GitHub 改版会让 job 名那一级正则失效——失效时退回 job id，<strong>不会因此把红判成绿</strong>（<code>server-all</code> 靠注解计数，不靠名字）。④ <code>#23</code>/<code>#27</code>/<code>#21</code> 已滑出默认 25 次窗口，<code>--run</code> 找不到时如实走退出码 2，不假装看过。⑤ <strong>这一轮的远端结论仍然不是绿</strong>：<code>#55</code>/<code>#56</code> 判 <code>rc=3</code>（平台侧），<code>pages-deploy</code> 与 <code>ui_gate</code> 是 success。要等平台恢复后用同一提交重跑才能拿到那条绿——本轮没有假装它已经绿了。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

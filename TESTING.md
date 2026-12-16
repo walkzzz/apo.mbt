@@ -126,6 +126,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 桌面壳真实启动（T059/T060/T061） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；检查产物是否落后于源码；deep 前先问 Ollama 放不放行本页起源） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
+| 远端归因分类器（T064） | G15 `ci_status.sh --selftest`（纯本地 6 条：整 run 服务端故障 / 真容量 / 局部 / 真红优先） | **不进 CI**（它验的是读 CI 的那个分类器本身，不需要网络，也不该依赖 Actions 当时的状态） |
 
 覆盖率摘要在 CI 中紧邻采集步骤输出，阈值解析逻辑与 G7 一致（默认告警、`COV_ENFORCE=1` 阻断）。
 
@@ -350,6 +351,18 @@ macOS 的 `moon test` 一直 exit 1，annotation 里只有通用退出码。加�
 | 1 | **门禁失败** | 至少一个 job 有 step 级失败 |
 | 2 | 证据不足 | 页面读不到，或「不是 success 且归因也读不到」 |
 | 3 | **红在平台侧** | 没有任何 step 级失败，且至少一个 job 的公开 annotation 命中平台文案 |
+
+**退出码 3 还要再分三种（T064，否则「平台侧」这三个字会把处置带偏）**：
+
+| kind | 判据 | 处置方向 | 真实样本 |
+| --- | --- | --- | --- |
+| `server-all` | 带注解的 job 数 **≥ run 的 job 总数**，且有 `internal-server-error` | 等平台恢复后用**同一提交**重跑；与 runner 标签、矩阵无关 | #39 / #40 / #55 / #56，四次都是 6/6 |
+| `capacity` | 只有部分 job 带 `capacity` / `runner-not-acquired` | 换标签或把该 job 降级为非阻塞（T051 ①②） | 尚无真实样本，只有自检 fixture |
+| `server-part` | 部分 job 报 `internal-server-error`、无容量注解 | 重跑那些 job；反复复现再查机器 | 尚无真实样本 |
+
+这里推翻了 T051 的一个长期假设：**这个仓库至今没有一次真正的 runner 容量不足**。#21 / #39 / #40 / #55 / #56 全是 6/6 个 job 一起 `Internal server error`——`check (ubuntu-latest)`、`check (windows-latest)`、`escape-watch`、`traceability`、`coverage` 全挂，只有 `check (macos-latest)` 顺带带一个 `capacity` 注解。把那种形态读成「macOS arm64 拿不到机器」，下一步就是换 `macos-15-intel` 或降级 macOS job，而这两件事都治不了它。
+
+**归因必须打出 job 名（D73）**：在那之前输出里只有 `job 153496344952` 这样的数字 id，而「挂在哪台机器上」正是区分 `server-all` 与 `capacity` 的唯一线索——读不出来，判据就没法被任何人复核。job 名不在 job 页（它的 `<title>` 只有提交信息），要从 **run 页的 job 卡片**里配：`data-job-id="…"` 后跟指向 `/job/<数字>` 的 `<a>`，矩阵 job 的名字则藏在 step 链接的 `<strong>check (ubuntu-latest)</strong>` 里，所以两路正则都要抓（只抓一路时实测非矩阵 3 个能配到、矩阵 3 个配不到）。
 
 `#21` 是第一个真实样本：`stable_check` 的 6 个 job 全是 `internal-server-error`（其中一个还带 `runner-not-acquired` 与 `capacity`）→ 归平台；`pages-deploy` 的 `job 152653214987 · step Deploy: 2（failure）`→ 门禁红；判定「1 个门禁失败（退出码 1）」。同一份证据，过去只能说「2 个红」，现在能说清哪个是平台的、哪个是我们的。
 
@@ -710,7 +723,47 @@ bash scripts/check_desktop_runtime.sh --deep      # rc=0
 
 **新增 7 条用例**（js 260→267）：`shell/app/llm_notice_wbtest.mbt` +4（进度带秒数与「界面可用」、不得含「降级」「失败」、三档真的变化、进度与结论不互相冒充）；`shell/ui/waiting_wbtest.mbt` +4（首条追加、次条替换不新增、别人的消息不动、夹在中间不越界）。
 
-**边界**：① 只是把等待挪到能动的地方，**没把等待消掉**——8B 冷启动仍 187 秒；② 超过 240s 仍会转同步并冻结，那时 `LlmSlow` 会如实说「没有在 240 秒内返回」；③ 进度是每 15 秒，不是实时，也没有加载百分比（非流式接口不提供）；④ `on_tick` 只在真机验证过，CI 不跑桌面壳，这条链路的自动化覆盖仍是零。
+**边界**：① 只是把等待挪到能动的地方，**没把等待消掉**——8B 冷启动仍 187 秒；② 超过 240s 仍会转同步并冻结，那时 `LlmSlow` 会如实说「没有在 240 秒内返回」；③ 进度是每 15 秒，不是实时，也没有加载百分比（非流式接口提供不了）；④ `on_tick` 只在真机验证过，CI 不跑桌面壳，这条链路的自动化覆盖仍是零。
+
+**6.25 T064：「平台侧」一句话掩盖了两种相反的处置**
+
+一句话概括：`#55`/`#56` 连续两次 15m3s 的红，第一次被读成「macOS arm64 又拿不到机器了」，第二次把 job 名打出来才发现——**6 个 job 全都挂了，包括 4 个 ubuntu**。那不是容量，是平台服务端故障。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D72 | 退出码 3 只有一句「平台侧（runner 未分配 / 服务端错误）」，把「整 run 全挂」与「一台机器没给到」混成一句 | 判定只看「有没有 step 失败 + 有没有平台注解」，没看**带注解的 job 占 run 的多少** |
+| D73 | 归因输出里 6 行全是 `job 153496344952` 这样的数字 id | job 名不在 job 页（`<title>` 只有提交信息）；从没去 run 页的卡片里配过 |
+
+**为什么这两个错必须分开**（处置方向正好相反）：
+
+| kind | 判据 | 处置 |
+| --- | --- | --- |
+| `server-all` | 带注解 job 数 ≥ run 的 job 总数，且有 `internal-server-error` | 等平台恢复，**同一提交重跑**；换标签/降级矩阵无用 |
+| `capacity` | 只有部分 job 带 `capacity` / `runner-not-acquired` | 换标签或把该 job 降级（T051 ①②） |
+| `server-part` | 部分 job 报 `internal-server-error`、无容量注解 | 重跑那些 job |
+
+**这件事顺带推翻了 T051 的前提**：把 `#21`/`#39`/`#40`/`#55`/`#56` 五个样本逐个重判，**五次都是 `server-all`（6/6）**，其中 `check (macos-latest)` 只是恰好带了一个 `capacity` 注解。也就是说这个仓库至今**没有一次真正的 runner 容量不足**——T051 剩下的两个方向（换 `macos-15-intel` / 降级 macOS job）一直没有真实依据。
+
+**取证**（真实数据，不是 fixture）：
+
+```
+$ bash scripts/ci_status.sh --run 56 --workflow stable_check.yml --steps
+  ⚠ stable_check.yml #56（0694d78）：平台侧 · 服务端故障（整 run：6/6 个 job 都报 Internal server error）
+      处置方向：等平台恢复后用同一提交重跑；与 runner 标签、矩阵无关
+      escape-rate (outer loop)：internal-server-error
+      requirement-trace (three-point alignment)：internal-server-error
+      coverage：internal-server-error
+      check (macos-latest)：internal-server-error、runner-not-acquired、capacity
+      check (windows-latest)：internal-server-error
+      check (ubuntu-latest)：internal-server-error
+
+$ bash scripts/ci_status.sh --run 40 --workflow stable_check.yml --steps   # 同一个形态
+$ bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 同一个形态
+```
+
+**自检 6 条（G15，纯本地不联网）**：整 run 全挂（#56 实况）→ `server-all`；整 run 全挂且其中一个还带 `capacity`（#56 的真身）→ 仍 `server-all`；只有一个 job 没拿到机器 → `capacity`；局部服务端错误 → `server-part`；容量与服务端错误并存但没全挂 → `capacity`；有 step 级失败 → 真红优先，不进平台侧分支。**第 2 条和第 6 条是反例**，它们错了不会报错，只会把人带向错的修法。
+
+**边界**：① `capacity` 与 `server-part` 目前**没有真实样本**，只有自检 fixture——判据成立但未被现实验证过，等到真出现时要回来核对；② 只判「这一次 run 的形态」，不解释平台为什么坏（`Correlation ID` 只对 GitHub 支持有意义）；③ 归因读的是公开 HTML，GitHub 改版会让 job 名那一级正则失效——失效时退回 job id，**不会因此把红判成绿**（`server-all` 仍靠注解计数，不靠名字）；④ `#23`/`#27`/`#21` 已滑出默认 25 次窗口，`--run` 找不到时如实走退出码 2，不会假装看过。
 
 
 

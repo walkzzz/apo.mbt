@@ -2004,6 +2004,61 @@ bash scripts/check_desktop_runtime.sh --deep      # rc=0
 
 ---
 
+### 2026-12-16（第四十八轮）— T064：「平台侧」一句话掩盖了两种相反的处置
+
+**触发**：T063 推上去后，`stable_check` 连红两次（`#55` 47cb8b6、`#56` 0694d78），都是 `failure 15m 3s`。第一次的判断是「macOS arm64 又拿不到机器了，T051 的老问题」。第二次不忍了，把 job 名打出来看，发现**6 个 job 全都挂了**：
+
+```
+escape-rate (outer loop)：internal-server-error
+requirement-trace (three-point alignment)：internal-server-error
+coverage：internal-server-error
+check (macos-latest)：internal-server-error、runner-not-acquired、capacity
+check (windows-latest)：internal-server-error
+check (ubuntu-latest)：internal-server-error
+```
+
+`coverage`、`escape-watch`、`traceability` 全是 `ubuntu-latest`。4 个 ubuntu job 一起挂，那不可能叫「macOS 容量」。
+
+**两个缺陷**：
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D72 | 退出码 3 只有一句「平台侧」，把「整 run 全挂」和「一台机器没给到」混成一句 | 判定只看「有没有 step 失败 + 有没有平台注解」，**没看带注解的 job 占 run 的多少** |
+| D73 | 归因里 6 行全是 `job 153496344952` 这种数字 id，读不出哪台机器 | job 名不在 job 页（它的 `<title>` 只有提交信息），从没去 run 页的卡片里配过 |
+
+这两个错误都不会让命令报错，只会让人朝错的方向改 workflow——D72 会让人去换 `macos-15-intel` 或降级 macOS job 白费功夫；反过来的误读会让人一直等一个不会自己好的队列。
+
+**修法**：
+
+1. `classify_infra(notes, total)` 把「平台侧」拆三种：`server-all`（带注解 job ≥ 总数且有 `internal-server-error`）、`capacity`（部分 job 带 `capacity`/`runner-not-acquired`）、`server-part`（部分 job 服务端错误）。每种配一句 `INFRA_NEXT` 说明处置方向。
+2. job 名从 **run 页的 job 卡片**里配：`data-job-id="…"` 后跟指向 `/job/<数字>` 的 `<a>`，矩阵 job 的名字藏在 step 链接的 `<strong>check (ubuntu-latest)</strong>` 里——两路正则都要抓（只抓一路时实测非矩阵 3 个能配到、矩阵 3 个配不到）。
+3. 新增 `--selftest`（6 条纯本地用例），并挂成 **G15**（不进网络、不依赖 Actions 当时状态）。
+4. `-h` 的 `sed -n '2,24p'` 改成 `sed -n '2,/^set -euo/p' | sed '$d'`——注释块变长后固定行号会让帮助文本一半是代码。
+
+**取证（真实数据，五个样本逐个重判）**：
+
+| run | 提交 | 重判结果 |
+|---|---|---|
+| #21 | 早期样本 | `server-all`（6/6，其中一个带 capacity） |
+| #39 | 356c850 | `server-all`（6/6） |
+| #40 | 2368ada | `server-all`（6/6） |
+| #55 | 47cb8b6 | `server-all`（6/6） |
+| #56 | 0694d78 | `server-all`（6/6） |
+
+**这顺带推翻了 T051 的前提**：这个仓库至今**没有一次真正的 runner 容量不足**。`check (macos-latest)` 只是恰好带了一个 `capacity` 注解，而它同一 run 里的 4 个 ubuntu job 也一起挂了。T051 剩下的两个方向（换 `macos-15-intel` / 把 macOS job 标成非阻塞）**一直没有真实依据**，本轮把它们从「待定」改成「依据不成立」。
+
+**G15 自检 6 条**：整 run 全挂（#56 实况）→ `server-all`；整 run 全挂且其中一个还带 `capacity`（#56 的真身）→ 仍 `server-all`；只有一个 job 没拿到机器 → `capacity`；局部服务端错误 → `server-part`；容量与服务端错误并存但没全挂 → `capacity`；有 step 级失败 → 真红优先，不进平台侧分支。第 2 条和第 6 条是反例。
+
+**诚实边界**：
+
+① `capacity` 与 `server-part` **没有真实样本**，只有 fixture——判据成立但未被现实验证过，真出现时要回来核对。
+② 只判「这一次 run 的形态」，不解释平台为什么坏；`Correlation ID` 只对 GitHub 支持有意义，我们没有用它做任何判断。
+③ 归因读的是公开 HTML，GitHub 改版会让 job 名那一级正则失效；失效时退回 job id，**不会因此把红判成绿**（`server-all` 靠注解计数，不靠名字）。
+④ `#23`/`#27`/`#21` 已滑出默认 25 次窗口，`--run` 找不到时如实走退出码 2，不假装看过。
+⑤ **这一轮的远端结论仍然不是绿**：`#55`/`#56` 判 `rc=3`（平台侧），`pages-deploy` 与 `ui_gate` 是 success。要等平台恢复后用同一提交重跑才能拿到那条绿——本轮没有假装它已经绿了。
+
+---
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。
