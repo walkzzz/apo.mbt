@@ -1030,6 +1030,45 @@ ok --target js --release（257 条）/ native --release（245 条） …</code><
     <p><strong>边界</strong>：① native 只进 Linux job（ubuntu-latest 自带 gcc，确定能编）；Windows 的 native 要 MSVC 环境、本仓库没验过，macOS 沿用 §38 的两段拆分保可读性——<strong>不为「三平台对齐」把 native 塞进另外两个 job</strong>；② 桌面壳自己的编译仍在 CI 之外（它要 CEF），<code>desktop/app</code> 目前 0 条用例，只由本机 G4 与 G11 的桌面产物覆盖，<strong>「CI 四目标全绿」不等于「桌面壳验过了」</strong>；③ 新增 <code>desktop/.mooncakes</code> 缓存目录（已 gitignore），首次构建要在 <code>desktop/</code> 下 <code>moon update</code>；④ <code>pages-deploy · Deploy</code> 仍需用户侧一次点击。</p>
   </div>
 </section>
+
+<section>
+  <h2><span class="n">40</span>第三十八轮：桌面壳的四条决策，现在有人守了</h2>
+
+  <p>上一轮刚做了一件事，这一轮就看见了它的副作用：把桌面壳拆成独立模块解决了 native 进 CI 的问题，同时也把它彻底挪出了 CI 的视野——<code>desktop/app</code> 要 CEF，进不了四目标，于是它在全仓库里<strong>长期是「0 条用例 + 0 条门禁」</strong>。</p>
+
+  <h3>四条决策的共同点：删掉不会报错</h3>
+  <table>
+    <tr><th>决策</th><th>删掉 / 改错的后果</th></tr>
+    <tr><td><code>single_instance(enabled=true)</code></td><td>Proton 只在应用自己拥有单实例路由时，才把浏览器数据目录指到 <code>&lt;UserData&gt;/browser</code>；删掉则多实例运行时拿到临时 profile，表现为「刷新能恢复、重开进程就清空」——<strong>SC-007 残</strong></td></tr>
+    <tr><td><code>@proton.asset(...)</code> 而非 <code>@proton.file(...)</code></td><td><code>file://</code> 源的 IndexedDB 受限，同样伤 SC-007</td></tr>
+    <tr><td>资源路径 <code>"dist/index.html"</code></td><td>dev 下资源根是工程根、打包后在 <code>Resources/dist/</code>，两处必须同一相对路径；写错则打包后白屏</td></tr>
+    <tr><td><code>debug(enabled=false)</code></td><td>打包应用带着调试口上线</td></tr>
+  </table>
+  <p>它们全部编译得过、包打得出来。<strong>「能编译」在这里是最没用的信号。</strong></p>
+
+  <h3>做法</h3>
+  <p>新增 G13 <code>scripts/check_desktop_contract.sh</code>：把四条变成 grep 判据，另加入口形态（<code>async fn main</code>、<code>run_or_abort()</code>）与模块声明（<code>supported_targets</code>、<code>pkgtype</code>、<code>preferred_target</code>）的交叉确认。纯文本判定，不需要 CEF，三平台都能跑。</p>
+
+  <h3>两种负向取证（这一轮真正花时间的地方）</h3>
+  <table>
+    <tr><th>取证</th><th>结果</th></tr>
+    <tr><td><code>--selftest</code>：脚本自造坏样本（去 single_instance、asset→file、debug 打开、dist 路径写错）</td><td>四条决策逐条报红，<code>✓ 自测通过：坏样本被全部拦下</code>，样本随后删除</td></tr>
+    <tr><td>真实修改：真的从 <code>main.mbt</code> 删掉 <code>single_instance(enabled=true)</code>，跑完整门禁</td><td><code>✗ 桌面壳契约不成立</code>，GATE rc=1；恢复后 rc=0</td></tr>
+  </table>
+  <p>第二种比第一种重要：<code>--selftest</code> 证明「检查写得够紧」，真实修改证明「这条门禁挂在正确的文件上」。<strong>只做第一种，等于自己出题自己判卷。</strong></p>
+
+  <div class="callout">
+    <p><strong>过程中发现自己一个错</strong>：把 G13 段插入 <code>quality_gate.sh</code> 时，<code>gate_ui</code> 被复制成了两行——两次编辑各带了一次。<code>bash -n</code> 不会报（重复调用合法），完整门禁也不会红（第二次跑同样的东西），<strong>只有读代码能发现</strong>。修正后顺序是 G11 → <code>gate_ui</code> → G12 → G13，编号递增。</p>
+  </div>
+
+  <div class="callout ok">
+    <p><strong>可以确定的部分</strong>：坏样本四条全红、真实删 <code>single_instance</code> 后完整门禁 rc=1、恢复后 rc=0、本机完整门禁 G1–G13 全过。<strong>证据等级：正向 + 真实负向双证。</strong></p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① G13 证明的是<strong>契约写在代码里</strong>，不证明窗口开得起来、页面真的加载、IndexedDB 真的能恢复；后者归本机 G4、G10 与 <code>scripts/proton/desktop_smoke.ps1</code>。<strong>一条 grep 换不来一次真实启动，这里不假装能换。</strong>② <code>desktop/app</code> 仍然 0 条测试用例——这一轮补的是「契约门禁」，不是「用例」，两者的覆盖率记法完全不同，不要混为一谈。③ 若哪天这四条里有决策被合理地改掉，要先改脚本头的理由再改代码，否则红的是门禁而不是实现。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

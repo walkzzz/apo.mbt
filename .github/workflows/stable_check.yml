@@ -53,6 +53,14 @@ jobs:
       # stdout 是 ASCII，脚本里打印中文会抛 codecs.charmap_encode → 一道防「静默退出」的
       # 门禁自己静默 exit 1。现在脚本只接受 python3、缺失就明确跳过，但既然三平台都能跑
       # 只会多花时间，就把这一步固定在有 python3 的那台上。
+      # T054：桌面壳的契约检查。`desktop/app` 要 CEF，进不了四目标测试面，所以它的
+      # 四条带后果的决策（single_instance / asset 而非 file / dist/index.html /
+      # debug=false）在这里守。纯 grep，不需要 CEF，三平台都能跑。
+      # 它证明契约写在代码里，不证明窗口开得起来——后者归本机 G4 / G10。
+      - name: desktop shell contract
+        shell: bash
+        run: bash scripts/check_desktop_contract.sh
+
       - name: multibyte-var guard (bash 3.2 hazard)
         if: runner.os == 'Linux'
         shell: bash

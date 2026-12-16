@@ -44,10 +44,13 @@
 | G9 | `scripts/check_edge_matrix.sh --enforce` | spec 的 10 条 Edge 与真实用例不一一对应 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
 | G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / **桌面壳模块边界** / native 与 Web 两个入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
+| G13 | `scripts/check_desktop_contract.sh`（G11 之后） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失（SC-007 的 profile）、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 
 **G10/G11 也在 CI 上**：`.github/workflows/ui_gate.yml`——G11 跑 ubuntu（先 `build_web.sh`，`DIST_ARTIFACT_EXPECT=absent`），G10 跑 windows-latest（自带 Edge，与本地同一份脚本）。本地绿而远端红，说明证据依赖了本机状态；那种绿不能算绿。别把新门禁只挂本地，也别在 CI 上换一套实现去「跑通」。
+
+**桌面壳的契约由 G13 守，但它只证明契约写在代码里**：`desktop/app` 要 CEF，进不了 CI 的四目标，所以 `single_instance` / `asset` / `dist/index.html` / `debug=false` 这四条决策由 `check_desktop_contract.sh` 用 grep 守（三平台都跑）。**不要把它读成「桌面壳验过了」**——窗口真的开得起来、IndexedDB 真的能恢复，归本机 G4、G10 与 `scripts/proton/desktop_smoke.ps1`。改 `main.mbt` 里这四处之前，先读脚本头的理由。`bash scripts/check_desktop_contract.sh --selftest` 可以自证「坏样本一定被拦下」。
 
 **CI 的测试面用 `scripts/ci_test_targets.sh`，不要直接写 `moon test --target all`**：脚本负责「干净检出先 `moon update`」与「解析 `Total tests:` 断言非零」这两件必做的事（后者防「包名写错 → 0 条 → 退出 0」的假绿）。~~runner 上没有 CEF，而 `desktop/app` 依赖 `proton`~~ ——**这一段已过时**：T049 把桌面壳拆成独立模块 `walkzzz/apo-desktop`（`desktop/moon.mod`），主模块依赖图里不再有 proton，CI 的 Linux job 现在跑四目标（含 native 245 条）。改 workflow 时改脚本，不要把包清单抄到 yaml 里。
 

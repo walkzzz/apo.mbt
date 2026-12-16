@@ -257,6 +257,17 @@ bash scripts/check_multibyte_var.sh > _build/gate_multibyte.log 2>&1 \
   && pass "$(tail -n 1 _build/gate_multibyte.log | sed 's/^✓ //')" \
   || fail "多字节字符紧邻变量展开（bash 3.2 下会 unbound 退出；见 _build/gate_multibyte.log）"
 
+step "G13 桌面壳契约（check_desktop_contract.sh：desktop/app 的四条带后果的决策）"
+# 为什么需要它（T054）：桌面壳拆成独立模块后要 CEF，进不了 CI 的四目标，于是
+# `desktop/app` 在全仓库里长期是「0 条用例 + 0 条门禁」。而它里面至少有四条决策
+# 删掉不会报错、编译照样过、包照样打，但会让某个承诺失效：
+# single_instance（SC-007 的 profile）、asset 而非 file（file:// 的 IndexedDB 限制）、
+# 资源路径 dist/index.html（dev 与打包两处必须一致）、debug(enabled=false)。
+# 它只证明契约写在代码里，不证明窗口开得起来——后者归 G4 / G10。
+bash scripts/check_desktop_contract.sh > _build/gate_desktop_contract.log 2>&1 \
+  && pass "$(grep -m1 '^✓ 桌面壳契约成立' _build/gate_desktop_contract.log | sed 's/^✓ //')" \
+  || fail "桌面壳契约不成立（见 _build/gate_desktop_contract.log）"
+
 echo ""
 echo "============================================"
 echo "  全部质量门禁通过（TESTING.md §3）"

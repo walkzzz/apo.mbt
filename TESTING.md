@@ -117,11 +117,12 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 格式（fmt 无差异） | G1 `--check` | `moon fmt` + `git diff --exit-code` |
 | 四目标 check `--deny-warn` | G2/G3 | check job 四行命令 |
 | `moon info` 接口 | G6 | `moon info` + `git diff --exit-code` |
-| 四目标 test / release | G4/G5 | `bash scripts/ci_test_targets.sh`（T048：四目标 check + js/wasm/wasm-gc 的 debug/release + native 按包限定） |
+| 四目标 test / release | G4/G5 | `bash scripts/ci_test_targets.sh`（T048/T049：四目标 check + js/wasm/wasm-gc 的 debug/release；**native 自 T049 起也在**，Linux job 跑 `--targets js,wasm,wasm-gc,native`） |
 | 覆盖率摘要 + 阈值 90% | G7 | coverage job `report summary` + threshold 步骤 |
 | 三点对齐（FR/SC 锚点） | G8 `trace_matrix.sh --enforce` | `traceability` job |
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
 | 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | `ui_gate.yml` 的 `distribution` job（ubuntu，先 `build_web.sh` 再 `DIST_ARTIFACT_EXPECT=absent`） |
+| 桌面壳契约（T054） | G13 `check_desktop_contract.sh` | `stable_check.yml` 的 `desktop shell contract` 步骤（三平台，纯 grep） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 
@@ -448,6 +449,26 @@ moon test (four targets, incl. native)
 **顺带修掉一个空洞**：G11 声称检「native 入口」，实际检的是 `cmd/main/main.mbt`——那是 **Web** 入口（`supported_targets = "js"`）。拆模块后这个错位更刺眼。现改为检四件事：`desktop/moon.mod` 存在且模块名正确、它声明了 proton、**主模块 `moon.mod` 没有 proton**、`desktop/app/main.mbt` 有 `async fn main`；Web 入口另立一条。负向验过：往主模块加回 proton → `✗ … 这会让 CI 的 native 目标重新要求 CEF / gtk`，rc=1。
 
 **边界**：① native 只进 Linux job；Windows 的 native 要 MSVC（未验过），macOS 沿用 §6.12 的两段拆分保可读性——**不为表面一致把 native 塞进另外两个 job**；② 桌面壳自己的编译仍在 CI 之外（要 CEF），`desktop/app` 目前 0 条用例，**「CI 四目标全绿」不等于「桌面壳验过了」**；③ 新增 `desktop/.mooncakes` 缓存目录（已 gitignore），首次构建在 `desktop/` 下 `moon update`。
+
+**6.15 T054：桌面壳的四条决策，现在有门禁了**
+
+T049 把桌面壳拆成独立模块之后，暴露了一个更难看的空白：`desktop/app` 要 CEF，**进不了 CI 的四目标**，于是它在全仓库里长期是「0 条用例 + 0 条门禁」。而它里面至少有四条决策，删掉不会报错、编译照样过、包照样打，但会让某个承诺失效：
+
+| 决策 | 删掉/改错的后果 |
+| --- | --- |
+| `single_instance(enabled=true)` | Proton 只在应用自己拥有单实例路由时，才把浏览器数据目录指到 `<UserData>/browser`。删掉它，多实例运行时拿到临时 profile，表现为「刷新能恢复、重开进程就清空」——**SC-007 残** |
+| `@proton.asset(...)` 而非 `@proton.file(...)` | `file://` 源的 IndexedDB 受限，同样伤 SC-007 |
+| 资源路径 `"dist/index.html"` | dev 下资源根是工程根、打包后在 `Resources/dist/`，两处必须是同一相对路径；写错则打包后白屏 |
+| `debug(enabled=false)` | 打包应用带着调试口上线 |
+
+`scripts/check_desktop_contract.sh`（G13）把四条都变成 grep 判据，另加入口形态（`async fn main`、`run_or_abort()`）与模块声明（`supported_targets`、`pkgtype`、`preferred_target`）的交叉确认。纯文本，不需要 CEF，三平台都能跑。
+
+**两种负向取证都做了**：
+
+- `--selftest`：脚本自己造一份坏样本（去掉 single_instance、把 asset 换成 file、把 debug 打开、把 dist 路径写错），断言每条检查都会红，然后删除样本；
+- 真实修改：真的从 `desktop/app/main.mbt` 删掉 `single_instance(enabled=true)`，跑完整门禁 → `✗ 桌面壳契约不成立`，GATE rc=1；恢复后 rc=0。
+
+**边界（写在脚本头部，也写在这里）**：G13 证明的是**契约写在代码里**，不证明窗口开得起来、页面真的加载、IndexedDB 真的能恢复。后者归本机 G4、G10 与 `scripts/proton/desktop_smoke.ps1`。**一条 grep 换不来一次真实启动，这里不假装能换。**
 
 ## 7. 规范漂移迁移说明
 

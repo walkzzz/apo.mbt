@@ -183,6 +183,8 @@ bash scripts/ollama_probe.sh               # 本机模型三步体检（端点 /
 bash scripts/quality_gate.sh --ui-only     # 只跑 G10 GUI 验收（约 4 分钟）
 UI_GATE=0 bash scripts/quality_gate.sh     # 本轮不跑 G10（省 4 分钟，但不计入摘白 streak）
 bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约（FR-027 / SC-009）
+bash scripts/check_desktop_contract.sh      # 单跑 G13：桌面壳契约（single_instance / asset / dist 路径 / debug 关）
+bash scripts/check_desktop_contract.sh --selftest  # 自测：造坏样本，断言每条检查都会红
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
