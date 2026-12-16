@@ -364,6 +364,20 @@ macOS 的 `moon test` 一直 exit 1，annotation 里只有通用退出码。加�
 
 `#23` 的 174 行日志同时证明 **D51 的修复起效了**：脚本不再在 `set -e` 处静默退出，而是走到 `run_tests` 内部并解析出 257 条。这两件事要分开记：D51 是「我们自己的退出语义」，D53 是「进程在人家的机器上消失」。
 
+**第三十三轮：把「某处死了」改成「这一段死了」**
+
+D53 需要的答案是「最后完成的是哪一段」，而它可以由结构直接给出，不必先读日志：
+
+- `scripts/ci_step_wrapper.sh`（新增）：把「`bash -x` 落盘 + 失败翻译成证据 + 成功打 `::notice::step 结束 …`」抽成一层，三段共用一份，避免三份分叉。失败分支新增 **trace 末尾最后 3 条 `+` 行**——#24 的 trace 停在 `+ failed=0`，说明下一条语句还没开始，打出最后几条 `+` 行就能从「某处」缩到「这一条之后」。
+- `ci_test_targets.sh`：新增 `--targets <list>` 与 `--no-check`，参数解析改成 while 循环，未知目标解析阶段 `exit 2`。
+- `stable_check.yml`：Darwin 拆成 `moon test (js)` 与 `moon test (wasm / wasm-gc)` 两个 step（均 `--no-check`，check 由 workflow 里独立 step 负责）；ubuntu/windows 保持一次跑完。
+
+**负向取证**：假脚本「打两行 → `sleep 1` → `kill -TERM $$`」复现「进程被收走、判定没跑」，annotation 为 `::notice::step 结束 … rc=143` + `::error::…退出码 143` + `::error::trace 末尾 + kill -TERM 843`——**「最后一条命令」成了可读证据**。
+
+**D54（负向取证顺带发现）**：`LANG` 未设时 bash 把 `echo 中文` 的 trace 打成 `$'\230\230…'` 八进制转义。不让判定出错（仍是合法 ASCII），但在「只剩 trace 可看」时等于把唯一证据变成天书。处置：wrapper 仅在 `LANG`/`LC_ALL` 都未设时兜底 `LANG=C.UTF-8`。
+
+**自己引入又自己修掉的回归**：check 段一度改成遍历 `$TARGETS`，`--targets js` 下**native 的静态检查被静默丢掉**——而 native check 是「不跑 native 测试」时唯一还留在 CI 里的 native 信号。本机日志 `✓ check 通过（js wasm wasm-gc）` 抓到了它。现固定四目标，不随 `--targets` 收缩。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

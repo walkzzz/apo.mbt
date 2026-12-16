@@ -1230,6 +1230,38 @@ rc=$?
 **诚实边界**：① `#25`（带 `::notice::` 的那次）在收尾时读不到——本机到 github.com 的连接持续被 RST/超时，`ci_status.sh` 与 `probe_ann.py` 都只能报「证据不足」，所以「最后完成的是哪一段」**还没有答案**；② D53 是否为内存导致，本轮**没有任何直接证据**，只有「trace 突然停止且无退出码语义」这一条间接线索；③ 因此 macOS 仍未验证为绿。
 
 ---
+
+### 2026-12-16（第三十三轮）— 把「某处死了」改成「这一段死了」
+
+**为什么这一轮不继续等网络**：D53 要的答案是「最后完成的是哪一段」，而这个答案不必先从 GitHub 读出来——它可以由**结构**直接给出。macOS 目前把 js 与 wasm/wasm-gc 塞在同一个 step 里，一整段跑完才判死活；只要进程在中间消失，任何失败都只能落到「某处」。把它拆成两个 step，「哪一段消失」就是 GitHub 的 step 状态，不需要日志正文（而未登录读日志正文本来就是 404）。
+
+**做了什么**
+
+| 改动 | 内容 | 为什么 |
+| --- | --- | --- |
+| `scripts/ci_step_wrapper.sh`（新增） | 把「`bash -x` 落盘 + 失败时翻译成证据 + 成功时打 `::notice::step 结束 …`」抽成一层 | 原来这套逻辑内联在 workflow 的一个 step 里；要拆三段，就得复制三份，三份必然分叉。规则只写一次 |
+| `ci_test_targets.sh` | 新增 `--targets <list>`（js / wasm / wasm-gc / native，逗号分隔）与 `--no-check`；参数解析从单参数 `$1` 改成 while 循环；未知目标在解析阶段就 `exit 2` | 让「只跑 js」「只跑 wasm/wasm-gc」成为一等能力，而不是在 workflow 里复制命令 |
+| `stable_check.yml` | Darwin 两个 step（`moon test (js)` / `moon test (wasm / wasm-gc)`，均 `--no-check`），ubuntu/windows 保持一次跑完 | 另两平台从未出现消失现象，拆了只是多两个 step |
+| wrapper 失败分支 | 新增「trace 末尾最后 3 条 `+` 行」 | 这是 #24 里唯一没被拿来用的证据：trace 停在 `+ failed=0` 说明下一条语句还没开始，把最后几条 `+` 行打出来就能从「某处」缩到「这一条之后」 |
+
+**负向取证（本机，`GITHUB_ACTIONS=true`）**：造一个假脚本「打两行 → `sleep 1` → `kill -TERM $$`」，复现 D53 的形态（进程被外部收走、脚本自己的判定根本没跑）。结果 annotation 依次为：
+
+```
+::notice::step 结束 --targets js：rc=143 耗时=1s 日志=8 行
+::error::ci_test_targets.sh（--targets js）退出码 143；耗时 1s；日志 8 行；bash 5.2.37(1)-release
+::error::trace 末尾 + sleep 1
+::error::trace 末尾 + kill -TERM 843
+```
+
+**这条负向取证又暴露一个可读性缺陷（D54）**：第一次跑时，`trace 末尾` 里的中文是 `+ echo $'\230\230...'`——bash 在 `LANG` 未设时会把 `echo 中文` 打成八进制转义。本机实测：`LANG` 空 → 转义；`LANG=C.UTF-8` → 正常显示。它**不让判定出错**（八进制仍是合法 ASCII，不会被 GitHub 丢弃），但在 D53 这种「只剩 trace 可看」的场景里，等于把唯一证据变成天书。处置：wrapper 里仅在 `LANG` 与 `LC_ALL` 都未设时兜底 `LANG=C.UTF-8`，不覆盖 runner 的既有设置。
+
+**我自己引入又自己修掉的一个回归**：把 check 段从固定四目标改成遍历 `$TARGETS` 之后，`--targets js` 下只剩 js 的 check，**native 的静态检查被静默丢掉**——而 native 的 check 恰恰是「这台机器不跑 native 测试」时唯一还留在 CI 里的 native 信号。本机日志里 `✓ check 通过（js wasm wasm-gc，--deny-warn）` 是这轮唯一一次抓到它。处置：check 段固定四目标，不随 `--targets` 收缩，并把这段理由写在脚本里。
+
+**本机回归**：`bash -n` 两个脚本均 0；`--targets js --no-check` → 257/257 + 257/257；`--targets wasm,wasm-gc --no-check` → 245/245 ×4；`--targets js` → 四目标 check 通过 + 257/257 ×2；auto 全量 → 6 段测试全绿、`rc=0`。
+
+**诚实边界**：① 这一轮**没有让 macOS 变绿，也不声称变绿**；它改的是「下次死的时候能不能说清死在哪」，验证要等下一次能读到 step 状态的 run；② `#25` 仍读不到（网络持续超时），所以 D53 的**根因**（内存？runner 回收？）依旧未知，只知道「现象发生在 js 段之后」这一定位现在会被 step 状态直接回答；③ 拆 step 让「消失」更容易定位，但也意味着 macOS 的绿灯从此由两个 step 共同构成——如果只有一个绿一个消失，判定是红，这条不能含糊。
+
+---
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

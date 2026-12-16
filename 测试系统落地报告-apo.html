@@ -859,6 +859,28 @@
   </section>
   </section>
 </section>
+
+<section>
+  <h2><span class="n">36</span>把「某处」改成「这一段」</h2>
+  <p>D53 需要的答案是「最后完成的是哪一段」。这个答案不必先从 GitHub 读出来——它可以由<b>结构</b>直接给出：把 js 与 wasm/wasm-gc 拆成两个 step，「哪一段消失」就是 step 状态，而不是要在 174 行日志里找。</p>
+  <table>
+    <tr><th>改动</th><th>内容</th><th>为什么</th></tr>
+    <tr><td><code>scripts/ci_step_wrapper.sh</code>（新增）</td><td>把「<code>bash -x</code> 落盘 + 失败翻译成证据 + 成功打 <code>::notice::step 结束 …</code>」抽成一层</td><td>原来内联在 workflow 的一个 step 里。要拆三段就得复制三份，三份必然分叉——<b>规则只写一次</b></td></tr>
+    <tr><td><code>ci_test_targets.sh</code></td><td>新增 <code>--targets js|wasm|wasm-gc|native</code> 与 <code>--no-check</code>；参数解析改成 while 循环；未知目标解析阶段 <code>exit 2</code></td><td>让「只跑 js」「只跑 wasm/wasm-gc」成为一等能力，而不是在 yaml 里抄命令</td></tr>
+    <tr><td><code>stable_check.yml</code></td><td>Darwin 两段（<code>moon test (js)</code> / <code>moon test (wasm / wasm-gc)</code>，均 <code>--no-check</code>）；ubuntu/windows 保持一次跑完</td><td>另两平台从未出现消失现象，拆了只是多两个 step</td></tr>
+    <tr><td>wrapper 失败分支</td><td>新增「trace 末尾最后 3 条 <code>+</code> 行」</td><td>#24 的 trace 停在 <code>+ failed=0</code>，说明下一条语句还没开始；打出最后几条 <code>+</code> 行，就能从「某处」缩到「这一条之后」</td></tr>
+  </table>
+  <h3>负向取证：造一个「进程被收走」</h3>
+  <p>假脚本「打两行 → <code>sleep 1</code> → <code>kill -TERM $$</code>」，复现 D53 的形态：判定逻辑根本没跑，进程已经没了。</p>
+  <p><code>::notice::step 结束 --targets js：rc=143 耗时=1s 日志=8 行</code><br>
+  <code>::error::ci_test_targets.sh（--targets js）退出码 143；耗时 1s；日志 8 行；bash 5.2.37(1)-release</code><br>
+  <code>::error::trace 末尾 + sleep 1</code><br>
+  <code>::error::trace 末尾 + kill -TERM 843</code></p>
+  <p>「最后一条命令」成了可读证据。这正是 #24 里缺的那一块。</p>
+  <div class="callout"><b>D54（负向取证顺带发现）：</b>第一次跑时 <code>trace 末尾</code> 里的中文是 <code>+ echo $'\230\230…'</code>——bash 在 <code>LANG</code> 未设时会把中文打成八进制转义（本机实测：<code>LANG</code> 空 → 转义，<code>LANG=C.UTF-8</code> → 正常）。它不让判定出错（八进制仍是合法 ASCII，不会被 GitHub 丢弃），但在「只剩 trace 可看」时，等于把唯一证据变成天书。处置：wrapper 仅在 <code>LANG</code>/<code>LC_ALL</code> 都未设时兜底。</div>
+  <div class="callout"><b>我自己引入又自己修掉的一个回归：</b>把 check 段改成遍历 <code>$TARGETS</code> 之后，<code>--targets js</code> 下 <b>native 的静态检查被静默丢掉</b>——而 native check 恰恰是「这台机器不跑 native 测试」时唯一还留在 CI 里的 native 信号。本机日志里 <code>✓ check 通过（js wasm wasm-gc）</code> 是这轮唯一一次抓到它。现在 check 固定四目标，不随 <code>--targets</code> 收缩。</div>
+  <div class="callout"><b>边界：</b>这一轮<b>没有让 macOS 变绿，也不声称变绿</b>。它改的是「下次死的时候能不能说清死在哪」；验证要等下一次能读到 step 状态的 run。#25 仍读不到，D53 的根因（内存？runner 回收？）依旧未知。另外拆 step 之后 macOS 的绿由两个 step 共同构成——一绿一消失仍判红，这条不能含糊。</div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

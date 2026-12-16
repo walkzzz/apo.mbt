@@ -52,33 +52,34 @@ jobs:
       # 改成跑 scripts/ci_test_targets.sh：四目标 check + js/wasm/wasm-gc 的 debug/release
       # + native 按包限定（排除 desktop/app 与 js-only 包，用例数与本机一致 245/245）。
       # 脚本会解析 `Total tests:` 并断言 >0，防止「包名写错 → 0 条测试 → 退出 0」的假绿。
-      - name: moon test (CI-safe targets)
+      #
+      # T052：macOS 上进程会在「js 257/257 全过之后」直接消失（#19 / #24），
+      # 既不走脚本的 fail()，也不触发 ERR trap。一整段跑完才判死活时，
+      # 任何消失都只能落到「某处」。所以 macOS 拆成两个 step：
+      # 「哪一段消失」由 GitHub 的 step 状态直接回答，不依赖日志正文（未登录 404）。
+      # 另两平台保持一次跑完——它们从未出现这个现象，拆了只会多两个 step。
+      - name: moon test (js)
+        if: runner.os == 'Darwin'
         shell: bash
-        run: |
-          # 为什么不用一句 `bash scripts/ci_test_targets.sh`：
-          # #15/#16 的 macOS job 只留下 "Process completed with exit code 1"，
-          # 脚本自己的 ::error:: 一句都没出来——说明它在报错误之前就退了。
-          # 日志正文对未登录 404，annotation 可读，所以让 trace 自己成为公开证据。
-          #
-          # #19 的 trace 已经把范围缩到「第一次 js 测试（257/257 全过）之后、
-          # 第二次测试之前」就终止，且未触发脚本内的 ERR trap。所以这里再加三条：
-          # 日志行数（判断是否被截断）、错误关键字（直接命中病因）、末 20 行。
-          set +e
-          bash -x scripts/ci_test_targets.sh > ci-test.log 2>&1
-          rc=$?
-          if [ "$rc" -ne 0 ]; then
-            printf '::error::ci_test_targets.sh 退出码 %s；日志 %s 行；bash %s\n' \
-              "$rc" "$(wc -l < ci-test.log | tr -d ' ')" "${BASH_VERSION}"
-            grep -inE 'command not found|unbound variable|syntax error|No such file|Permission denied|未捕获|✗|cano' ci-test.log \
-              | head -6 | while IFS= read -r line; do
-                  printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
-                done
-            tail -n 8 ci-test.log | while IFS= read -r line; do
-              printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
-            done
-            exit "$rc"
-          fi
-          tail -n 12 ci-test.log
+        env:
+          CI_LOG: ci-test-js.log
+        run: bash scripts/ci_step_wrapper.sh --targets js --no-check
+
+      - name: moon test (wasm / wasm-gc)
+        if: runner.os == 'Darwin'
+        shell: bash
+        env:
+          CI_LOG: ci-test-wasm.log
+        run: bash scripts/ci_step_wrapper.sh --targets wasm,wasm-gc --no-check
+
+      # 诊断包装只写一次（scripts/ci_step_wrapper.sh）：失败时打出
+      # 退出码 / 耗时 / 日志行数 / bash 版本 / trace 最后 3 条命令 / 关键字 / 末 8 行。
+      # `trace 末尾` 那一组是 #24 里唯一没被拿来用的证据——trace 停在 `+ failed=0`
+      # 说明下一条语句还没开始，把最后几条 `+` 行打出来就能从「某处」缩到「这一条之后」。
+      - name: moon test (CI-safe targets)
+        if: runner.os != 'Darwin'
+        shell: bash
+        run: bash scripts/ci_step_wrapper.sh
 
   escape-watch:
     name: escape-rate (outer loop)

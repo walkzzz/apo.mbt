@@ -53,6 +53,10 @@
 
 同理，**干净检出里 `moon build` 不会自己解析依赖**（0.006 秒失败于 `Failed to resolve the module dependency graph`）：任何在 CI 上调构建的脚本，都要在缺 `.mooncakes` 时先 `moon update`，否则红在准备不足、被误读成交付坏了。
 
+**CI 里跑这套脚本要用 `scripts/ci_step_wrapper.sh` 包一层，别在 yaml 里内联诊断**：wrapper 负责 `bash -x` 落盘、失败时打出「退出码 / 耗时 / 日志行数 / bash 版本 / trace 末尾 3 条 `+` 行 / 错误关键字 / 末 8 行」、成功时打 `::notice::step 结束 …`。诊断逻辑写在 yaml 里的下场是：一旦想把一个 step 拆成多个（macOS 就这么干），同一段代码要复制几份，然后分叉。`CI_LOG` 给每段不同文件名，否则互相覆盖；`CI_TARGET_SCRIPT` 只在做负向取证时用（换成一个「跑两条命令就自杀」的假脚本，验证「进程被收走」时还能不能留下可读证据）。
+
+**「一整段跑完才判死活」是诊断的对立面**：macOS 上进程会在 js 全过之后直接消失，塞在同一个 step 里就只能说「某处」。拆成 `--targets js` 与 `--targets wasm,wasm-gc` 两个 step 后，「哪一段消失」由 step 状态直接回答。注意 `--no-check` 只跳过脚本内 check；`check` 段**固定四目标**，不随 `--targets` 收缩（native check 是「不跑 native 测试」时唯一还留在 CI 里的 native 信号）。
+
 ## 3. 提交纪律
 
 ```bash

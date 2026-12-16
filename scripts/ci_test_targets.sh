@@ -24,10 +24,17 @@
 # 这里把「没跑」明确打印出来，避免被读成「全绿」。
 #
 # 用法：
-#   auto                CI 安全集（默认）：四目标 check + js/wasm/wasm-gc 的 debug 与 release
-#   --local-native      再加 native（按包限定）；要求本机已有 gtk/x11 与 CEF
-#   --all-targets       全模块 `--target all`（等价 G4）；要求 CEF
-#   --print-native-pkgs 只导出 native 参测包（供需要的人复用同一份规则）
+#   auto                  CI 安全集（默认）：四目标 check + js/wasm/wasm-gc 的 debug 与 release
+#   --local-native       再加 native（按包限定）；要求本机已有 gtk/x11 与 CEF
+#   --all-targets        全模块 `--target all`（等价 G4）；要求 CEF
+#   --print-native-pkgs  只导出 native 参测包（供需要的人复用同一份规则）
+#   --targets <list>     只跑列出的目标（js / wasm / wasm-gc / native，逗号分隔）：
+#                        形态是「这些目标的 check + debug + release」。
+#                        用途是 T052——macOS 上把 js 与 wasm/wasm-gc 拆成两个 step，
+#                        「哪一段消失」由 step 状态直接回答，而不是靠读日志猜。
+#   --no-check           跳过脚本内的 check 段（workflow 里已有独立的 check step，
+#                        重复跑四目标 check 只会把 step 时间拉长）。
+#   --help               打印本注释。
 #
 # 假绿防御：moon 在包名写错时只打 Warning、报 `Total tests: 0`、**退出码 0**。
 # 所以每次测试都解析 `Total tests:` 并断言 >0 且不低于下限——这条是实测踩出来的。
@@ -44,19 +51,50 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
-MODE="${1:-auto}"
+# 参数解析（T052 起支持「只跑一部分目标」）：
+#   --targets js,wasm       只跑这些目标（js / wasm / wasm-gc / native，逗号分隔）
+#   --no-check              跳过脚本内的四目标 check（workflow 里已有独立 check step）
+# 为什么需要它：macOS 上进程会在「js 全过之后」直接消失（D53），一整段跑完才能
+# 知道死活时，任何失败都只能落到「某处」；把 js 与 wasm/wasm-gc 拆成两个 step 后，
+# 「哪一段消失」由 GitHub 的 step 状态直接回答，不依赖日志。
+MODE="auto"
+TARGETS="js wasm wasm-gc"
+DO_CHECK=1
 NATIVE_FLOOR=240
-case "$MODE" in
-  auto | --local-native | --all-targets | --print-native-pkgs) ;;
-  -h | --help)
-    sed -n '2,36p' "$0"
-    exit 0
-    ;;
-  *)
-    echo "✗ 未知参数：$MODE（可用 auto / --local-native / --all-targets / --print-native-pkgs）" >&2
-    exit 2
-    ;;
-esac
+while [ $# -gt 0 ]; do
+  case "$1" in
+    auto | --local-native | --all-targets | --print-native-pkgs) MODE="$1"; shift ;;
+    --targets)
+      if [ $# -lt 2 ] || [ -z "$2" ]; then
+        echo "✗ --targets 需要一个参数，例如 --targets js 或 --targets js,wasm,wasm-gc" >&2
+        exit 2
+      fi
+      TARGETS=$(printf '%s' "$2" | tr ',' ' ')
+      shift 2
+      ;;
+    --no-check) DO_CHECK=0; shift ;;
+    -h | --help)
+      # 打印文件头注释：到 `set -uo pipefail` 为止（行号会随改动漂移，别写死）。
+      awk 'NR>1 && /^set -uo/{exit} NR>1' "$0"
+      exit 0
+      ;;
+    *)
+      echo "✗ 未知参数：$1（可用 auto / --local-native / --all-targets / --print-native-pkgs / --targets <list> / --no-check）" >&2
+      exit 2
+      ;;
+  esac
+done
+
+# 目标名必须是我们认识的那四个：拼错时 moon 会当成新目标去解析，错得很远。
+for tgt in $TARGETS; do
+  case "$tgt" in
+    native | js | wasm | wasm-gc) ;;
+    *)
+      echo "✗ 未知目标：$tgt（可用 native / js / wasm / wasm-gc）" >&2
+      exit 2
+      ;;
+  esac
+done
 
 step() { echo ""; echo "▶ $1"; }
 
@@ -231,24 +269,47 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then
 fi
 echo "  moon: $(moon version 2>&1 | head -1)"
 
+# check 段固定四目标，**不随 --targets 收缩**：check 不编 C，不需要 CEF/gtk，代价很小，
+# 而 native 的静态检查是「这台机器不跑 native 测试」时唯一还留在 CI 里的 native 信号。
+# （本轮改 --targets 时一度把它写成遍历 $TARGETS，实测日志显示只剩 js/wasm/wasm-gc，
+#   native check 被静默丢掉——自己发现的回归，不是远端报的。）
 step "静态检查（四目标；check 不编 C，不需要 CEF / gtk）"
-for tgt in native js wasm wasm-gc; do
-  if ! out=$(moon check --target "$tgt" --deny-warn 2>&1); then
-    echo "$out" | tail -25
-    fail "失败：moon check --target $tgt --deny-warn" "$out"
+if [ "$DO_CHECK" = 1 ]; then
+  for tgt in native js wasm wasm-gc; do
+    if ! out=$(moon check --target "$tgt" --deny-warn 2>&1); then
+      echo "$out" | tail -25
+      fail "失败：moon check --target $tgt --deny-warn" "$out"
+    fi
+  done
+  echo "  ✓ check 通过（native js wasm wasm-gc，--deny-warn）"
+else
+  echo "  跳过 check（--no-check：由 workflow 里独立的 check step 负责）"
+fi
+
+# 跑一个可直接 `moon test --target` 的目标；native 要按包限定（见文件头 B/C）。
+run_target() {  # run_target <tgt> [--release]
+  local tgt="$1"
+  shift
+  local floor=240
+  [ "$tgt" = js ] && floor=250
+  if [ "$tgt" = native ]; then
+    local pkgs
+    pkgs=$(pkgs_for_native | tr '\n' ' ')
+    if [ -z "${pkgs// /}" ]; then
+      fail "失败：没找到任何 native 包（git ls-files 为空？）" "$(git ls-files '*/moon.pkg' 'moon.pkg' | head -20)"
+    fi
+    # shellcheck disable=SC2086
+    run_tests "$NATIVE_FLOOR" --target native -p $pkgs "$@"
+  else
+    run_tests "$floor" --target "$tgt" "$@"
   fi
-done
-echo "  ✓ 四目标 check 通过（--deny-warn）"
+}
 
-step "测试（js / wasm / wasm-gc；不需要 CEF / gtk）"
-run_tests 250 --target js
-run_tests 240 --target wasm
-run_tests 240 --target wasm-gc
+step "测试（$TARGETS；不需要 CEF / gtk）"
+for tgt in $TARGETS; do run_target "$tgt"; done
 
-step "发布态测试（js / wasm / wasm-gc）"
-run_tests 250 --target js --release
-run_tests 240 --target wasm --release
-run_tests 240 --target wasm-gc --release
+step "发布态测试（$TARGETS）"
+for tgt in $TARGETS; do run_target "$tgt" --release; done
 
 if [ "$MODE" = "--local-native" ]; then
   PKGS=$(pkgs_for_native | tr '\n' ' ')
@@ -269,7 +330,7 @@ if [ "$MODE" = "--local-native" ]; then
 fi
 
 echo ""
-echo "判定：CI 可判定项全部成立"
+echo "判定：CI 可判定项全部成立（本段目标：$TARGETS）"
 echo "- **未跑 native**，两个理由都在 runner 上实测过：① desktop/app 依赖 proton 的 C FFI，要 CEF 头文件；"
 echo "  ② 即使按包排除 desktop/app，native 目标仍会执行 proton 的 prebuild（pkg-config gtk+-3.0 x11）。"
 echo "  两者都属于桌面壳。native 的全量覆盖由本机 G4 负责（bash scripts/quality_gate.sh），"
