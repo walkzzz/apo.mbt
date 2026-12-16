@@ -378,6 +378,26 @@ D53 需要的答案是「最后完成的是哪一段」，而它可以由结构�
 
 **自己引入又自己修掉的回归**：check 段一度改成遍历 `$TARGETS`，`--targets js` 下**native 的静态检查被静默丢掉**——而 native check 是「不跑 native 测试」时唯一还留在 CI 里的 native 信号。本机日志 `✓ check 通过（js wasm wasm-gc）` 抓到了它。现固定四目标，不随 `--targets` 收缩。
 
+**6.12 D55：macOS 的「静默消失」是 bash 3.2 读串了变量名**
+
+`#29` 的注解带出了决定性一行：
+
+```
+scripts/ci_test_targets.sh: line 308: TARGETS: unbound variable
+```
+
+line 308 是 `step "测试（$TARGETS；…）"`。**bash 3.2 在 `$var` 紧跟多字节字符时，会把多字节字符的首字节并进变量名**，`set -u` 下报 unbound variable 并立刻退出（rc=1，不经过任何判定，ERR trap 也不触发）。只在 macOS 暴露，因为那是 bash 3.2.57；Linux/Windows/本机都是 bash 5。
+
+这个缺陷一次解释掉整串现象：#19 的 `$total（`（js 257/257 全过之后那一句 echo）、#24 的 trace 停在 `+ failed=0`（同一句的下一条）、#28 的 check 之后 2 秒退出、#29 的 308 行。
+
+**前两次归因都要撤回**：D51（`set -e`）与 D53（进程被杀）。判据很简单——修复之后现象没变，就不是根因。D51 的改动（去掉 `-e`）无害可以留，但它不解释任何事。
+
+**修复**：`scripts/**.sh` 里 28 处 `$var` / `$1` / `$*` 紧跟非 ASCII 字符处全部改为 `${var}`。其中 `scripts/proton/package.sh` 的一处只有递归扫描才发现——只 glob `scripts/*.sh` 会漏。
+
+**门禁 G12（`scripts/check_multibyte_var.sh`）**：静态扫描「多字节字符紧邻变量展开」。这道检查的意义在于：该缺陷在 bash 5 上**永远绿**，本地跑一万遍也发现不了，只能靠静态检查代劳。正负向都验过（干净 0 处 / 造一个坏文件 exit 1）。
+
+G12 自己也在同一轮踩了坑：`#30` 里它在 macOS 上 `exit 1` 却零输出——正是它要防的「静默退出」发生在自己身上。处置：捕获 python 的 stdout+stderr 一起打印、异常走 traceback，并把该 step 限定在 Linux（脚本是同一份，跑一遍就够）。这一条仍是「已知未解」，不写成已修。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

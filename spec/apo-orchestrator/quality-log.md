@@ -1264,6 +1264,63 @@ rc=$?
 **这一轮把「网络不通」这件事也说清了**：`git push`（SSH 22 端口）在这一轮是成功的（`3af71fc → 7ccf091`），而紧接着读 Actions 页面（HTTPS）仍然 `WinError 10060` 超时。所以此前那串「读不到」不是「整条网络断了」，而是**HTTPS 到 github.com 不稳、SSH 通道可用**。这条区别很有用：以后「推上去了但读不回来」不必再怀疑 runner 或凭据，它就是通道差异；`ci_status.sh` 报退出码 2 也不再意味着「我们没有网络」。
 
 ---
+
+### 2026-12-16（第三十四轮）— D55：不是被杀，是被 bash 3.2 读串了变量名
+
+**先认错**：macOS 从 #19 起的「静默消失」被归因过三次，前两次都错了。
+
+| 归因 | 当时的证据 | 为什么错 |
+| --- | --- | --- |
+| D51：`set -e` 的隐式退出 | #19 的 trace 停在赋值内容末行，像隐式退出 | 去掉 `-e` 之后现象**照旧**（#23/#24/#28）。一条修复如果没有让现象改变，它就不是根因 |
+| D53：进程被外部杀掉 | trace 突然停止、无退出码语义、job 仅 1m42s | 是我「看起来像」的推测，没有任何内存/信号证据。#29 拿到的 rc=1 与「无信号」直接否掉它 |
+| **D55：bash 3.2 把多字节字符的首字节并进变量名** | #29 的原文 | 与全部现象吻合，且可静态复现 |
+
+**决定性的一行**：`#29` 的 macOS job 里，我们的注解终于带上日志末尾 12 行，其中有
+
+```
+scripts/ci_test_targets.sh: line 308: TARGETS: unbound variable
+```
+
+而 line 308 是 `step "测试（$TARGETS；不需要 CEF / gtk）"`。也就是说：**bash 3.2 在 `$var` 紧跟多字节字符时，会把多字节字符的首字节并进变量名**（`$TARGETS` 被当成 `TARGETS<字节>`），`set -u` 下报 unbound variable 并**立刻退出**，退出码 1，不经过任何显式判定，ERR trap 也不触发。
+
+这一条把整串现象一次解释完：
+
+| run | 现象 | 断点 |
+| --- | --- | --- |
+| #19 | js 257/257 全过后消失 | `echo "  ✓ $total/$total（moon test $*）"` —— `$total（` |
+| #24 | trace 停在 `+ failed=0` | 同上，那句 echo 的下一条 |
+| #28 | check 四目标全过后 2s 退出 | 下一次展开就在 308 行的 `$TARGETS；` |
+| #29 | check 略过、1s 内退出 | 同一行，且这次带出了原文 |
+
+**为什么只有 macOS**：Linux/Windows 是 bash 5.x，本机 Git Bash 是 5.2.37，都不受影响；CI 的 macOS 是 **bash 3.2.57**（Apple 出于 GPLv3 一直没升级）。所以「本机全绿、CI 红一个平台」这件事，本身就是一个信号：**差异不在代码语义，在解释器版本**。
+
+**修复（28 处，全部 `$var` / `$1` / `$*` 紧跟非 ASCII 字符处改为 `${var}`）**：
+
+| 文件 | 处数 | 说明 |
+| --- | --- | --- |
+| `ci_test_targets.sh` | 15 | 含 `$total（`、`$*（`、`$TARGETS；` 等 |
+| `quality_gate.sh` | 5 | `$have_http，`、`$ui_line（` |
+| `trace_matrix.sh` | 3 | `$vpath：`、`$CLOSED（` |
+| `ollama_probe.sh` | 3 | `$BASE（`、`$MODEL（` |
+| `check_distribution.sh` | 4 | `$EXPECT（`、`$EXE，` |
+| `ci_status.sh` | 1 | `$ORIGIN）` |
+| `proton/package.sh` | 1 | `$arg（` —— **递归扫描才发现**，只扫 `scripts/*.sh` 会漏 |
+
+**新增门禁 G12（`scripts/check_multibyte_var.sh`）**：静态扫描 `scripts/**.sh`，报「多字节字符紧邻变量展开」。理由很直接——这个缺陷在 bash 5 上永远绿，本地跑一万遍也发现不了，**只能靠静态检查代劳**。它本身也在这一轮踩了一次坑：#30 里它在 macOS 上 `exit 1` 却零输出（正是它要防的「静默退出」发生在了自己身上），处置是把 python 的 stdout+stderr 一起捕获打印、异常走 traceback，并把该 step 限定在 Linux（检查与平台无关，测试内容是同一份）。
+
+**同轮的其他改动（都是为了让「消失」可读）**：
+
+| 改动 | 作用 |
+| --- | --- |
+| `runner.os` 条件 `'Darwin'` → `'macOS'` | 这是 GitHub 给的值，写 `Darwin` 会让 `== 'Darwin'` 永假、`!= 'Darwin'` 永真——#28 就是因此仍在 macOS 跑全量段，拆分等于没做 |
+| 失败证据压成**一条** error 注解 | GitHub 单 job 的 error 注解上限是 10 条；#28 的 10 条里 7 条被零碎 trace 行占掉，真正要看的「rc=1 但无 fail 注解」被挤到后面 |
+| wrapper 用 `tee` + `PIPESTATUS[0]` | 原来纯重定向把子脚本输出全吞进文件，GitHub 日志里只剩结束后几行 |
+| 每个 `step` 实时写 step summary + `::notice::` | step summary 是逐行追加的，进程后来死了，之前写的行仍在——这是「静默消失」时唯一还能读的进度 |
+| `EXIT` trap 兜底 | 覆盖一切**未经 `fail()`** 的退出（unbound variable、语法错、别处的 exit），带 rc 与最后一条命令。它盖不住 SIGKILL，那半边仍交给 wrapper |
+
+**诚实边界**：① **macOS 是否真的变绿，这一轮还没有证据**——D55 的修复推上去之后的新 run（`e42a199`）在收尾时还没读到，所以只能说「根因已定位、写法已全量修正、门禁已就位」，不能说「CI 已绿」；② D51/D53 的结论要撤回：D51 的改动（去掉 `set -e`）不影响正确性，可以保留，但**它不是根因**，文档里此前的归因已在此处更正；③ G12 在 macOS 上的那次 `exit 1` 仍未查明具体原因（已改为只在 Linux 跑，并把自身 stderr 打出来），属于「已知未解」，不当作已修。
+
+---
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

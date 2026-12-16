@@ -881,6 +881,42 @@
   <div class="callout"><b>我自己引入又自己修掉的一个回归：</b>把 check 段改成遍历 <code>$TARGETS</code> 之后，<code>--targets js</code> 下 <b>native 的静态检查被静默丢掉</b>——而 native check 恰恰是「这台机器不跑 native 测试」时唯一还留在 CI 里的 native 信号。本机日志里 <code>✓ check 通过（js wasm wasm-gc）</code> 是这轮唯一一次抓到它。现在 check 固定四目标，不随 <code>--targets</code> 收缩。</div>
   <div class="callout"><b>边界：</b>这一轮<b>没有让 macOS 变绿，也不声称变绿</b>。它改的是「下次死的时候能不能说清死在哪」；验证要等下一次能读到 step 状态的 run。#25 仍读不到，D53 的根因（内存？runner 回收？）依旧未知。另外拆 step 之后 macOS 的绿由两个 step 共同构成——一绿一消失仍判红，这条不能含糊。</div>
 </section>
+
+<section>
+  <h2><span class="n">37</span>不是被杀，是被 bash 3.2 读串了变量名</h2>
+  <p>macOS 从 #19 起的「静默消失」被归因过三次，<b>前两次都错了</b>。这一节先把错的写清楚，再写对的。</p>
+  <table>
+    <tr><th>归因</th><th>当时的证据</th><th>为什么错</th></tr>
+    <tr><td>D51：<code>set -e</code> 的隐式退出</td><td>#19 的 trace 停在赋值内容末行，像隐式退出</td><td>去掉 <code>-e</code> 之后现象<b>照旧</b>（#23/#24/#28）。一条修复如果没有让现象改变，它就不是根因</td></tr>
+    <tr><td>D53：进程被外部杀掉</td><td>trace 突然停止、无退出码语义、job 仅 1m42s</td><td>是「看起来像」的推测，没有任何内存/信号证据。#29 的 rc=1 与「无信号」直接否掉它</td></tr>
+    <tr><td><b>D55：bash 3.2 把多字节字符的首字节并进变量名</b></td><td>#29 的注解原文</td><td>与全部现象吻合</td></tr>
+  </table>
+  <p>决定性的一行：<code>#29</code> 的 macOS job 里，注解终于带出日志末尾 12 行，其中有</p>
+  <p><code>scripts/ci_test_targets.sh: line 308: TARGETS: unbound variable</code></p>
+  <p>而 line 308 是 <code>step "测试（$TARGETS；不需要 CEF / gtk）"</code>。<b>bash 3.2 在 <code>$var</code> 紧跟多字节字符时，会把多字节字符的首字节并进变量名</b>（<code>$TARGETS</code> 被当成 <code>TARGETS&lt;字节&gt;</code>），<code>set -u</code> 下报 unbound variable 并<b>立刻退出</b>——退出码 1，不经过任何显式判定，ERR trap 也不触发。</p>
+  <table>
+    <tr><th>run</th><th>现象</th><th>断点</th></tr>
+    <tr><td>#19</td><td>js 257/257 全过后消失</td><td><code>echo " ✓ $total/$total（moon test $*）"</code> —— <code>$total（</code></td></tr>
+    <tr><td>#24</td><td>trace 停在 <code>+ failed=0</code></td><td>同一句的下一条</td></tr>
+    <tr><td>#28</td><td>check 四目标全过后 2s 退出</td><td>下一次展开就在 308 行的 <code>$TARGETS；</code></td></tr>
+    <tr><td>#29</td><td>check 略过、1s 内退出</td><td>同一行，且这次带出了原文</td></tr>
+  </table>
+  <p><b>为什么只有 macOS</b>：Linux/Windows 是 bash 5.x，本机 Git Bash 是 5.2.37，都不受影响；CI 的 macOS 是 bash 3.2.57（Apple 出于 GPLv3 一直没升级）。所以「本机全绿、CI 红一个平台」本身就是信号：<b>差异不在代码语义，在解释器版本</b>。</p>
+  <h3>修了什么</h3>
+  <p>全部 <code>$var</code> / <code>$1</code> / <code>$*</code> 紧跟非 ASCII 字符处改为 <code>${var}</code>，共 <b>28 处</b>：<code>ci_test_targets.sh</code> 15、<code>quality_gate.sh</code> 5、<code>check_distribution.sh</code> 4、<code>trace_matrix.sh</code> 3、<code>ollama_probe.sh</code> 3、<code>ci_status.sh</code> 1、<code>proton/package.sh</code> 1（<b>递归扫描才发现</b>，只扫 <code>scripts/*.sh</code> 会漏）。</p>
+  <p>新增门禁 <b>G12</b>：<code>scripts/check_multibyte_var.sh</code> 静态扫描「多字节字符紧邻变量展开」。意义很直接——这个缺陷在 bash 5 上<b>永远绿</b>，本地跑一万遍也发现不了，只能靠静态检查代劳。</p>
+  <div class="callout"><b>G12 自己也在这一轮踩了坑：</b>#30 里它在 macOS 上 <code>exit 1</code> 却零输出——正是它要防的「静默退出」发生在了门禁自己身上。处置：捕获 python 的 stdout+stderr 一起打印、异常走 traceback，并把该 step 限定在 Linux（脚本是同一份，跑一遍就够）。这条仍是「已知未解」，不写成已修。</div>
+  <h3>顺手把「消失」变得可读</h3>
+  <table>
+    <tr><th>改动</th><th>作用</th></tr>
+    <tr><td><code>runner.os</code> 的 <code>'Darwin'</code> → <code>'macOS'</code></td><td>写 <code>Darwin</code> 会让 <code>== 'Darwin'</code> 永假、<code>!= 'Darwin'</code> 永真——#28 因此仍在 macOS 跑全量段，拆分等于没做</td></tr>
+    <tr><td>失败证据压成<b>一条</b> error 注解</td><td>GitHub 单 job 的 error 注解上限 10 条；#28 的 10 条里 7 条被零碎 trace 行占掉，真正要看的被挤到后面</td></tr>
+    <tr><td>wrapper 用 <code>tee</code> + <code>PIPESTATUS[0]</code></td><td>纯重定向会把子脚本输出全吞进文件，日志里只剩结束后几行</td></tr>
+    <tr><td>每个 step 实时写 step summary + <code>::notice::</code></td><td>summary 是逐行追加的，进程后来死了，之前写的行仍在</td></tr>
+    <tr><td><code>EXIT</code> trap 兜底</td><td>覆盖一切<b>未经 <code>fail()</code></b> 的退出（unbound variable、语法错、别处的 exit），带 rc 与最后一条命令；它盖不住 SIGKILL，那半边交给 wrapper</td></tr>
+  </table>
+  <div class="callout"><b>边界：</b>① <b>macOS 是否真的变绿，这一轮没有证据</b>——修复后的新 run 在收尾时还没读到，所以只能说「根因已定位、写法已全量修正、门禁已就位」，不能说「CI 已绿」。② D51/D53 的结论撤回：D51 的改动无害可以留，但它不解释任何事。③ 这一轮最大的收获不是修好了一个 bug，而是<b>记住了一条判据</b>——修复之后现象没变，就回头把归因推翻，别在错的方向上加固。</div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
