@@ -5,6 +5,10 @@
 #   --fast        只跑 native check + native test（提交前快速自检）
 #   --no-coverage 跳过覆盖率分析（默认执行）
 #   --ui-only     只跑 G10 GUI 验收门禁（UI_GATE 自动置 1）
+# 门禁清单：G1 fmt / G2 check native / G3 四目标 check / G4 test all / G5 test --release
+#   / G6 moon info / G7 覆盖率 / G8 FR-SC 对齐 / G9 Edge 矩阵 / G11 分发形态
+#   / G10 GUI 故事（UI_GATE=0 关）/ G12 多字节紧邻变量 / G13 桌面壳契约
+#   / G14 桌面壳真实启动（默认含 --deep 真跑一次编排；DESKTOP_DEEP=0 退回只读）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -268,20 +272,31 @@ bash scripts/check_desktop_contract.sh > _build/gate_desktop_contract.log 2>&1 \
   && pass "$(grep -m1 '^✓ 桌面壳契约成立' _build/gate_desktop_contract.log | sed 's/^✓ //')" \
   || fail "桌面壳契约不成立（见 _build/gate_desktop_contract.log）"
 
-step "G14 桌面壳真实启动（check_desktop_runtime.sh：产物 + CDP 只读探针）"
+step "G14 桌面壳真实启动（check_desktop_runtime.sh：产物 + CDP + 一次真实编排）"
 # 为什么需要它（T059）：G13 只证明契约写在代码里，G11 只验 desktop_smoke.ps1 在位。
 # 全仓库唯一能证明「窗口真能开、首屏真能读、IndexedDB 真能恢复」的脚本，此前从未被
 # 任何门禁驱动过——它要人先手动启动应用，于是「它还能跑」只是记忆而不是证据。
-# 本段自己起（打包产物 + 调试端口）、自己探（-Probe 只读，不需要 Ollama）、自己收场。
+# T060 再加两条：① 产物比源码旧就判红（否则验的是两天前那个 exe）；
+# ② 默认开深验（--deep）：真的提交一次任务，让「编排能跑出来」也进证据。
+# 深验会往持久层落一条任务且耗时约 10s，DESKTOP_DEEP=0 可关（只跑只读探针）。
 # 产物不在时如实缺席（EVIDENCE: cond=expected-absent），**不当通过**——CI 上它永远不在。
-if bash scripts/check_desktop_runtime.sh > _build/gate_desktop_runtime.log 2>&1; then
-  if grep -q 'EVIDENCE: cond=verified' _build/gate_desktop_runtime.log; then
-    pass "桌面壳真实启动成立（窗口能开 + 首屏能读 + 持久层可恢复）"
+DEEP_FLAG="--deep"
+[ "${DESKTOP_DEEP:-1}" = "0" ] && DEEP_FLAG=""
+# shellcheck disable=SC2086
+if bash scripts/check_desktop_runtime.sh ${DEEP_FLAG} > _build/gate_desktop_runtime.log 2>&1; then
+  if grep -q 'EVIDENCE: cond=verified+deep' _build/gate_desktop_runtime.log; then
+    if grep -q 'LLM 未参与本轮' _build/gate_desktop_runtime.log; then
+      pass "桌面壳真实启动 + 一次规则模式编排（LLM 未参与，原因见 _build/desktop_deep.log）"
+    else
+      pass "桌面壳真实启动 + 一次编排（含 LLM 解析）"
+    fi
+  elif grep -q 'EVIDENCE: cond=verified' _build/gate_desktop_runtime.log; then
+    pass "桌面壳真实启动成立（只读探针；深验被 DESKTOP_DEEP=0 关闭）"
   else
     warn "桌面壳真实启动如实缺席（产物不在或没有 pwsh；见 _build/gate_desktop_runtime.log）"
   fi
 else
-  fail "桌面壳真实启动失败（见 _build/gate_desktop_runtime.log）"
+  fail "桌面壳真实启动失败（产物陈旧也算失败；见 _build/gate_desktop_runtime.log）"
 fi
 
 echo ""

@@ -20,8 +20,9 @@
 #    这里不假装能发现「改了源码忘了重打包」。
 #
 # 用法：
-#   bash scripts/check_desktop_runtime.sh              # 常态
-#   bash scripts/check_desktop_runtime.sh --selftest   # 负向：缺产物 + CDP 连不上，两条都必须红
+#   bash scripts/check_desktop_runtime.sh              # 常态：只读探针
+#   bash scripts/check_desktop_runtime.sh --deep       # 深验：再提交一次真实任务（T060）
+#   bash scripts/check_desktop_runtime.sh --selftest   # 负向：缺产物 + CDP 连不上 + 陈旧产物，三条都必须红
 set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
@@ -31,11 +32,24 @@ PORT="${DESKTOP_SMOKE_PORT:-9223}"
 BOOT_WAIT_SEC="${DESKTOP_SMOKE_BOOT:-40}"
 STATUS=0
 SELFTEST=0
-[ "${1:-}" = "--selftest" ] && SELFTEST=1
+DEEP="${DESKTOP_DEEP:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --selftest) SELFTEST=1 ;;
+    --deep) DEEP=1 ;;
+  esac
+done
 
 ok()   { echo "  ✓ $*"; }
 bad()  { echo "  ✗ $*" >&2; STATUS=1; }
 skip() { echo "  - $*"; }
+
+# 产物是否落后于源码（T060）：打包产物是**快照**，源码改了没重打包，
+# 这条门禁验的就还是两天前那个 exe——「通过」于是变成一句关于历史的话。
+# 打印第一个更新的文件，读者自己就能判断时间是差在哪个目录。
+stale_newer() {
+  find dist shell desktop/app core \( -name '*.mbt' -o -name '*.js' \) -newer "$1" 2>/dev/null | head -1
+}
 
 # 找 pwsh：本机门禁全走 PowerShell 7
 PWSH=$(command -v pwsh || true)
@@ -68,16 +82,51 @@ if [ "$SELFTEST" = "1" ]; then
       ok "负向②：CDP 连不上时探针返回非零"
     fi
   fi
-  echo "自测结束：两条负向都如实报错"
+  # 负向三：产物落后于源码时必须红（T060）。
+  # 用两个临时文件对造「旧产物 / 新源码」，不碰真实的 exe——自测不能留下副作用。
+  if command -v touch >/dev/null 2>&1; then
+    tdir="_build/stale_probe"
+    mkdir -p "$tdir"
+    old="$tdir/exe_old"
+    newf="$tdir/src_new.mbt"
+    : > "$old"
+    : > "$newf"
+    touch -t 200001010000 "$old" 2>/dev/null || true
+    touch "$newf"
+    if newer=$(find "$tdir" -name '*.mbt' -newer "$old" 2>/dev/null | head -1) && [ -n "${newer}" ]; then
+      ok "负向③：源码比产物新时被判为陈旧（${newer}）"
+    else
+      bad "自测③：源码明明比产物新，陈旧判定却没抓到——这条检查形同虚设"
+    fi
+    # 反向对照：产物比源码新时必须不判陈旧（否则门禁会永远红）
+    if find "$tdir" -name '*.mbt' -newer "$newf" 2>/dev/null | head -1 | grep -q .; then
+      bad "自测③对照：产物更新时仍被判陈旧，门禁会永久红"
+    else
+      ok "负向③对照：产物更新时不误判"
+    fi
+    rm -rf "$tdir"
+  else
+    skip "自测③：没有 touch，跳过陈旧判定"
+  fi
+  echo "自测结束：三条负向都如实报错"
   exit "$STATUS"
 fi
-
 # ---- 常态 ----
 if [ ! -f "$EXE" ]; then
   skip "打包产物不在位（${EXE}）——本条如实缺席，不当通过"
   echo "  hints: bash scripts/proton/package.sh --build"
   echo "EVIDENCE: cond=expected-absent"
   exit 0
+fi
+
+# 产物落后于源码 → 这一条验的是旧产物（T060）。
+# 实测撞上过：exe 是 12/14 打的，dist/main.js 是 12/16 的，而门禁照样报 verified。
+# 那种「通过」讨论的是历史，不是当前代码，所以这里判红而不是告警。
+if newer=$(stale_newer "$EXE") && [ -n "${newer}" ]; then
+  bad "产物落后于源码：${newer} 比 ${EXE} 新——这一条验的是旧产物，等于没验当前代码"
+  echo "  hints: bash scripts/proton/package.sh --release"
+  echo "EVIDENCE: cond=stale-artifact"
+  exit 1
 fi
 
 if [ -z "$PWSH" ]; then
@@ -154,8 +203,49 @@ fi
 first=$(grep -m1 '\[2/4\] 首屏' "$OUT" | sed 's/^ *//')
 ok "窗口能开、首屏能读：$first"
 ok "持久层可恢复（SC-007 的桌面路径）"
-echo "EVIDENCE: cond=verified"
-if [ "$STATUS" = "0" ]; then
+
+# ---- 深验（T060）：让「提交任务能跑出编排」也进证据 ----
+# 此前这条只存在于脚本里、靠人手动跑：G14 只做只读探针，`-Task` 那条路从没被驱动过。
+# 深验不是默认开启的：它会真的往持久层落一条任务（不可逆，除非清 profile），
+# 一秒前还是「只读」的门禁，不该悄悄变成写操作。
+if [ "$DEEP" = "1" ]; then
+  echo ""
+  echo "▶ 深验：提交一次真实任务（desktop_smoke -Task）"
+  DEEP_OUT="_build/desktop_deep.log"
+  TASK_DEEP="${DESKTOP_DEEP_TASK:-撰写技术方案}"
+  "$PWSH" -NoProfile -File "$SMOKE" -Port "$PORT" -Task "$TASK_DEEP" \
+    -TimeoutSec "${DESKTOP_DEEP_TIMEOUT:-240}" > "$DEEP_OUT" 2>&1
+  drc=$?
+  case "$drc" in
+    0)
+      ok "编排闭环：$(grep -m1 '结论：' "$DEEP_OUT" | sed 's/^结论：//')"
+      if grep -q '本轮 LLM 未参与' "$DEEP_OUT"; then
+        skip "LLM 未参与本轮（规则模式编排；降级原因见 ${DEEP_OUT}）"
+      else
+        ok "LLM 参与本轮解析"
+      fi
+      ;;
+    3)
+      bad "任务被判能力缺口（rc=3）——深验用的是固定任务文本「${TASK_DEEP}」，它命中不了已注册能力说明是探针配置错，不是产品缺陷"
+      sed -n '1,20p' "$DEEP_OUT" | sed 's/^/      /' >&2
+      ;;
+    4)
+      bad "深验超时：${DESKTOP_DEEP_TIMEOUT:-240}s 内本轮没有任务受理（详见 ${DEEP_OUT}）"
+      sed -n '1,20p' "$DEEP_OUT" | sed 's/^/      /' >&2
+      ;;
+    *)
+      bad "深验返回 ${drc}（详见 ${DEEP_OUT}）"
+      sed -n '1,20p' "$DEEP_OUT" | sed 's/^/      /' >&2
+      ;;
+  esac
+fi
+
+if [ "$STATUS" = "0" ] && [ "$DEEP" = "1" ]; then
+  echo "EVIDENCE: cond=verified+deep"
+  echo "  ✓ 桌面壳真实启动成立，且提交一次任务能跑出编排"
+elif [ "$STATUS" = "0" ]; then
+  echo "EVIDENCE: cond=verified"
   echo "  ✓ 桌面壳真实启动成立（产物在位 + CDP 就绪 + 首屏/持久层可读）"
+  echo "  （深验未开启：加 --deep 才会真的提交一次任务）"
 fi
 exit "$STATUS"

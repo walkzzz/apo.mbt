@@ -1319,6 +1319,74 @@ SC-009   ✅ closed(v) 验证器 scripts/check_distribution.sh
     <p><strong>边界</strong>：① 它证明「窗口能开 + 首屏能读 + 持久层能恢复」，<strong>不证明</strong>「提交任务能跑出编排」——后者要 Ollama，仍属人工验收（<code>desktop_smoke.ps1 -Task ...</code>）；② 它验的是<strong>已存在的产物</strong>，不重新打包，因此发现不了「改了源码忘了重打包」；③ 没有产物时打印 <code>EVIDENCE: cond=expected-absent</code> 并<strong>如实缺席</strong>，不当通过——CI 上这个文件永远不存在，所以 G14 不进 CI；④ 本机 G1–G14 全过，G10 为 <strong>16/16</strong>。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">46</span>第四十四轮：「LLM：已接入」这句话，在本机从来没真过</h2>
+
+  <p>这一轮不是规划出来的。上一轮我在边界里写了一句「不重新打包，发现不了『改了源码忘了重打包』」，为了给这句边界找证据，我去跑 <code>desktop_smoke.ps1 -Task</code>。结果连错三次，每次错在不同层——最后一次，落到一个真产品缺陷上。</p>
+
+  <table>
+    <tr><th>编号</th><th>现象</th><th>根因</th></tr>
+    <tr><td>D57</td><td>G14 报 <code>cond=verified</code>，而它验的 <code>apo.exe</code> 是 12/14 21:21 打的，<code>dist/main.js</code> 是 12/16 15:25 的</td><td>产物是快照。门禁不比较时间，绿的是历史，不是当前代码</td></tr>
+    <tr><td>D58</td><td>真跑完 <code>任务已受理</code> + <code>任务完成：task-5</code> 的一次编排，脚本判 <code>exit 3</code> 能力缺口</td><td>终态判据用的是<strong>整页 innerText</strong>，上一轮留下的「以下能力暂无在线 Agent」还在消息流里</td></tr>
+    <tr><td>D59</td><td>第一次修 D58（拿整页最后一行当锚点）→ 240 秒后报「本轮没有任何新增消息」</td><td>整页顺序是 头部 → 消息流 → 输入区 → <strong>侧栏</strong>，锚点落在侧栏里，本轮新消息全被切掉</td></tr>
+    <tr><td>D60</td><td>桌面壳<strong>每一次</strong> LLM 请求都失败，启动提示却写「LLM：已接入本地 Ollama」</td><td><code>enable_llm</code> 返回真只代表<strong>配置可用</strong>；真实原因是 Ollama 的起源白名单不放行 <code>https://proton.localhost</code></td></tr>
+  </table>
+
+  <h3>D60：探针没撒谎，撒谎的是那句提示</h3>
+  <pre><code>PowerShell 直连（无 Origin 头）：GET /v1/chat/completions → 405，2113ms    ← 服务是活的
+页面内 fetch：                 TypeError: Failed to fetch                  ← 这条才失败
+OPTIONS Origin=https://proton.localhost → 403，无任何 Access-Control-* 头
+OPTIONS Origin=http://localhost:3000    → 204 + ACAO/ACAM/Max-Age 全套   ← 只差起源
+页面内探针：                   __apoNetProbe=2, __apoNetWatch=true, retries=2</code></pre>
+
+  <p>四条摆在一起，结论只能有一个：<strong>探针判「不可达」是对的</strong>，它甚至自愈重探了两次（<code>retries=2</code>）也全失败。而启动提示写的是「已接入」。于是这十几轮里，桌面端的「LLM 语义路由」实际一次都没跑起来，用户看到的所有编排都是规则模式——提示语却让人以为模型在参与。</p>
+
+  <div class="callout">
+    <p>还有一处更细的错：<code>probe_network</code> 的注释原本写着「403/405 也算可达」。那是给<strong>服务层</strong> 403 写的——撞上<strong>预检层</strong> 403 时，这句话正好说反。</p>
+  </div>
+
+    <h3>D61：改完文案，全量门禁照样说「全部通过」</h3>
+  <p>修完 D60 跑全量门禁，末尾是「全部质量门禁通过」，而 G10 那行写的是 <code>! UI 断言失败但不阻断：通过 15 / 16</code> ——<code>US-7 LLM 接入提示 ✘ LLM：(已接入本地 Ollama|已按既有配置接入)</code>。我把产品文案改了，断言还在匹配旧措辞。G10 默认不阻断（<code>UI_GATE_ENFORCE=0</code>，L4 的「先告警再阻断」），于是「15/16」与「全绿」可以同时成立，而我只看了日志最后几行。断言改为认三档措辞后单跑 <code>--ui-only</code> 复核回 <strong>16 / 16</strong>。</p>
+
+  <h3>四条修法</h3>
+  <table>
+    <tr><th>针对</th><th>改什么</th></tr>
+    <tr><td>D57</td><td>G14 比 mtime（<code>find dist shell desktop/app core -newer exe</code>），产物落后即判<strong>红</strong>，并打印第一个更新的文件</td></tr>
+    <tr><td>D58</td><td><code>desktop_smoke.ps1</code> 的终态只看本轮新增消息；并把缺口判据排到成功判据<strong>之后</strong></td></tr>
+    <tr><td>D59</td><td>锚点改在消息流容器内：按 <code>.apo-line</code> 条数基线切片（实测 9 条取 <code>slice(3)</code> 正好是本轮 6 条）</td></tr>
+    <tr><td>D60</td><td>① 启动文案改「已配置；可达性在首次请求时判定」；② 新增 <code>UiMsg::LlmDowngrade</code>，把失败原因、端点、页面起源一起上屏——那个回调参数此前叫 <code>_reason</code>，拿到就丢</td></tr>
+  </table>
+
+  <h3>取证</h3>
+  <pre><code>bash scripts/check_desktop_runtime.sh --selftest
+  ✓ 负向①：产物缺失被识别为 expected-absent
+  ✓ 负向②：CDP 连不上时探针返回非零
+  ✓ 负向③：源码比产物新时被判为陈旧（_build/stale_probe/src_new.mbt）
+  ✓ 负向③对照：产物更新时不误判
+
+# 陈旧判定不靠自测撑腰：把 shell/ui/ui.mbt 的 mtime 调快 5 分钟，真实文件上验一次红
+  ✗ 产物落后于源码：shell/ui/ui.mbt 比 desktop-dist/apo/apo.exe 新——这条验的是旧产物
+  EVIDENCE: cond=stale-artifact   rc=1              （随后已恢复原 mtime）
+
+bash scripts/check_desktop_runtime.sh --deep
+  ✓ CDP 就绪（约 0s）
+  ✓ 窗口能开、首屏能读：[2/4] 首屏：APO 编排台 | 任务 0 | 消息 3
+  ✓ 持久层可恢复（SC-007 的桌面路径）
+  ✓ 编排闭环：桌面端完成一次任务编排
+  - LLM 未参与本轮（规则模式编排；降级原因见 _build/desktop_deep.log）
+  EVIDENCE: cond=verified+deep   rc=0</code></pre>
+
+  <p>页面上那条新告警的原文：</p>
+  <pre><code>[告警]LLM 请求失败，本条任务按规则解析。
+  端点：http://localhost:11434/v1/chat/completions（本地 Ollama（qwen3:8b））
+  原因：TypeError: Failed to fetch
+  若这是本机 Ollama：「Failed to fetch」几乎都是它的起源白名单没放行本页——
+  本页起源是 https://proton.localhost，把它加进 OLLAMA_ORIGINS 并重启 Ollama 即可。</code></pre>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① <strong>LLM 仍然是不通的</strong>。本轮做到的只是「不再撒谎 + 说清怎么办」——放行起源是 Ollama 侧的环境配置，应用侧改不了；开 <code>--disable-web-security</code> 能通，但那等于把浏览器安全关掉，不做。② deep 会<strong>真的往持久层落一条任务</strong>，不可逆（除非清 profile），所以它默认只是 G14 的一个开关，<code>DESKTOP_DEEP=0</code> 可退回只读——一秒前还是「只读」的门禁，不该悄悄变成写操作。③ 切片现在依赖 <code>.apo-line</code> 这个 class，类名一改会静默退化成「本轮没有消息」然后超时，这是新的耦合点。④ 本轮没有新单元测试：三处缺陷全在「脚本怎么看页面」与「装配层怎么说人话」，取证靠上面四段实跑输出，不是断言。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

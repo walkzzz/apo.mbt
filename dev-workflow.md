@@ -45,7 +45,7 @@
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
 | G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / **桌面壳模块边界** / native 与 Web 两个入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
 | G13 | `scripts/check_desktop_contract.sh`（G11 之后） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失（SC-007 的 profile）、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对 |
-| G14 | `scripts/check_desktop_runtime.sh`（G13 之后） | 桌面壳真的开不起来：产物在位但 CDP 40s 内不通、只读探针非零退出、或首屏/持久层读不到。产物不在时如实缺席（`cond=expected-absent`），不算通过 |
+| G14 | `scripts/check_desktop_runtime.sh`（G13 之后） | 桌面壳真的开不起来：产物在位但 CDP 40s 内不通、只读探针非零退出、或首屏/持久层读不到。**另两条**：产物比源码旧（`cond=stale-artifact`）也判红；默认 `--deep` 会真提交一次任务，`编排闭环` 没出现同样判红。产物不在时如实缺席（`cond=expected-absent`），不算通过 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 
@@ -112,6 +112,12 @@ git config core.hooksPath .githooks   # 仓库内已配置
    重载后旧执行上下文失效再读会抛 `Illegal invocation`。对策：清场前先关同源页面，重载后重取页面并重试读数。
 
 判断标准只有一条：**能不能用一条命令重复跑出同一组读数**。跑不出，就先怀疑验收脚本，而不是先改产品。
+
+第 5 条（T060 实测撞上的第五种假象）：**「验的是旧产物」**。门禁全绿可以只是在说「两天前那个 exe 还能跑」——打包产物是快照，源码改了（甚至只是 `moon fmt` 改了 mtime）而没重打包，读数一样漂亮。现在 G14 会自己比 mtime 并判红，但更根本的规矩是：**改完源码 → `package.sh --release` → 再跑门禁**，顺序不能反。
+
+第 6 条（同一轮踩的）：**后台跑门禁时不要编辑被跑的那个脚本**。bash 是边读边执行，改自己的脚本会让文件偏移错位，实测出现 `line 250: $'…': command not found` 和 G10 之后的乱序输出——那一轮的日志整份作废，只能重跑。改文档没关系，改 `.sh` / `.mbt` 要等门禁跑完。
+
+第 7 条（同一轮踩的）：**「全部质量门禁通过」不等于 G10 满了**。G10 默认不阻断（`UI_GATE_ENFORCE=0`），所以 `! UI 断言失败但不阻断：通过 15 / 16` 会和末尾的「全部通过」同时存在。T060 改了 LLM 提示文案却没改 `US-7` 的断言，就是这么被盖住的。**读日志要读到 G10 那一行**（`Select-String 'G10|通过 1'`），改产品文案时顺手 grep 一遍 `ui_story_check.ps1` 里的正则。
 
 ## 7. 读远端状态的三条纪律
 

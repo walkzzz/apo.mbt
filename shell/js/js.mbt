@@ -20,6 +20,15 @@ pub extern "js" fn now_ms() -> Int64 =
   #| () => BigInt(Date.now())
 
 ///|
+/// 当前页面起源（T060 诊断用）：桌面壳是 `https://proton.localhost`，
+/// Pages 上是站点自身起源。诊断文案要说「把你这个起源加进白名单」，
+/// 写死任何一个都会在另一个宿主上说错话。
+pub extern "js" fn page_origin() -> String =
+  #| () => {
+  #|   try { return String(location.origin); } catch (e) { return "(未知起源)"; }
+  #| }
+
+///|
 /// 非流式 HTTP POST（LLM 客户端专用）。headers_json 为 JSON 对象字符串；
 /// on_done(ok, body)：ok 为响应状态 2xx，body 为响应文本；网络错误回调 (false, "")。
 pub extern "js" fn fetch_post_json(

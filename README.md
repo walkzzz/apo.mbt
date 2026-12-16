@@ -186,7 +186,8 @@ bash scripts/check_distribution.sh          # 单跑 G11：三形态交付契约
 bash scripts/check_desktop_contract.sh      # 单跑 G13：桌面壳契约（single_instance / asset / dist 路径 / debug 关）
 bash scripts/check_desktop_contract.sh --selftest  # 自测：造坏样本，断言每条检查都会红
 bash scripts/check_desktop_runtime.sh       # 单跑 G14：起打包产物 → 等 CDP → 只读探针（首屏 / 持久层）→ 杀掉进程树
-bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失要如实缺席、CDP 连不上要报错
+bash scripts/check_desktop_runtime.sh --deep       # 深验：再真提交一次任务，让「编排能跑出来」也进证据（会落一条任务）
+bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失要如实缺席、CDP 连不上要报错、产物陈旧要被抓到
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
@@ -215,6 +216,18 @@ pwsh -File scripts\ui_story_check.ps1 -Edge             # 边界路径：超时�
 3 秒阈值只剩不到一秒余量，而 G10 同时还要起 python 与无头 Edge——于是「探测超时」被写成「本地模型未启动」，
 一写就是十几轮，而 `ollama list` 一直列得出 9 个模型。现在状态分三态并如实措辞：在线 / 探测失败（带异常与耗时）/ 强制离线。
 想看「探测失败」长什么样而不停 Ollama：`APO_LLM_PROBE_URL=http://localhost:9/api/tags`。
+
+**桌面壳里的 LLM 为什么不通（T060）**：启动提示原来写「LLM：已接入本地 Ollama」——**这句话在本机从来没真过**。
+`enable_llm` 返回真只代表配置可用，一个包都没发出去过。真实原因是 Ollama 的起源白名单不放行桌面壳的页面起源
+`https://proton.localhost`，预检直接 403（对照：`Origin: http://localhost:3000` 是 204 + 全套 CORS 头）。
+所以「探测不可达」是对的，撒谎的是那句「已接入」。现在：启动文案改「已配置；可达性在首次请求时判定」，
+请求失败时把原因、端点、页面起源一起打上屏。**要真的让模型参与**，得在 Ollama 侧放行：
+
+```
+setx OLLAMA_ORIGINS "https://proton.localhost"    # 然后重启 Ollama
+```
+
+应用侧做不到这件事——除非把浏览器安全关掉，那不划算。
 
 汇总分三档：`通过 16 / 16`、`通过 14 / 16（跳过 2，失败 0）`、或带 ✘ 的失败。
 **跳过不是通过**：本地模型（`localhost:11434`）没起时，依赖语义解析的 US-7

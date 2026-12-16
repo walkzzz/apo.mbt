@@ -1745,6 +1745,75 @@ scripts\check_desktop_runtime.sh:150: '$miss（' / '$OUT）'
 
 **诚实边界**：① 它证明「窗口能开 + 首屏能读 + 持久层能恢复」，**不证明**「提交任务能跑出编排」——后者要 Ollama 且要几分钟，仍属人工验收（`desktop_smoke.ps1 -Task ...`）；② 它验的是**已存在的产物**，不重新打包，因此发现不了「改了源码忘了重打包」，那由 `proton/package.sh` 负责；③ 没有产物时打印 `EVIDENCE: cond=expected-absent` 并**如实缺席**，不当通过——CI 上这个文件永远不存在，所以 G14 不进 CI；④ 本机 G1–G14 全过，G10 为 **16/16**（T058 之后第一次完整读数）。
 
+### 2026-12-16（第四十四轮）— T060：「LLM：已接入」这句话，在本机从来没真过
+
+**状态向量**：门禁 G1–G14 全绿（G14 首次为 `verified+deep`，G10 16/16、跳过 0）；测试 245/245（native）。
+
+这一轮不是规划出来的。上一轮我在边界里写了一句「不重新打包，发现不了『改了源码忘了重打包』」，为了给这句边界找证据，我去跑 `desktop_smoke.ps1 -Task`。结果连错三次，每次错在不同层——而最后那层，是个产品缺陷。
+
+| 编号 | 现象 | 根因 | 修法 |
+|---|---|---|---|
+| D57 | G14 报 `EVIDENCE: cond=verified`，而它验的 `apo.exe` 是 12/14 21:21 打的，`dist/main.js` 是 12/16 15:25 的 | T059 的边界②成真了：产物是快照，源码改了没重打包，门禁照样绿 | G14 比 mtime（`find dist shell desktop/app core -newer exe`），产物落后即判**红**并打印第一个更新的文件 |
+| D58 | `desktop_smoke.ps1 -Task '撰写技术方案'` 明明跑出 `任务已受理` + `任务完成：task-5`，脚本却 `exit 3`「能力缺口拒绝」 | 终态判据用的是**整页 innerText**，上一轮留下的 `以下能力暂无在线 Agent` 还躺在消息流里，于是本轮的成功被旧账判成失败 | 改成「只看本轮新增消息」，并把缺口判据排在成功判据**之后** |
+| D59 | 第一次修 D58 时用「整页最后一个非空行」当锚点做切片 → 240s 后报「本轮没有任何新增消息」 | 整页 innerText 顺序是 头部 → 消息流 → 输入区 → **侧栏**，锚点落在了侧栏里，本轮新消息全被切掉 | 锚点改在消息流容器内：按 `.apo-line` 条数基线切片（实测 9 条取 `slice(3)` 正好是本轮 6 条） |
+| D60 | 桌面壳里**每一次** LLM 请求都失败，页面只显示「已自动降级：规则降级适配器」；而启动提示写的是「LLM：已接入本地 Ollama（qwen3:8b）」 | `enable_llm` 返回真只代表**配置可用**，一个包都没发出去过。真实原因：Ollama 的起源白名单不放行 `https://proton.localhost`，预检直接 403 | ① 启动文案改「已配置 / 可达性在首次请求时判定」；② 请求失败时把**原因与端点、页面起源**一起上屏（新 `UiMsg::LlmDowngrade`），此前回调参数叫 `_reason`，拿到就丢 |
+
+**D60 的取证**（这是本轮唯一的真产品缺陷，证据要够硬）：
+
+```
+PowerShell 直连（无 Origin 头）：GET /v1/chat/completions → 405，2113ms     ← 服务是活的
+页面内 fetch：                 TypeError: Failed to fetch                   ← 这条才失败
+OPTIONS Origin=https://proton.localhost → 403，无任何 Access-Control-* 头
+OPTIONS Origin=http://localhost:3000    → 204 + ACAO/ACAM/Max-Age 全套     ← 只差起源
+页面内探针：                   __apoNetProbe=2, __apoNetWatch=true, retries=2
+```
+
+即：**探针没撒谎，它判「不可达」是对的；撒谎的是那句「已接入」。** 而 `probe_network` 的注释里原本写着「403/405 也算可达」——那是给**服务层** 403 写的，撞上**预检层** 403 时正好说反。
+
+于是这十几轮里，桌面端的「LLM 语义路由」实际一次都没跑起来；用户看到的编排全部是规则模式，而提示语让人以为模型在参与。
+
+**修后的取证**（都跑在新的产物上，先 `package.sh --release` 出了 12/16 19:26 的 exe）：
+
+```
+bash scripts/check_desktop_runtime.sh --selftest
+  ✓ 负向①：产物缺失被识别为 expected-absent
+  ✓ 负向②：CDP 连不上时探针返回非零
+  ✓ 负向③：源码比产物新时被判为陈旧（_build/stale_probe/src_new.mbt）
+  ✓ 负向③对照：产物更新时不误判
+
+# 陈旧判定不是只靠自测：把 shell/ui/ui.mbt 的 mtime 调快 5 分钟，真实文件上验一次红
+  ✗ 产物落后于源码：shell/ui/ui.mbt 比 desktop-dist/apo/apo.exe 新——这条验的是旧产物
+  EVIDENCE: cond=stale-artifact   rc=1        （随后已恢复原 mtime）
+
+bash scripts/check_desktop_runtime.sh --deep
+  ✓ CDP 就绪（约 0s）
+  ✓ 窗口能开、首屏能读：[2/4] 首屏：APO 编排台 | 任务 0 | 消息 3
+  ✓ 持久层可恢复（SC-007 的桌面路径）
+  ✓ 编排闭环：桌面端完成一次任务编排
+  - LLM 未参与本轮（规则模式编排；降级原因见 _build/desktop_deep.log）
+  EVIDENCE: cond=verified+deep   rc=0
+```
+
+上屏的那条新告警原文：`[告警]LLM 请求失败，本条任务按规则解析。端点：http://localhost:11434/v1/chat/completions（本地 Ollama（qwen3:8b））原因：TypeError: Failed to fetch 若这是本机 Ollama：「Failed to fetch」几乎都是它的起源白名单没放行本页——本页起源是 https://proton.localhost，把它加进 OLLAMA_ORIGINS 并重启 Ollama 即可。`
+
+**这一轮还被自己的新门禁抓了两次**，两次都值得写下来：
+
+① **D57 的检查抓到了我**。改完 mbt 后我先打包（19:29）、跑完 deep 验证，然后才 `moon fmt`（19:36）——`moon fmt` 重写了 `shell/app/app.mbt` 与 `shell/ui/ui.mbt`（哪怕只是空行），mtime 立即比产物新。下一次跑 G14 就红在 `cond=stale-artifact`。**fmt 改了内容就得重打包**，否则门禁验的是 fmt 之前那份代码；顺序是「改 → fmt → 打包 → 跑门禁」，不是「改 → 打包 → fmt」。
+
+② **第一遍全量门禁的日志整份作废**。我在后台跑 `quality_gate.sh` 的同时编辑了它自己（改 G14 段 + 头部门禁清单）。bash 是边读边执行，文件偏移错位，实测输出 `scripts/quality_gate.sh: line 250: $'…': command not found`，而且这行错误浮在 G10 的 `✓ 通过 16 / 16` 之后——看着像 G10 的错，实际是脚本自己在跑的过程中被换了。那一轮只能丢弃重跑。**改 `.sh` / `.mbt` 要等门禁跑完**；改 md 无妨。
+
+③ **D61：改了文案，没改断言**。第二遍门禁跑完，日志末尾是「全部质量门禁通过」，但 G10 那行是 `! UI 断言失败但不阻断：通过 15 / 16`——`US-7 LLM 接入提示 ✘ LLM：(已接入本地 Ollama|已按既有配置接入)`。我把产品文案改了，断言还在匹配旧措辞。
+
+这条比前两条更值得记：**G10 默认不阻断（`UI_GATE_ENFORCE=0`，L4 的「先告警再阻断」），于是「15/16」和「全绿」能同时成立**，而我只看了日志最后几行。修法两头都要动：断言改成认三档措辞（写入了默认配置 / 已按既有配置就绪 / 未接入规则模式），并单跑 `--ui-only` 复核回 16/16。**读门禁日志必须读到 G10 那一行，不能只看「全部通过」**。
+
+**诚实边界**：
+
+① **LLM 仍然是不通的**。本轮做到的只是「不再撒谎 + 说清怎么办」。放行起源是 Ollama 侧的环境配置（`OLLAMA_ORIGINS`），应用侧改不了；把 `--disable-web-security` 之类的开关打开也能通，但那等于把浏览器安全关掉，不做。
+② deep 会**真的往持久层落一条任务**，不可逆（除非清 profile）。所以它默认只是 G14 的一个开关，`DESKTOP_DEEP=0` 可退回只读探针——一秒前还是「只读」的门禁，不该悄悄变成写操作。
+③ D58/D59 的判据现在只认 `.apo-line` 这个 class。类名一改，切片会静默退化成「本轮没有消息」，然后超时。这是新的耦合点，写在这里而不是藏起来。
+④ 本轮没有新的单元测试：三处缺陷全在「脚本怎么看页面」和「装配层怎么说人话」，`main.mbt` 与 CDP 都不进 `moon test`。取证靠的是上面的四段实跑输出，不是断言。
+⑤ 本机 G1–G14 全过，G10 为 **16/16**。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）

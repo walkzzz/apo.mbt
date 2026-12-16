@@ -98,6 +98,29 @@ function Get-ScreenText {
   return (Invoke-CdpEval $Conn 'document.body.innerText' -TimeoutSec 30)
 }
 
+# 只取「提交之后新增」的消息（T060）。
+#
+# 为什么必须切：原来拿整页 innerText 判终态，于是**上一轮留在屏幕上的缺口消息**
+# 会把这一轮的成功判成失败——实测一次跑完 `任务已受理 / 任务完成：task-5` 的编排，
+# 因为更早那条 `以下能力暂无在线 Agent` 还在消息流里，脚本照样 exit 3。
+# 判据错在「把屏幕上的旧账当成这一次的结果」。
+#
+# 为什么按 `.apo-line` 切片而不是切整页文本：整页 innerText 的顺序是
+# 头部 → 消息流 → 输入区 → 侧栏，而侧栏在提交后也会刷新。第一次实现用「整页最后一行」
+# 当锚点，锚点正好落在侧栏里，于是本轮新消息全被切掉，240s 后报「本轮没有任何新增消息」。
+# 实测教训：锚点必须取在**消息流这个容器**里，而不是整页。
+function Get-MessageCount {
+  param($Conn)
+  return [int](Invoke-CdpEval $Conn 'document.querySelectorAll(".apo-line").length' -TimeoutSec 20)
+}
+
+function Get-DeltaText {
+  param($Conn, [int]$Base)
+  $expr = '(()=>{const n=[...document.querySelectorAll(".apo-line")];' +
+  'return n.slice(' + $Base + ').map(e=>e.innerText).join("\n")})()'
+  return [string](Invoke-CdpEval $Conn $expr -TimeoutSec 20)
+}
+
 function Submit-Task {
   param([string]$WsUrl, [string]$Text)
   # 两步必须分开：框架的 input 处理是异步的（派发后要等一次重渲染），
@@ -159,13 +182,18 @@ try {
   }
 
   $before = ($first -split "`n" | Where-Object { $_ -match '^任务 ' } | Select-Object -First 1)
-  Write-Host "[3/4] 提交前：$before；开始提交任务"
+  # 提交前的任务计数与消息条数：两条基线都要，缺一条就可能被上一轮的数字冒充。
+  $countBefore = 0
+  if ($before -match '^任务 (\d+)') { $countBefore = [int]$Matches[1] }
+  $lineBase = Get-MessageCount $conn
+  Write-Host "[3/4] 提交前：$before；消息 ${lineBase} 条；开始提交任务"
   [void](Submit-Task -WsUrl $page.webSocketDebuggerUrl -Text $Task)
 
   # 同步 XHR 的 LLM 调用会把渲染进程卡住，这里另开连接轮询，避免等待被拖死。
   $probeConn = $null
   $deadline = (Get-Date).AddSeconds($TimeoutSec)
   $lastText = ''
+  $lastDelta = ''
   while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 5
     try {
@@ -174,34 +202,45 @@ try {
         $probeConn = New-CdpSocket -WsUrl $probePage.webSocketDebuggerUrl -TimeoutSec 15
       }
       $text = Get-ScreenText $probeConn
+      $lastDelta = Get-DeltaText -Conn $probeConn -Base $lineBase
     } catch {
       $probeConn = $null
       continue
     }
     $lastText = $text
     $taskLine = ($text -split "`n" | Where-Object { $_ -match '^任务 \d+' } | Select-Object -First 1)
-    $replied = ($text -split "`n") -match '^\[主编排\]'
-    if ($replied -and $taskLine -and $taskLine -match '^任务 ([1-9]\d*)') {
+    $countNow = 0
+    if ($taskLine -match '^任务 (\d+)') { $countNow = [int]$Matches[1] }
+    $accepted = $lastDelta -match '任务已受理'
+    $done = $lastDelta -match '任务完成'
+    if (($accepted -or $done) -and $countNow -gt $countBefore) {
       Write-Host "[4/4] 任务已落账：$taskLine"
       break
     }
   }
   if ($probeConn) { $probeConn.Socket.Dispose() }
 
-  $lines = $lastText -split "`n"
-  $orchestrator = $lines | Where-Object { $_ -match '^\[(主编排|系统)\]' } | Select-Object -Last 6
-  Write-Host '--- 主编排/系统末段 ---'
+  # 末段与结论都只看本轮增量：全页面文本里躺着上一轮的历史，用它判终态必然误判。
+  $lines = $lastDelta -split "`n"
+  $orchestrator = $lines | Where-Object { $_ -match '^\[(主编排|系统|告警)\]' } | Select-Object -Last 8
+  Write-Host '--- 本轮新增（主编排/系统/告警）末段 ---'
+  if (-not $orchestrator) { Write-Host '      （本轮没有任何新增消息）' }
   foreach ($l in $orchestrator) { Write-Host "      $l" }
 
-  if ($lastText -match '以下能力暂无在线 Agent') {
+  # 判据只用「Delta 里有没有这个词」：`($lines -match ...).Count` 在空串上会得到 1
+  # （PowerShell 对 $false 取 .Count 也是 1），那种写法会把超时误判成成功。
+  if ($lastDelta -match '任务已受理' -or $lastDelta -match '任务完成') {
+    Write-Host '结论：桌面端完成一次任务编排'
+    if ($lastDelta -match 'LLM 请求失败|已自动降级|规则降级适配器') {
+      Write-Host '      注意：本轮 LLM 未参与（详见上面的降级原因），这是一次「规则模式」编排'
+    }
+    exit 0
+  }
+  if ($lastDelta -match '以下能力暂无在线 Agent') {
     Write-Host '结论：能力缺口拒绝（语义路由未命中已注册能力）'
     exit 3
   }
-  if ($lines -match '^任务 [1-9]') {
-    Write-Host '结论：桌面端完成一次任务编排'
-    exit 0
-  }
-  Write-Host "结论：${TimeoutSec}s 内未见任务落账"
+  Write-Host "结论：${TimeoutSec}s 内本轮未见任务受理"
   exit 4
 } finally {
   try { $conn.Socket.Dispose() } catch { }

@@ -54,6 +54,10 @@ pub(all) enum UiMsg {
   PanelsRefreshed(UiPanels)
   /// 预取完成（T038）：解析已经拿到，装配层据此把任务真正交给引擎。
   TaskReady(String)
+  /// LLM 请求失败要如实说明原因（T060）：失败原因只有发起请求的那一处知道，
+  /// 在回调里丢掉就等于把「为什么降级」永久丢掉——用户在页面上只能看到
+  /// 「已自动降级：规则降级适配器」，却永远不知道为什么。
+  LlmDowngrade(String)
   /// 后台心跳（定时器到点）：本包不做事，由装配层借这个信号去扫注册表。
   /// 放在消息里而不是让 UI 自己持有引擎，是为了守住「本包不持有引擎」的边界。
   HeartbeatTick
@@ -173,6 +177,15 @@ pub fn UiModel::apply(self : UiModel, msg : UiMsg) -> (UiModel, Array[String]) {
     HeartbeatTick => (self, [])
     // 预取完成：模型不动（「已提交」那行在 Submit 时就已经写上），只把命令放出去。
     TaskReady(text) => (self, [text])
+    // LLM 降级要留痕（T060）：以告警色写进消息流，而不是只留在控制台。
+    LlmDowngrade(text) =>
+      (
+        {
+          ..self,
+          lines: self.lines + [{ role: @types.MsgRole::Alert, text, }],
+        },
+        [],
+      )
   }
 }
 

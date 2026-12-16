@@ -156,16 +156,55 @@ fn prefetch_cmd(
         }
         scheduler.add(emit(@ui.UiMsg::TaskReady(text)))
       },
-      fn(_reason : String) {
+      fn(reason : String) {
         // 失败就顺手补探一次（T039）：这次请求是被探针挡下的可能性很高（服务刚起或刚断），
         // 补探成功后下一条任务即可走 LLM，不必干等退避窗口。
         @js.prefetch_stat("err")
         @js.probe_network_kick(req.endpoint, 1500)
+        // T060：把失败原因如实上屏。此前这里收 `_reason` 就丢掉，页面上只剩
+        // 「已自动降级：规则降级适配器」——用户看得见降级，永远看不见为什么。
+        scheduler.add(
+          emit(
+            @ui.UiMsg::LlmDowngrade(
+              llm_downgrade_notice(req.endpoint, source, reason),
+            ),
+          ),
+        )
         // 网络失败：同样交给引擎走降级路径（会留下「LLM 不可用」提示）。
         scheduler.add(emit(@ui.UiMsg::TaskReady(text)))
       },
     )
   })
+}
+
+///|
+/// LLM 请求失败的诊断文案（T060）。
+///
+/// 为什么要在页面上说这么多：`TypeError: Failed to fetch` 是所有跨源失败的同一张脸，
+/// 而真实原因至少有三种——CORS 预检被拒、LNA 拦截、服务没起。三者的修法完全不同，
+/// 只说「失败」等于让用户去猜。这里把「端点 / 页面起源 / 最可能的那个原因」一次讲清。
+///
+/// 为什么不写死 `https://proton.localhost`：同一份前端既在桌面壳里跑，也在 Pages 上跑，
+/// 起源不同；白名单要加的是**当前这个页面的起源**，所以从 `location.origin` 取。
+fn llm_downgrade_notice(
+  endpoint : String,
+  source : String,
+  reason : String,
+) -> String {
+  let origin = @js.page_origin()
+  "LLM 请求失败，本条任务按规则解析。\n" +
+  "  端点：" +
+  endpoint +
+  "（" +
+  source +
+  "）\n" +
+  "  原因：" +
+  reason +
+  "\n" +
+  "  若这是本机 Ollama：「Failed to fetch」几乎都是它的起源白名单没放行本页——" +
+  "本页起源是 " +
+  origin +
+  "，把它加进 OLLAMA_ORIGINS 并重启 Ollama 即可。"
 }
 
 ///|
@@ -236,14 +275,18 @@ pub fn bootstrap(engine : @engine.Engine) -> Array[@types.EngineEvent] {
   // 按退避重探（3s 起、封顶 24s），服务起来后页面自己恢复，不需要用户重载。
   @js.probe_network_watch(DEFAULT_LOCAL_ENDPOINT, 3000, 3000, 12000)
   let llm_on = engine.enable_llm(SyncTransport::new())
+  // T060：措辞改「已配置」而不是「已接入」。
+  // `enable_llm` 返回真只说明**配置可用**，一句话都还没发出去过——而本机实测，
+  // 桌面壳的页面起源 `https://proton.localhost` 被 Ollama 默认白名单拒掉（预检 403），
+  // 于是「已接入」这句在整整十几轮里都是假的。可达性由后续请求判定，这里不许先断言。
   let notice = if llm_on && seeded {
-    "LLM：已接入本地 Ollama（" +
+    "LLM：已写入本地 Ollama 配置（" +
     DEFAULT_LOCAL_MODEL +
-    "，默认端点 " +
+    "，端点 " +
     DEFAULT_LOCAL_ENDPOINT +
-    "）；可用配置改为远程端点"
+    "）；端点可达性在首次请求时判定，不可达会给出具体原因"
   } else if llm_on {
-    "LLM：已按既有配置接入（远程/本地降级链）"
+    "LLM：已按既有配置就绪（远程/本地降级链）；端点可达性在首次请求时判定"
   } else {
     "LLM：未接入，当前为规则模式（语义能力匹配退化为任务全文匹配）"
   }

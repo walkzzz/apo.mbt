@@ -848,7 +848,11 @@ if ($All) {
 # ---- 九条故事 ----
 $results = @()
 $text = Get-Text
-$results += Assert-Story 'US-7' 'LLM 接入提示' @('re:LLM：(已接入本地 Ollama|已按既有配置接入)') $text
+# US-7 要证明的是「页面明确告知了 LLM 接入状态」，不是某一句固定措辞。
+# T060 把「已接入」改成「已配置 … 可达性在首次请求时判定」，因为前者在本机一直是假的
+# （Ollama 起源白名单 403）；断言于是必须跟着改——否则门禁在为一个已经修掉的错别字撑腰。
+# 三档都要认：写入了默认配置 / 已按既有配置就绪 / 未接入（规则模式）。
+$results += Assert-Story 'US-7' 'LLM 接入提示' @('re:LLM：(已写入本地 Ollama 配置|已按既有配置就绪|未接入，当前为规则模式|已接入本地 Ollama|已按既有配置接入)') $text
 
 [void](Submit-Text -Text '/help')
 $text = Wait-Text -Pattern 'APO 命令表（16）' -Seconds 30

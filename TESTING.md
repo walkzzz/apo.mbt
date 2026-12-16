@@ -123,7 +123,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
 | 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | `ui_gate.yml` 的 `distribution` job（ubuntu，先 `build_web.sh` 再 `DIST_ARTIFACT_EXPECT=absent`） |
 | 桌面壳契约（T054） | G13 `check_desktop_contract.sh` | `stable_check.yml` 的 `desktop shell contract` 步骤（三平台，纯 grep） |
-| 桌面壳真实启动（T059） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → `desktop_smoke.ps1 -Probe` → 杀进程树） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
+| 桌面壳真实启动（T059/T060） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；并检查产物是否落后于源码） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 
@@ -596,6 +596,30 @@ step 7: Complete job                 -> success
 **G12 当场抓住了写这个脚本的人**：首次全量门禁红在 G12，6 处 `$var（` 全是本轮新写的；改 `${var}` 后归零。它防的那个缺陷（bash 3.2 把中文首字节并进变量名）在这台 Windows 上永远复现不了。
 
 **边界**：① 不证明「提交任务能跑出编排」（要 Ollama，仍属人工验收）；② 不重新打包，发现不了「改了源码忘了重打包」；③ 无产物时 `EVIDENCE: cond=expected-absent` 如实缺席、不当通过，因此不进 CI；④ 本机 G1–G14 全过，G10 为 16/16。
+
+**6.21 T060：「LLM：已接入」这句话，在本机从来没真过**
+
+一句话概括：上一轮我在边界里写了「发现不了改了源码忘了重打包」，为了给这句边界找证据去跑 `desktop_smoke.ps1 -Task`，结果连错三次，最后落到一个真产品缺陷上。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D57 | G14 报 verified，而它验的 exe 是 12/14 打的、`dist/main.js` 是 12/16 的 | 产物是快照；门禁不比较时间，绿的是历史 |
+| D58 | 真跑完 `任务已受理` + `任务完成：task-5` 的编排被判 `exit 3` 能力缺口 | 终态判据用**整页 innerText**，上一轮的缺口消息还在消息流里 |
+| D59 | 第一次修法（整页最后一行当锚点）→ 240s 报「本轮没有任何新增消息」 | 整页顺序是 头部→消息流→输入区→**侧栏**，锚点落在侧栏，本轮消息全被切掉 |
+| D60 | 桌面壳每一次 LLM 请求都失败，启动提示却写「LLM：已接入本地 Ollama」 | `enable_llm` 返回真只代表**配置可用**；真实原因是 Ollama 的起源白名单不放行 `https://proton.localhost`，预检 403 |
+| D61 | 改了 LLM 文案后，全量门禁末尾仍打印「全部质量门禁通过」，而 G10 是 `通过 15 / 16` | G10 默认不阻断（`UI_GATE_ENFORCE=0`），`US-7` 断言还在匹配旧措辞「已接入本地 Ollama」 |
+
+**D60 的取证**：无 Origin 头的 GET 是 405（服务活着）；页面内 `fetch` 是 `TypeError: Failed to fetch`；`OPTIONS Origin=https://proton.localhost` → **403，无任何 `Access-Control-*` 头**；`OPTIONS Origin=http://localhost:3000` → **204 + 全套 CORS 头**；页面探针 `__apoNetProbe=2, __apoNetWatch=true, retries=2`。
+
+**结论：探针没撒谎，它判「不可达」是对的；撒谎的是「已接入」。** 而 `probe_network` 的注释原本写着「403/405 也算可达」——那是给服务层 403 写的，撞上预检层 403 时正好说反。
+
+**四条修法**：① G14 比较 mtime（`find dist shell desktop/app core -newer exe`），产物落后即判红并打印第一个更新的文件；② `desktop_smoke.ps1` 的终态只看本轮新增消息，按 `.apo-line` 条数基线切片；③ 启动文案改「已配置；可达性在首次请求时判定」；④ 新增 `UiMsg::LlmDowngrade`，把失败原因、端点、页面起源一起上屏（回调参数此前叫 `_reason`，拿到就丢）。
+
+**取证**：`--selftest` 三条负向 + 一条反向对照全过；真实文件上调快 `shell/ui/ui.mbt` 的 mtime 验红 `EVIDENCE: cond=stale-artifact rc=1`（已恢复）；`--deep` → `EVIDENCE: cond=verified+deep`、`编排闭环：桌面端完成一次任务编排`，并如实打印「LLM 未参与本轮」。
+
+**边界**：① LLM 仍不通——放行起源是 Ollama 侧环境配置（`OLLAMA_ORIGINS`），应用侧改不了；开 `--disable-web-security` 能通但等于关掉浏览器安全，不做；② deep 会真往持久层落一条任务（`DESKTOP_DEEP=0` 可退回只读探针）；③ 切片依赖 `.apo-line` 这个 class，改类名会静默退化成「本轮没有消息」然后超时——这是新的耦合点，写在这里；④ 本轮没有新单元测试，三处缺陷都在「脚本怎么看页面」与「装配层怎么说人话」，取证靠实跑输出而不是断言。
+
+**D61 的教训单独说一句**：`US-7` 断言改为认三档措辞后，单跑 `--ui-only` 复核回 16/16。**读门禁日志要读到 G10 那一行**（`Select-String 'G10|通过 1'`），末尾的「全部通过」不覆盖它。
 
 
 ## 7. 规范漂移迁移说明
