@@ -1180,6 +1180,37 @@ step 7: Complete job                  -&gt; success</code></pre>
     <p><strong>边界</strong>：① <code>--run</code> 只能在窗口内找（默认 25 次），更早的 run 仍需放大 <code>--limit</code>；② 它判的是<strong>归因</strong>，不改变「红在平台侧也不算绿」这条铁律——<code>#40</code> 按 3 处理，同一份代码要另一次真跑绿才算数，<code>#41</code> 的 <code>success 2m8s</code> 才是那个绿；③ <code>#39</code>／<code>#40</code> 为何都要 15 分钟才被平台判死，我没有答案——<code>Correlation ID</code> 是给 GitHub 支持用的，我读不到它背后的东西，能说的只有「step 级全绿 + 注解在 job 层」。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">43</span>第四十一轮：一条看起来成立的规律，被一条 5 分 44 秒的真红推翻</h2>
+
+  <p>上一轮结尾我写了「<code>#39</code>／<code>#40</code> 为何都要 15 分钟才判死，我没有答案」。这一轮先把能读的读了：job 页的 <code>started</code>／<code>completed</code> 是 JS 渲染，静态 HTML 里只有一个 <code>createdAt</code>；run 页根本没有 <code>embeddedData</code>。所以「那 15 分钟花在哪」在公开页面上<strong>确实取证不了</strong>——这条结论不变，变的是它现在有取证过程的记录，而不是一句托词。</p>
+
+  <p>能读的是时长。把 run 时长与同一 workflow 成功 run 的中位数并列，两簇分离得异常干净：</p>
+  <table>
+    <tr><th>run</th><th>时长</th><th>相对中位数（94s）</th><th>归因</th></tr>
+    <tr><td><code>#34</code> / <code>#30</code> / <code>#29</code></td><td>1m1s / 1m3s / 1m6s</td><td>0.6–0.7×</td><td>门禁失败 rc=1（真红）</td></tr>
+    <tr><td><code>#23</code></td><td><strong>5m44s</strong></td><td><strong>3.7×</strong></td><td><strong>门禁失败 rc=1（真红）</strong></td></tr>
+    <tr><td><code>#27</code> / <code>#39</code> / <code>#40</code></td><td>15m19s / 15m4s / 15m3s</td><td>9.6–9.8×</td><td>平台侧 rc=3</td></tr>
+  </table>
+
+  <p>看到前四行与后三行，第一反应是「<strong>15 分钟 = 平台侧，1 分钟 = 门禁</strong>」，阈值取 5 分钟就分得开。差一点就这么写进文档了。</p>
+
+  <p><strong><code>#23</code> 拦住了这件事。</strong>它 5m44s、3.7 倍，却是真正的门禁红（<code>579ebce</code> 那次 <code>rc=1</code>）。只要它在，任何「按时间判红」的写法都是错的——真红可以慢到 3.7 倍，平台侧也可能并不慢。<strong>两簇看起来分离，是这 25 个样本的巧合，不是机制。</strong></p>
+
+  <h3>修法：把它降级成旁证</h3>
+  <p>倍数照常打印，但末尾明写「旁证，不作判据」；判据仍然是 step 级失败与 job 层注解。代码里那行注释直接记下了反例：</p>
+  <pre><code># 旁证，不是判据。实测两簇：真门禁红 1m1s / 5m44s（#34 / #23），
+# 平台侧 15m3s–15m19s（#39 / #40 / #27）。#23 这条 5m44s 的真红，
+# 就是「别按时间判红」的反例——判据始终是 step 级失败与 job 层注解。</code></pre>
+
+  <div class="callout ok">
+    <p><strong>这一轮真正的内容不是加了一行输出，而是「查历史」这个动作救了一次误判。</strong>如果我只看 <code>#39</code>／<code>#40</code>／<code>#27</code> 三个样本，规律完美成立；拉到 25 个 run，反例就自己跳出来了。<strong>小样本里成立的规律，通常只是小样本的性质。</strong></p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 「那 15 分钟花在哪」仍然不知道，能说的只有「step 全绿 + 注解在 job 层 + 时长离群」，三者合起来指向平台，但<strong>没有一条直接测到等待本身</strong>；② 中位数只统计窗口内该 workflow 的 <code>success</code> run，跨 workflow 不通用；③ <code>#23</code> 的具体失败点本轮未重读（那是 T052 已查过的 D55 现场）；④ 本机 G1–G13 全过（G10 为 14/16，跳过 2 项因本地模型不在线）。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
