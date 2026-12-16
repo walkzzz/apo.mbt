@@ -118,6 +118,26 @@ def fetch(url):
     with urllib.request.urlopen(req, timeout=25) as r:
         return r.read().decode("utf-8", "replace")
 
+def secs(t):
+    """把 '15m 3s' / '1m 28s' / '34s' / '1h 2m 3s' 折成秒。读不出来返回 None。"""
+    t = (t or "").strip()
+    unit = {"h": 3600, "m": 60, "s": 1}
+    total = 0
+    for v, u in re.findall(r"(\d+)\s*([hms])", t):
+        total += int(v) * unit[u]
+    return total or None
+
+def median(xs):
+    xs = sorted(x for x in xs if x)
+    if not xs:
+        return None
+    mid = len(xs) // 2
+    return xs[mid] if len(xs) % 2 else (xs[mid - 1] + xs[mid]) / 2
+
+# 每个 workflow「绿的时候」通常多久。判定平台侧时拿它做参照：
+# 一个 15 分钟的红与一个 2 分钟的绿，差别往往不在测试而在机器（T057）。
+base = {}
+
 def runs(wf):
     html = fetch(f"https://github.com/{repo}/actions/workflows/{wf}")
     m = re.search(r'react-app\.embeddedData[^>]*>(.*?)</script>', html, re.S)
@@ -209,7 +229,11 @@ for wf in wfs:
             unreadable.append((wf, f"最近 {len(rs)} 次里没有 #{only_run}（用 --limit 放大窗口）"))
             print(f"  ? {wf}: 窗口里没有 #{only_run}")
             continue
+        # 中位数必须在过滤前算：只剩一条时它的中位数就是它自己，比较毫无意义。
+        base[wf] = median([secs(r["dur"]) for r in rs if r["concl"] == "success"])
         rs = picked
+    else:
+        base[wf] = median([secs(r["dur"]) for r in rs if r["concl"] == "success"])
     print(f"  {wf}")
     for r in rs[:limit]:
         mark = "✓" if r["concl"] == "success" else ("…" if r["st"] in ("queued", "in_progress") else "✗")
@@ -252,6 +276,12 @@ if bad:
             real_bad.append((wf, r, detail, ""))
     for wf, r, notes in infra_bad:
         print(f"  ⚠ {wf} #{r['n']}（{r['sha']}）：平台侧，不是门禁判定")
+        d, b = secs(r["dur"]), base.get(wf)
+        if d and b:
+            # 旁证，不是判据。实测两簇：真门禁红 1m1s / 5m44s（#34 / #23），
+            # 平台侧 15m3s–15m19s（#39 / #40 / #27）。#23 这条 5m44s 的真红，
+            # 就是「别按时间判红」的反例——判据始终是 step 级失败与 job 层注解。
+            print(f"      时长 {d}s，同一 workflow 成功 run 的中位数 {int(b)}s（{d / b:.1f}×；旁证，不作判据）")
         for label, ns in notes:
             print(f"      {label}：" + "、".join(ns))
     for wf, r, detail, why in real_bad:
