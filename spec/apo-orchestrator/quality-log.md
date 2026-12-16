@@ -1953,6 +1953,8 @@ bash scripts/check_desktop_runtime.sh --deep      # rc=0
 ④ 本轮的三条用例只覆盖文案与判据的措辞，不覆盖「超时真的发生」。超时行为靠 deep 的实跑取证，不靠断言。
 ⑤ 冷启动取证会**卸载模型**（`ollama stop`），所以这一轮结束后你的模型是热的；想复现要再 `ollama stop qwen3:8b`。
 
+⑥ 远端读数：`4b52fbc` 三个 workflow 均 success（`pages-deploy` #54 36s / `stable_check` #54 1m46s / `ui_gate` #47 1m44s），`ci_status.sh --limit 2` rc=0。查的时候连吃四轮 `WinError 10060/10054`、`TimeoutError`、SSL 握手超时，脚本每次 rc=2 说「证据不足」——**超时不是绿**，等通了才判。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）
