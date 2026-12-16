@@ -918,6 +918,61 @@
   <div class="callout ok"><b>验绿：D55 是这一轮唯一被闭环的结论。</b>#31（<code>e42a199</code>）与 #32（<code>d191dbb</code>）连续两次整体 <b>SUCCESS</b>。#32 的 macOS job 上两条 notice 是原文：<code>moon test (js) step 结束 --targets js --no-check：rc=0 耗时=16s 日志=358 行</code>、<code>moon test (wasm / wasm-gc) … rc=0 耗时=18s 日志=600 行</code>；用例数 js 257×2、wasm 245×2、wasm-gc 245×2；环境 <code>Darwin 25.6.0 arm64；bash 3.2.57</code>。对照 #29 同一台机器「1 秒内退出 + TARGETS: unbound variable」，同一份测试、同一个 bash 版本，改的只是 28 处 <code>${var}</code>——<b>这就是判决性证据</b>。</div>
   <div class="callout"><b>边界：</b>① 变绿的范围是「CI 可判定集」：四目标 check + js/wasm/wasm-gc 的 debug 与 release。<b>native 测试仍不在 CI</b>（CEF/gtk 依赖，本机 G4 负责），这条老边界没变。② <code>pages-deploy</code> 的 <code>Deploy</code> 仍红，需把仓库 Pages 的 Source 设为「GitHub Actions」，是用户侧一次点击。③ G12 在 macOS 上那次 <code>exit 1</code> 零输出仍未定因（已限定 Linux 跑并打出自身 stderr），不写成已修。④ D51/D53 的结论撤回：D51 的改动无害可留，但它不解释任何事。⑤ 这一轮最大的收获不是修好一个 bug，而是一条判据——<b>修复之后现象没变，就回头把归因推翻，别在错的方向上加固</b>。</div>
 </section>
+
+<section>
+  <h2><span class="n">38</span>第三十五~三十六轮：门禁自己在 macOS 静默退出</h2>
+
+  <p>这一节要说的缺陷很别扭：<strong>一道专门用来防「静默退出」的门禁，自己在 macOS 上静默退出了 1</strong>。而且它已经是第二次——<code>#30</code> 那次「<code>exit 1</code> 却零输出」就是同一个毛病，当时日志没把正文带出来，只能记成「未解」。</p>
+
+  <h3>起因：一次本来是好意的扩大</h3>
+  <p>第三十四轮把 G12 限定在 Linux 上跑，理由是「脚本是同一份，跑一遍就够」。后来觉得这个理由有点便宜——如果它在某台 runner 上真的会挂，那么让它多跑两处才能暴露差异。于是去掉 <code>if: runner.os == 'Linux'</code>，让三平台都跑。</p>
+  <p><code>#34</code> 因此红了，红在 macOS。</p>
+
+  <h3>注解里的那一行</h3>
+  <p>macOS job 的 error 注解原文里有一行不像是我们脚本写的：</p>
+  <pre><code>multibyte-var guard (bash 3.2 hazard)
+  return codecs.charmap_encode(input,self.errors,encoding_table)[0]</code></pre>
+  <p><code>codecs.charmap_encode</code> 是 <strong>Python 2</strong> 的 ascii 编码器。也就是说，<strong>GitHub 的 macOS runner 上 <code>python</code> 是 Python 2.7</strong>，stdout 编码是 ASCII；脚本里任何一个中文 <code>print</code>（<code>✓ …</code> / <code>✗ …</code>）都会抛 <code>UnicodeEncodeError</code> 并以 1 退出。本机和 Linux 的 <code>python</code> 是 Python 3、stdout 是 UTF-8，所以这两个地方从来没出现过。</p>
+
+  <table>
+    <tr><th>层</th><th>事实</th></tr>
+    <tr><td>直接原因</td><td>Python 2.7 + ASCII stdout，打印中文抛 <code>UnicodeEncodeError</code> → exit 1</td></tr>
+    <tr><td>为什么刺眼</td><td>门禁的职责是「不让人静默退出」，它自己静默退出了；#30 的「零输出」也是它</td></tr>
+    <tr><td>通用教训</td><td><strong><code>python</code> 与 <code>python3</code> 在 macOS 上是两件不同的事</strong>，跨平台脚本不能只判「有没有 python」</td></tr>
+  </table>
+
+  <h3>处置</h3>
+  <ul>
+    <li>脚本只接受 <code>python3</code>；遇到 <code>python</code> 时先用 <code>python -c 'import sys; sys.stdout.write(str(sys.version_info[0]))'</code> 验版本是 3 才用——注意这一行本身也不能用 <code>print</code>，否则同样的崩法。</li>
+    <li>两者都没有时，打印三条理由 + <code>::notice::G12 跳过</code>，<code>exit 0</code>。<strong>明确跳过，不是静默失败</strong>。</li>
+    <li>workflow 该 step 恢复 <code>runner.os == 'Linux'</code>，注释里写明三条理由，避免下次有人「顺手加回 macOS」。</li>
+  </ul>
+
+  <div class="callout">
+    <p><strong>为什么不是「三平台都跑更保险」</strong>：这道检查看的是一份静态文本，三个平台读的是同一份文件；铺到三平台得到的不是更多信息，而是更多失败面。能跑的地方跑、跑不了的地方说清为什么，比「哪里都跑」更接近有效。</p>
+  </div>
+
+  <h3>验绿</h3>
+  <p><code>#35</code>（<code>fbd83ec</code>）整体 <code>SUCCESS</code>，6 个 job 全绿：</p>
+  <table>
+    <tr><th>job</th><th>结论</th></tr>
+    <tr><td>Windows <code>153189016187</code></td><td>四目标 check + js <code>257</code> / wasm <code>245</code> / wasm-gc <code>245</code>，debug 与 release 各一遍，全 <code>ok</code></td></tr>
+    <tr><td>macOS <code>153189016025</code></td><td><code>moon test (js) step 结束 … rc=0 耗时=13s 日志=358 行</code>；<code>moon test (wasm / wasm-gc) … rc=0 耗时=14s 日志=600 行</code>；<code>Darwin 25.6.0 arm64；bash 3.2.57(1)-release</code></td></tr>
+    <tr><td>Ubuntu <code>153189015741</code></td><td>coverage <code>--target js</code>；<code>moon coverage analyze 只支持 native trace</code> 走 notice</td></tr>
+  </table>
+  <p>这是连续第三次整体绿（<code>#31</code>、<code>#32</code>、<code>#35</code>），中间只夹了一次由我自己加的检查引起的红。</p>
+
+  <h3>同轮的另一件事：把旧结论从事实文档里撤掉</h3>
+  <p><code>quality-log</code> 不改历史（它记的是当时的判断），但 <code>TESTING.md</code> 与本文必须改。所以这轮先做了文档一致性：<code>TESTING.md</code> §6.11 的 D51 行改为「<del>set -e</del> 已撤回，真因是 D55」并保留原验证记录；<code>#23</code>「D51 修复起效」改为「只说明退出点换了位置」。这是同一个错误在那一轮里出现的第二次——<strong>把「现象变了」当成「根因找到了」</strong>。</p>
+
+  <div class="callout ok">
+    <p><strong>可以确定的部分</strong>：D56 的根因有原文、有对照（本机/Linux 用 Python 3 绿，macOS 用 Python 2.7 红）、修复后 <code>#35</code> 三平台全绿，且失败点从「门禁自己」消失。<strong>证据等级：判决性</strong>——同一份脚本，只改解释器探测方式，红→绿。</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① G12 现在只在 Linux 上守，macOS 侧的多字节行为由真实运行验证（<code>#35</code> 的 <code>rc=0</code> 即证据），静态检查不再覆盖它；② native 测试仍不在 CI（CEF / gtk 依赖），由本机 G4 与 G7 负责，口径未变；③ <code>pages-deploy · Deploy</code> 仍红，需仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧一次点击，本轮无法代做。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

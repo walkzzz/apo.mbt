@@ -1331,7 +1331,45 @@ moon test (wasm / wasm-gc)  step 结束 --targets wasm,wasm-gc --no-check：rc=0
 
 对照 `#29` 的同一台机器：check 略过之后 **1 秒内退出、rc=1、`line 308: TARGETS: unbound variable`**。同一份测试、同一台 runner 型号、同一个 bash 3.2.57，改的只是 28 处 `${var}`——**这就是根因的判决性证据**。
 
-**诚实边界**：① macOS 变绿的范围是「CI 可判定集」：四目标 check + js / wasm / wasm-gc 的 debug 与 release；**native 测试仍不在 CI 里**（CEF / gtk 依赖，本机 G4 负责），这条老边界没有变；② `pages-deploy` 的 `Deploy` 仍红，需要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧一次点击，本轮无法代做；③ G12 在 macOS 上那次 `exit 1` 的具体原因仍未查明（该 step 已限定 Linux 跑，并把自身 stderr 打出来），属于「已知未解」，不当作已修；④ D51（`set -e`）与 D53（进程被杀）的结论撤回：前者改动无害可留，后者只是推测。
+**诚实边界**：① macOS 变绿的范围是「CI 可判定集」：四目标 check + js / wasm / wasm-gc 的 debug 与 release；**native 测试仍不在 CI 里**（CEF / gtk 依赖，本机 G4 负责），这条老边界没有变；② `pages-deploy` 的 `Deploy` 仍红，需要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧一次点击，本轮无法代做；③ ~~G12 在 macOS 上那次 `exit 1` 的具体原因仍未查明~~ → **已查明，见下方 D56**（macOS runner 的 `python` 是 Python 2.7，stdout 为 ASCII，打印中文抛 `codecs.charmap_encode`）；④ D51（`set -e`）与 D53（进程被杀）的结论撤回：前者改动无害可留，后者只是推测。
+
+---
+
+### 2026-12-16（第三十五~三十六轮）— D56：门禁自己在 macOS 静默退出
+
+**第三十五轮**先做了一件不必写代码的事：把 D51 的旧结论从**事实文档**里撤掉。`quality-log` 不改历史（它记的是当时的判断），但 `TESTING.md` 与报告必须改——`TESTING.md` §6.11 的 D51 行改为「~~set -e~~ 已撤回，真因是 D55」并保留原验证记录，`#23` 那句「D51 修复起效」改为「只说明退出点换了位置」。这是同一轮里第二次犯同一类错：**把「现象变了」当成「根因找到了」**。
+
+然后去掉 G12 step 的 `if: runner.os == 'Linux'`，让三平台都跑。
+
+**`#34` 因此红了（D56）**。macOS job 的 error 注解原文里有：
+
+```
+multibyte-var guard (bash 3.2 hazard)  return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+```
+
+`codecs.charmap_encode` 是 **Python 2** 的 ascii 编码器。也就是说：**GitHub 的 macOS runner 上 `python` 是 Python 2.7**，stdout 编码是 ASCII，脚本里任何一个中文 `print`（`✓ …` / `✗ …`）都会抛 `UnicodeEncodeError` 并以 1 退出。
+
+| 层 | 事实 |
+| --- | --- |
+| 直接原因 | Python 2.7 + ASCII stdout，打印中文抛 `UnicodeEncodeError` → exit 1 |
+| 为什么本机与 Linux 绿 | 那两处的 `python` 是 Python 3，stdout 是 UTF-8 |
+| 为什么变得刺眼 | 一道**防「静默退出」**的门禁，自己静默退出了 1。#30 那次「exit 1 却零输出」也是它，当时日志没带出来才成了「未解」 |
+
+**修复**：`check_multibyte_var.sh` 只接受 `python3`；读到 `python` 时用 `python -c 'import sys; sys.stdout.write(str(sys.version_info[0]))'` 验版本是 3 才用（注意这里不能 `print`，那行本身就会崩）；两者都没有则打印三条理由 + `::notice::G12 跳过` 并 `exit 0`——**明确跳过，不是静默失败**。workflow 该 step 恢复 `runner.os == 'Linux'`，注释里写明三条理由：脚本内容与平台无关、只需跑一遍、以及 #34 这个教训。
+
+*为什么不是「三平台都跑更保险」*：这道检查的内容是一份静态文本，三个平台看的是同一份文件；把它铺到三平台得到的不是更多信息，而是更多失败面。**能跑的地方跑，跑不了的地方说清楚为什么**，比「哪里都跑」更接近有效。
+
+**验绿（`#35`，`fbd83ec`）**：整体 `SUCCESS`，6 个 job 全绿。
+
+| job | 结论 |
+| --- | --- |
+| Windows（`153189016187`） | `▶ 静态检查（四目标）` → js `257` / wasm `245` / wasm-gc `245`，debug 与 release 各一遍，全 `ok` |
+| macOS（`153189016025`） | `moon test (js) step 结束 … rc=0 耗时=13s 日志=358 行`；`moon test (wasm / wasm-gc) … rc=0 耗时=14s 日志=600 行`；`Darwin 25.6.0 arm64；bash 3.2.57(1)-release` |
+| Ubuntu（`153189015741`） | coverage `--target js`，`moon coverage analyze 只支持 native trace` 走 notice |
+
+**这是连续第三次整体绿**（`#31`、`#32`、`#35`），中间只夹了一次由我自己加的检查引起的红。
+
+**诚实边界**：① `python` 与 `python3` 在 macOS 上是**两件不同的事**，这条已写进脚本注释与 `TESTING.md`，避免下次有人「顺手改回 python」；② G12 现在只在 Linux 上守，**macOS 侧的多字节行为由真实运行验证**（`#35` 的 macOS 测试段 rc=0 就是证据），静态检查不再覆盖它；③ `pages-deploy` 的 `Deploy` 仍需仓库 Settings → Pages 把 Source 设为「GitHub Actions」，本轮无法代做；④ native 测试仍不在 CI（CEF / gtk 依赖），由本机 G4 与 G7 负责，口径与之前一致。
 
 ---
 ## 逃逸缺陷回写通道（L4 外环）

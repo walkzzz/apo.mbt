@@ -396,9 +396,31 @@ line 308 是 `step "测试（$TARGETS；…）"`。**bash 3.2 在 `$var` 紧跟�
 
 **门禁 G12（`scripts/check_multibyte_var.sh`）**：静态扫描「多字节字符紧邻变量展开」。这道检查的意义在于：该缺陷在 bash 5 上**永远绿**，本地跑一万遍也发现不了，只能靠静态检查代劳。正负向都验过（干净 0 处 / 造一个坏文件 exit 1）。
 
-G12 自己也在同一轮踩了坑：`#30` 里它在 macOS 上 `exit 1` 却零输出——正是它要防的「静默退出」发生在自己身上。处置：捕获 python 的 stdout+stderr 一起打印、异常走 traceback，并把该 step 限定在 Linux（脚本是同一份，跑一遍就够）。这一条仍是「已知未解」，不写成已修。
+G12 自己也在同一轮踩了坑：`#30` 里它在 macOS 上 `exit 1` 却零输出——正是它要防的「静默退出」发生在自己身上。处置：捕获 python 的 stdout+stderr 一起打印、异常走 traceback，并把该 step 限定在 Linux（脚本是同一份，跑一遍就够）。当时记为「已知未解」，原因在 6.13 查明。
 
 **验绿**：`#31`（`e42a199`）与 `#32`（`d191dbb`）连续两次整体 SUCCESS。`#32` 的 macOS job 上，`moon test (js)` 与 `moon test (wasm / wasm-gc)` 分别 `rc=0 耗时=16s` 与 `rc=0 耗时=18s`，用例数 257×2 / 245×2 / 245×2，环境 `Darwin 25.6.0 arm64；bash 3.2.57`。对照 `#29` 同机「1 秒内退出 + `TARGETS: unbound variable`」，即为判决性证据。
+
+**6.13 D56：门禁自己在 macOS 静默退出，因为 `python` 是 2.7**
+
+去掉 G12 step 的 `runner.os == 'Linux'` 让三平台都跑之后，`#34` 红了。macOS job 的注解原文里有：
+
+```
+multibyte-var guard (bash 3.2 hazard)  return codecs.charmap_encode(input,self.errors,encoding_table)[0]
+```
+
+`codecs.charmap_encode` 是 **Python 2** 的 ascii 编码器。**GitHub 的 macOS runner 上 `python` 是 Python 2.7**，stdout 编码为 ASCII，脚本里任何一个中文 `print` 都会抛 `UnicodeEncodeError` 并以 1 退出。本机与 Linux 的 `python` 是 3，stdout 是 UTF-8，所以从来不会出现。
+
+| 层 | 事实 |
+| --- | --- |
+| 直接原因 | Python 2.7 + ASCII stdout，打印中文抛 `UnicodeEncodeError` → exit 1 |
+| 为什么刺眼 | 一道**防「静默退出」**的门禁，自己静默退出了 1；#30 那次「exit 1 却零输出」也是它 |
+| 通用教训 | **`python` 与 `python3` 在 macOS 上是两件不同的事**，写跨平台脚本时不能只判「有没有 python」 |
+
+**修复**：`check_multibyte_var.sh` 只接受 `python3`；遇到 `python` 时用 `python -c 'import sys; sys.stdout.write(str(sys.version_info[0]))'` 验版本是 3 才用（这一行本身不能用 `print`，否则同样的崩法）；两者都没有则打印三条理由 + `::notice::G12 跳过` 并 `exit 0`——**明确跳过，不是静默失败**。workflow 该 step 恢复 `runner.os == 'Linux'`，注释写明三条理由。
+
+**为什么不是「三平台都跑更保险」**：这道检查看的是一份静态文本，三个平台读的是同一份文件；铺到三平台得到的不是更多信息，而是更多失败面。能跑的地方跑、跑不了的地方说清为什么，比「哪里都跑」更接近有效。
+
+**验绿**：`#35`（`fbd83ec`）整体 SUCCESS，6 个 job 全绿——Windows 四目标 check + js 257 / wasm 245 / wasm-gc 245（debug 与 release 各一遍）；macOS `moon test (js) rc=0 耗时=13s`、`moon test (wasm / wasm-gc) rc=0 耗时=14s`；Ubuntu coverage 走 notice。这是连续第三次整体绿（`#31`、`#32`、`#35`），中间只夹了一次由自己加的检查引起的红。
 
 ## 7. 规范漂移迁移说明
 
