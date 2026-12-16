@@ -23,6 +23,7 @@ cd "$(dirname "$0")/.." 2>/dev/null || true
 LIMIT=3
 REQUIRE_GREEN=0
 EXPECT_SHA=""
+ONLY_RUN=""
 STEPS=0
 WFS=()
 
@@ -31,6 +32,15 @@ while [ $# -gt 0 ]; do
     --limit)
       LIMIT="${2:-3}"
       [[ "$LIMIT" =~ ^[0-9]+$ ]] || { echo "✗ --limit 需要正整数" >&2; exit 2; }
+      shift 2
+      ;;
+    --run)
+      # 只判指定的那一个 run（按 run 号，不是 run id）。
+      # 为什么需要它（T056）：判定只认「最新一次」时，平台抖动一次就把可复盘性弄丢了——
+      # #39 排了 15 分钟才跑、红在 `Internal server error`，而下一个 run 已在排队，
+      # 「#39 到底算红还是平台侧」只能靠翻页面。有了这个开关，历史 run 也能当场判。
+      ONLY_RUN="${2:-}"
+      [[ "$ONLY_RUN" =~ ^[0-9]+$ ]] || { echo "✗ --run 需要 run 号（纯数字）" >&2; exit 2; }
       shift 2
       ;;
     --require-green)
@@ -63,6 +73,14 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# run 号是每个 workflow 各自的一条序列（stable_check #39 与 ui_gate #39 是两个不相干的 run）。
+# 只给 --run 不给 --workflow 时，别的 workflow 找不到这个编号会被算成「读不到」，
+# 整体退回退出码 2——那不是网络问题，是用法问题。宁可直接拦下。
+if [ -n "$ONLY_RUN" ] && [ "${#WFS[@]}" -eq 0 ]; then
+  echo "✗ --run 必须配 --workflow（run 号按 workflow 各自计数，跨 workflow 没有意义）" >&2
+  exit 2
+fi
+
 # 仓库从 origin 推，避免在这里写死一次、后来又漂移。
 # 先剥掉 `.git` 再取 owner/repo：origin 是 SSH 形态（git@github.com:walkzzz/apo.mbt.git），
 # 若把 `.git` 交给同一个正则去可选匹配，非贪婪那一段会把它一起吞进 repo 名（实测踩过）。
@@ -84,6 +102,7 @@ command -v python3 >/dev/null 2>&1 \
   || { echo "✗ 需要 python3 解析页面内嵌 JSON" >&2; exit 2; }
 
 REPO="$REPO" LIMIT="$LIMIT" WFS="${WFS[*]}" EXPECT_SHA="$EXPECT_SHA" STEPS="$STEPS" \
+  ONLY_RUN="$ONLY_RUN" \
   python3 - <<'PY'
 import json, os, re, sys, urllib.error, urllib.request
 
@@ -92,6 +111,7 @@ limit = int(os.environ["LIMIT"])
 wfs = os.environ["WFS"].split()
 expect = os.environ.get("EXPECT_SHA", "").strip()
 want_steps = os.environ.get("STEPS", "0") == "1"
+only_run = os.environ.get("ONLY_RUN", "").strip()
 
 def fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "apo-ci-status"})
@@ -181,6 +201,15 @@ for wf in wfs:
         unreadable.append((wf, "没有运行记录"))
         print(f"  ? {wf}: 没有运行记录")
         continue
+    if only_run:
+        # --run N：只判这一个。找不到就是「读不到」，不能悄悄退回「最新一次」——
+        # 那会让人以为看到的是 #N，实际是别的 run。
+        picked = [r for r in rs if str(r["n"]) == only_run]
+        if not picked:
+            unreadable.append((wf, f"最近 {len(rs)} 次里没有 #{only_run}（用 --limit 放大窗口）"))
+            print(f"  ? {wf}: 窗口里没有 #{only_run}")
+            continue
+        rs = picked
     print(f"  {wf}")
     for r in rs[:limit]:
         mark = "✓" if r["concl"] == "success" else ("…" if r["st"] in ("queued", "in_progress") else "✗")
