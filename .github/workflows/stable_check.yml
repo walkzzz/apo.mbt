@@ -73,7 +73,7 @@ jobs:
               | head -6 | while IFS= read -r line; do
                   printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
                 done
-            tail -n 20 ci-test.log | while IFS= read -r line; do
+            tail -n 8 ci-test.log | while IFS= read -r line; do
               printf '::error::%s\n' "$(printf '%s' "$line" | sed 's/%/%25/g')"
             done
             exit "$rc"

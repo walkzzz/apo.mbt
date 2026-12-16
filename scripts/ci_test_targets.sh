@@ -88,8 +88,17 @@ annotate_error() {
   # 于是**任何一次真实失败都会在「报错误」这个动作里二次失败**——job 只留下
   # 一句 "Process completed with exit code 1"，真正的原因被上报通道自己吞掉。
   # 现在换成 tr + awk（ORS 拼 %0A），两个平台语义一致。
-  msg=$(printf '%s' "$2" | tail -12 | tr '\n' '\002' | sed 's/%/%25/g' | awk 'BEGIN { RS = "\002"; ORS = "%0A" } { print }')
-  printf '::error::%s：%s\n' "$1" "${msg:0:3000}"
+  # 取样顺序：先「失败的用例 / 报错行」，再末 8 行。只取尾巴会被正常输出淹掉
+  # （#23 的 annotation 里就只剩一串 EVENT>，看不出错在哪）。
+  msg=$({
+    printf '%s' "$2" | grep -E '^\[.*(failed|FAILED)|^error|Error:|panic' | head -6
+    printf '%s' "$2" | tail -8
+  } | tr '\n' '\002' | sed 's/%/%25/g' | awk 'BEGIN { RS = "\002"; ORS = "%0A" } { print }')
+  # 不做 `${msg:0:N}` 的字节切片：moon 的输出是中文＋多字节符号，按字节切很可能
+  # 切在多字节字符中间 → 非法 UTF-8 → GitHub **静默丢弃整条 annotation**。
+  # #23 就是这样：脚本明明调了 fail()，远端只看到 workflow 自己那行 rc 诊断，
+  # 我们的「失败：moon test …」一句都没出现。长度交给 GitHub 自己处理。
+  printf '::error::%s：%s\n' "$1" "$msg"
 }
 
 fail() {  # fail <标题> <正文>
@@ -118,6 +127,9 @@ run_tests() {
   local out total failed rc=0
   out=$(moon test "$@" 2>&1) || rc=$?
   if [ "$rc" -ne 0 ]; then
+    # 先打「哪条用例失败 / 哪一行报错」，再打尾巴：只看尾巴会被正常输出淹掉
+    # （#23 的 annotation 里就只剩一串 EVENT>，看不出错在哪）。
+    echo "$out" | grep -E '^\[.*(failed|FAILED)|^error|Error:|panic' | head -10 || true
     echo "$out" | tail -30
     fail "失败：moon test $*（退出码 $rc）" "$out"
   fi
