@@ -1812,7 +1812,7 @@ bash scripts/check_desktop_runtime.sh --deep
 ② deep 会**真的往持久层落一条任务**，不可逆（除非清 profile）。所以它默认只是 G14 的一个开关，`DESKTOP_DEEP=0` 可退回只读探针——一秒前还是「只读」的门禁，不该悄悄变成写操作。
 ③ D58/D59 的判据现在只认 `.apo-line` 这个 class。类名一改，切片会静默退化成「本轮没有消息」，然后超时。这是新的耦合点，写在这里而不是藏起来。
 ④ 本轮没有新的单元测试：三处缺陷全在「脚本怎么看页面」和「装配层怎么说人话」，`main.mbt` 与 CDP 都不进 `moon test`。取证靠的是上面的四段实跑输出，不是断言。
-⑤ 本机 G1–G14 全过，G10 为 **16/16**。
+⑤ 本机 G1–G14 全过，G10 为 **16/16**（修 D61 后单跑 `--ui-only` 复核）；远端 `ba78ebc` 三个 workflow 均 success（`pages-deploy` 29s / `stable_check` 5m48s / `ui_gate` 1m55s），`ci_status.sh` rc=0。
 
 ---
 
