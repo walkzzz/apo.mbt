@@ -1165,11 +1165,16 @@ step 7: Complete job                  -&gt; success</code></pre>
   <p>它造出来当天就给出这一轮最有说服力的一组对照：</p>
   <table>
     <tr><th>run</th><th>提交</th><th>内容</th><th>结论</th><th>时长</th></tr>
-    <tr><td><code>#40</code></td><td><code>2368ada</code></td><td>T055</td><td><code>failure</code>，6 job 全 <code>internal-server-error</code>；<code>--run 40</code> 复盘判 <strong>rc=3 平台侧</strong></td><td>15m3s</td></tr>
+    <tr><td><code>#39</code></td><td><code>356c850</code></td><td>T054</td><td><code>failure</code>，6 job 全 <code>internal-server-error</code>；<code>--run 39</code> 复盘判 <strong>rc=3 平台侧</strong></td><td>15m4s</td></tr>
+    <tr><td><code>#40</code></td><td><code>2368ada</code></td><td>T055</td><td><code>failure</code>，6 job 全 <code>internal-server-error</code>，一个另带 <code>runner-not-acquired</code> + <code>capacity</code>；<code>--run 40</code> 复盘判 <strong>rc=3 平台侧</strong></td><td>15m3s</td></tr>
     <tr><td><code>#41</code></td><td><code>be27f83</code></td><td>T056（本轮）</td><td><code>success</code>，<strong>rc=0</strong></td><td><strong>2m8s</strong></td></tr>
+    <tr><td><code>#42</code></td><td><code>d444991</code></td><td>T056 文档回写</td><td><code>success</code>，<strong>rc=0</strong></td><td>6m11s</td></tr>
+    <tr><td><code>#43</code></td><td><code>6e9e439</code></td><td>边界更正</td><td><code>success</code>，<strong>rc=0</strong></td><td>1m28s</td></tr>
   </table>
 
-  <p><code>#39</code> 是 15m4s、<code>#40</code> 是 15m3s——<strong>两次「失败」的时长几乎相同，而真正跑起来的那次只用了 2 分 8 秒</strong>。如果把这 15 分钟读成「测试很慢」，就会去优化根本不慢的东西；如果读成「代码坏了」，就会去改本来没坏的代码。</p>
+  <p><code>#39</code> 是 15m4s、<code>#40</code> 是 15m3s——<strong>两次「失败」的时长几乎相同，而真正跑起来的几次是 2 分 8 秒、1 分 28 秒</strong>。如果把这 15 分钟读成「测试很慢」，就会去优化根本不慢的东西；如果读成「代码坏了」，就会去改本来没坏的代码。</p>
+
+  <p>三次连续绿（<code>#41</code> / <code>#42</code> / <code>#43</code>，<code>rc=0</code>）也顺带说明另一件事：<code>#39</code> 与 <code>#40</code> 的 15 分钟<strong>不是经常性成本，是平台抖动</strong>——同一份工作流，绿的时候 1–6 分钟。</p>
 
   <div class="callout">
     <p><strong>边界</strong>：① <code>--run</code> 只能在窗口内找（默认 25 次），更早的 run 仍需放大 <code>--limit</code>；② 它判的是<strong>归因</strong>，不改变「红在平台侧也不算绿」这条铁律——<code>#40</code> 按 3 处理，同一份代码要另一次真跑绿才算数，<code>#41</code> 的 <code>success 2m8s</code> 才是那个绿；③ <code>#39</code>／<code>#40</code> 为何都要 15 分钟才被平台判死，我没有答案——<code>Correlation ID</code> 是给 GitHub 支持用的，我读不到它背后的东西，能说的只有「step 级全绿 + 注解在 job 层」。</p>
