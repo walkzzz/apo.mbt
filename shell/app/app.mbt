@@ -88,6 +88,7 @@ fn is_task_text(text : String) -> Bool {
 priv struct PrefetchPlan {
   request : @llm.ChatRequest
   source : String
+  model : String
 }
 
 ///|
@@ -107,6 +108,7 @@ fn prefetch_plan(text : String) -> PrefetchPlan? {
         vocabulary,
       ),
       source: "本地 Ollama（" + config.local_model + "）",
+      model: config.local_model,
     })
   }
   if config.endpoint != "" {
@@ -119,6 +121,7 @@ fn prefetch_plan(text : String) -> PrefetchPlan? {
         vocabulary,
       ),
       source: "远程 LLM（" + config.model + "）",
+      model: config.model,
     })
   }
   None
@@ -143,9 +146,11 @@ fn prefetch_cmd(
       req.endpoint,
       req.headers_json,
       req.body,
-      // 超时给足本地小模型：一次 8B 中文解析实测 4–5s，冷启动更久；12s 是「忍它，
-      // 但别让它无线等」的折中——超时就放弃预取，引擎按原路走。
-      12_000,
+      // 超时只保护「界面别无限等」，不是「模型可用性」的判据（T062）。
+      // 本机实测冷启动：qwen3:0.6b 100% GPU 13.9s；qwen3:8b 6.0GB 装不下，
+      // 31%/69% CPU/GPU 溢出到 CPU，187s。所以 30s 能覆盖住全 GPU 的小模型，
+      // 装不下的大模型仍然会超时——那种超时要如实说「慢」，不能说「不可用」。
+      30_000,
       fn(body : String) {
         // 解析成功才放槽位；失败就让引擎按原路走（降级链/规则），
         // 不在这里造一个「假装解析过」的结果。
@@ -161,15 +166,29 @@ fn prefetch_cmd(
         // 补探成功后下一条任务即可走 LLM，不必干等退避窗口。
         @js.prefetch_stat("err")
         @js.probe_network_kick(req.endpoint, 1500)
-        // T060：把失败原因如实上屏。此前这里收 `_reason` 就丢掉，页面上只剩
-        // 「已自动降级：规则降级适配器」——用户看得见降级，永远看不见为什么。
-        scheduler.add(
-          emit(
-            @ui.UiMsg::LlmDowngrade(
-              llm_downgrade_notice(req.endpoint, source, reason),
+        // T062：超时不是「不可用」。预取只是「快点拿到结果」的加速通道，超时之后
+        // 引擎还会用同步通道再试一次——把超时说成「已自动降级」，等于把「慢」报成「坏」，
+        // 用户会照着文案去查网络和 CORS，而真正的原因只是模型还没加载完。
+        // 只有拿到确定的失败（HTTP 4xx/5xx、网络错误）才报降级。
+        if reason.has_prefix("预取超时") {
+          scheduler.add(
+            emit(
+              @ui.UiMsg::LlmSlow(
+                llm_slow_notice(req.endpoint, source, plan.model, 30),
+              ),
             ),
-          ),
-        )
+          )
+        } else {
+          // T060：把失败原因如实上屏。此前这里收 `_reason` 就丢掉，页面上只剩
+          // 「已自动降级：规则降级适配器」——用户看得见降级，永远看不见为什么。
+          scheduler.add(
+            emit(
+              @ui.UiMsg::LlmDowngrade(
+                llm_downgrade_notice(req.endpoint, source, reason),
+              ),
+            ),
+          )
+        }
         // 网络失败：同样交给引擎走降级路径（会留下「LLM 不可用」提示）。
         scheduler.add(emit(@ui.UiMsg::TaskReady(text)))
       },
@@ -205,6 +224,31 @@ fn llm_downgrade_notice(
   "本页起源是 " +
   origin +
   "，把它加进 OLLAMA_ORIGINS 并重启 Ollama 即可。"
+}
+
+///|
+/// 模型「慢」的提示（T062）：预取没在限定时间内回来，但那次请求可能仍在跑，
+/// 引擎随后会用同步通道再试一次。这**不是**降级，说成降级会把人引去查错东西。
+fn llm_slow_notice(
+  endpoint : String,
+  source : String,
+  model : String,
+  waited_sec : Int32,
+) -> String {
+  "本地模型没有在 " +
+  waited_sec.to_string() +
+  " 秒内返回，本条任务改走同步通道继续等（不是降级）。\n" +
+  "  端点：" +
+  endpoint +
+  "（" +
+  source +
+  "）\n" +
+  "  首次加载慢是正常的：本机实测 qwen3:0.6b（100% GPU）冷启动 13.9s，" +
+  "qwen3:8b（6.0GB，显存装不下，31%/69% CPU/GPU）冷启动 187s。\n" +
+  "  想让每条任务都快点：换个小模型（如 qwen3:0.6b），或先跑一次 " +
+  "ollama run " +
+  model +
+  " 把模型预热到显存里。"
 }
 
 ///|

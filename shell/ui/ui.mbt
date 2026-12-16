@@ -58,6 +58,9 @@ pub(all) enum UiMsg {
   /// 在回调里丢掉就等于把「为什么降级」永久丢掉——用户在页面上只能看到
   /// 「已自动降级：规则降级适配器」，却永远不知道为什么。
   LlmDowngrade(String)
+  /// LLM 只是慢，不是坏（T062）：预取超时后引擎还会走同步通道再试一次，
+  /// 把这种「等不及」报成「降级」，会让人去查网络和 CORS，而原因只是模型没加载完。
+  LlmSlow(String)
   /// 后台心跳（定时器到点）：本包不做事，由装配层借这个信号去扫注册表。
   /// 放在消息里而不是让 UI 自己持有引擎，是为了守住「本包不持有引擎」的边界。
   HeartbeatTick
@@ -183,6 +186,15 @@ pub fn UiModel::apply(self : UiModel, msg : UiMsg) -> (UiModel, Array[String]) {
         {
           ..self,
           lines: self.lines + [{ role: @types.MsgRole::Alert, text, }],
+        },
+        [],
+      )
+    // 「慢」也留痕，但用普通角色（T062）：它不是错误，不该和告警混在一个颜色里。
+    LlmSlow(text) =>
+      (
+        {
+          ..self,
+          lines: self.lines + [{ role: @types.MsgRole::System, text, }],
         },
         [],
       )

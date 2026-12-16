@@ -206,6 +206,7 @@ pub extern "js" fn fetch_post_json_async(
   #|   let settled = false;
   #|   let guard = null;
   #|   let timer = null;
+  #|   let timedOut = false;
   #|   const finish = (fn, arg) => {
   #|     if (settled) { return; }
   #|     settled = true;
@@ -216,7 +217,7 @@ pub extern "js" fn fetch_post_json_async(
   #|   try {
   #|     const headers = JSON.parse(headersJson);
   #|     const ctrl = new AbortController();
-  #|     timer = setTimeout(() => { try { ctrl.abort(); } catch (e) {} }, timeoutMs);
+  #|     timer = setTimeout(() => { timedOut = true; try { ctrl.abort(); } catch (e) {} }, timeoutMs);
   #|     guard = setTimeout(() => finish(onErr, "预取超时：请求未在限定时间内结束"), timeoutMs + 2000);
   #|     fetch(url, { method: "POST", headers, body, signal: ctrl.signal })
   #|       .then(r => r.text().then(t => {
@@ -226,7 +227,9 @@ pub extern "js" fn fetch_post_json_async(
   #|           finish(onOk, t);
   #|         } else { finish(onErr, "HTTP " + r.status + " " + t); }
   #|       }))
-  #|       .catch(e => finish(onErr, String(e)));
+  #|       .catch(e => finish(onErr, timedOut
+  #|         ? "预取超时：请求未在限定时间内结束"
+  #|         : String(e)));
   #|   } catch (e) {
   #|     finish(onErr, String(e));
   #|   }

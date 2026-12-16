@@ -237,12 +237,17 @@ try {
     $llmHit = [regex]::Match($lastDelta, 'LLM 解析：([^）\r\n]+）)')
     if ($llmHit.Success) {
       Write-Host "      LLM 已参与：$($llmHit.Groups[1].Value.Trim())"
-      if ($lastDelta -match 'LLM 请求失败|已自动降级') {
-        Write-Host '      同轮混合：另有请求失败后降级（冷启动/超时），但至少有一次真实模型解析'
+      # 判「真降级」只能认降级文案的专属句（T062）：慢提示里写着「不是降级」，
+      # 用「降级」两个字当关键词会把「慢」和「坏」一起算进去，又是一句盖两件事。
+      if ($lastDelta -match '本条任务按规则解析') {
+        Write-Host '      同轮混合：另有请求真失败后按规则解析，但至少有一次真实模型解析'
       }
     }
-    elseif ($lastDelta -match 'LLM 请求失败|已自动降级|规则降级适配器') {
-      Write-Host '      LLM 未参与：请求失败后降级（原因见上面告警）'
+    elseif ($lastDelta -match '本条任务按规则解析') {
+      Write-Host '      LLM 未参与：请求失败后按规则解析（原因见上面告警）'
+    }
+    elseif ($lastDelta -match '不是降级') {
+      Write-Host '      LLM 未参与本轮：模型只在「慢」这一档（超时后转同步通道也没等到结果）'
     }
     else {
       Write-Host '      LLM 未参与：本轮没有解析来源标记，走的是规则模式'
