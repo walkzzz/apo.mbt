@@ -1069,6 +1069,51 @@ ok --target js --release（257 条）/ native --release（245 条） …</code><
     <p><strong>边界</strong>：① G13 证明的是<strong>契约写在代码里</strong>，不证明窗口开得起来、页面真的加载、IndexedDB 真的能恢复；后者归本机 G4、G10 与 <code>scripts/proton/desktop_smoke.ps1</code>。<strong>一条 grep 换不来一次真实启动，这里不假装能换。</strong>② <code>desktop/app</code> 仍然 0 条测试用例——这一轮补的是「契约门禁」，不是「用例」，两者的覆盖率记法完全不同，不要混为一谈。③ 若哪天这四条里有决策被合理地改掉，要先改脚本头的理由再改代码，否则红的是门禁而不是实现。</p>
   </div>
 </section>
+
+<section>
+  <h2><span class="n">41</span>第三十九轮：<code>queued</code> 不是红</h2>
+
+  <p>这一轮没有改一行业务代码，改的是<strong>看远端状态的那个工具</strong>。</p>
+
+  <p>推完 T054 后按惯例跑 <code>ci_status.sh</code>，它给出：</p>
+  <pre><code>stable_check.yml  #39  queued  Queued  356c850
+✗ stable_check.yml #39（356c850）：门禁判定失败
+判定：1 个 workflow 最近一次是门禁失败（退出码 1）</code></pre>
+
+  <p><strong><code>Queued</code> 不是 <code>failure</code>。</strong>那个 run 刚推上去，还没被 runner 接手，<code>conclusion</code> 键根本不存在。旧逻辑只有一条判断——<code>latest["concl"] != "success"</code>——于是「没有结论」被当成了「结论是红」。</p>
+
+  <p>这与前几轮是同一族错误：T031 把「读不到」判成红（改成退出码 2），这里把「还没跑」判成红。三次的形状完全一样：<strong>把「没有信息」当成「信息」。</strong></p>
+
+  <h3>修法</h3>
+  <table>
+    <tr><th>状态</th><th>归到哪</th><th>退出码</th></tr>
+    <tr><td><code>queued</code> / <code>in_progress</code> / <code>waiting</code> / <code>pending</code> / <code>requested</code></td><td>「尚未跑完」，单独一节打印并进 <code>unknown</code></td><td>2（证据不足）</td></tr>
+    <tr><td>其它非 success，有 step 级失败</td><td>门禁红</td><td>1</td></tr>
+    <tr><td>其它非 success，无 step 级失败但命中平台文案</td><td>平台侧</td><td>3</td></tr>
+  </table>
+
+  <p>修完的原文：</p>
+  <pre><code>▶ 尚未跑完（不是红：没有结论就不判）
+  … stable_check.yml #39（356c850）：queued，等它跑完再看
+? stable_check.yml 最近一次 #39（356c850）不是 success，且尚未跑完（queued），没有结论可判
+判定：1 个 workflow 的证据不足，不能判红也不能判绿（退出码 2）</code></pre>
+
+  <h3>过程中自己踩了两个坑</h3>
+  <table>
+    <tr><th>坑</th><th>症状</th></tr>
+    <tr><td><code>unknown</code> / <code>pending</code> 在主循环之后才初始化</td><td>循环里 append 时 <code>NameError</code>——脚本自己崩了，退出码反而是 1</td></tr>
+    <tr><td>修完第一处后，赋值语句留在循环后且重复两遍</td><td>列表被重置，循环里收集的 <code>pending</code> 全丢，判定又回到「没有未跑完的」</td></tr>
+  </table>
+  <p><strong><code>bash -n</code> 通过、逻辑却不成立——语法检查证明不了行为。</strong></p>
+
+  <div class="callout ok">
+    <p><strong>证明修好的方式</strong>：不是读代码，而是拿当时真实的 <code>queued</code> 状态复跑——它从「<code>✗ 门禁判定失败 / rc=1</code>」变成了「<code>… 尚未跑完 / rc=2</code>」。同一份远端状态，两种读法，差别就是这一轮的全部内容。</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 这次修的只是<strong>读法</strong>，<code>#39</code> 本身的结论我并不知道——它在写作时仍在排队（macOS arm64 容量，<code>Due to capacity constraints</code> 那句警告又出现了），「不知道」就要说不知道；② 退出码 2 现在有两个来源（读不到 / 未跑完），两者在输出里分节打印以示区别，但<strong>调用方若只看退出码无法区分</strong>——这是刻意的：凡「没有结论」都不该被当成红或绿；③ <code>pages-deploy.yml</code> 的 <code>#39</code> 是 <code>success 34s</code>，<code>Deploy</code> 不再红——那是仓库 Settings → Pages 被改成「GitHub Actions」的结果，不是这一轮改的。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

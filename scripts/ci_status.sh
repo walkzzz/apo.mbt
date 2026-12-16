@@ -10,7 +10,9 @@
 # 四种退出码，刻意分开（T051：把「平台没给机器」和「门禁判红」分开）：
 #   0  全部 workflow 最近一次都是 success
 #   1  有 workflow 的红是**门禁判定**（至少一个 job 有 step 级失败）
-#   2  读不到（网络、仓库私有、页面结构变了）——「读不到」不是「绿」，也不是「红」
+#   2  读不到（网络、仓库私有、页面结构变了）——「读不到」不是「绿」，也不是「红」；
+#       **「还在跑」也走这一档**（queued / in_progress / waiting / pending）：
+#       没有结论就是没有结论，不能因为「不是 success」就判红（T055，#39 踩到过）
 #   3  有 workflow 不是 success，但它的红**全部归因平台侧**：
 #      `Internal server error` / `job was not acquired by Runner` /
 #      `Due to capacity constraints`。这些出现在 job 层，不经任何 `run:` 步骤，
@@ -159,6 +161,10 @@ def infra_notes(job_html):
 
 print(f"▶ 远端 CI 状态（{repo}）")
 print("")
+
+# 分类容器必须在主循环之前建好：循环里就要往里 append（「未跑完」与「读不到」
+# 都发生在读到 run 的那一刻，不是事后归纳出来的）。
+real_bad, infra_bad, unknown, pending = [], [], [], []
 bad, unreadable, seen = [], [], []
 for wf in wfs:
     try:
@@ -182,9 +188,21 @@ for wf in wfs:
         seen.append((wf, r))
     latest = rs[0]
     if latest["concl"] != "success":
-        bad.append((wf, latest))
+        # 「还在跑」与「红」必须分开（T055）。#39 的 stable_check 处于 queued，
+        # 旧逻辑只看 `concl != "success"`，于是把一个刚推上去、还没被 runner 接手的
+        # run 判成了「门禁失败」，退出码 1。这与「读不到判成红」是同一族错误：
+        # 把「没有结论」当成了结论。没有结论的走 unknown（退出码 2）。
+        if latest["st"] in ("queued", "in_progress", "waiting", "pending", "requested"):
+            unknown.append((wf, latest, f"尚未跑完（{latest['st']}），没有结论可判"))
+            pending.append((wf, latest))
+        else:
+            bad.append((wf, latest))
 
-real_bad, infra_bad, unknown = [], [], []
+if pending:
+    print("")
+    print("▶ 尚未跑完（不是红：没有结论就不判）")
+    for wf, r in pending:
+        print(f"  … {wf} #{r['n']}（{r['sha']}）：{r['st']}，等它跑完再看")
 if bad:
     print("")
     print("▶ 失败归因（读 job 页的 step 与公开 annotation；日志正文需要登录）")
