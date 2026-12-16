@@ -7,10 +7,14 @@
 # 公共仓库的 Actions 页面是公开可读的（页面内嵌 react-app.embeddedData 的 JSON），
 # 所以这件事不需要任何凭据——只需要有人真的去看。本脚本把「去看」变成一条命令。
 #
-# 三种退出码，刻意分开：
+# 四种退出码，刻意分开（T051：把「平台没给机器」和「门禁判红」分开）：
 #   0  全部 workflow 最近一次都是 success
-#   1  有 workflow 最近一次不是 success（红 / 进行中 / 已取消）
+#   1  有 workflow 的红是**门禁判定**（至少一个 job 有 step 级失败）
 #   2  读不到（网络、仓库私有、页面结构变了）——「读不到」不是「绿」，也不是「红」
+#   3  有 workflow 不是 success，但它的红**全部归因平台侧**：
+#      `Internal server error` / `job was not acquired by Runner` /
+#      `Due to capacity constraints`。这些出现在 job 层，不经任何 `run:` 步骤，
+#      改代码无用——把它读成红会让人去改本来没坏的代码，读成绿门禁就失去意义。
 set -euo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
@@ -32,6 +36,8 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --steps)
+      # T051 之后失败归因默认就做（不打开它也判不出红与平台侧的区别），
+      # 这个开关保留只为兼容既有调用方。
       STEPS=1
       shift
       ;;
@@ -117,6 +123,9 @@ def failed_steps(run_id):
     # 步骤级证据同样是公开的：run 页给出 job id，job 页里每个 <check-step> 带
     # data-name / data-number / data-conclusion。日志正文需要登录（本轮试过 404），
     # 但「红在哪一步」这件事不需要——差别很大，别因为拿不到日志就放弃定位。
+    #
+    # 返回值每项多加一个 infra 列表：job 层的 <job-annotations> 里若出现平台侧文案，
+    # 说明这个 job 根本没拿到机器（或被服务端错误结束），不是断言失败。
     out = []
     html = fetch(f"https://github.com/{repo}/actions/runs/{run_id}")
     job_ids = []
@@ -130,9 +139,23 @@ def failed_steps(run_id):
         steps = re.findall(
             r'data-name="([^"]+)"[^>]*data-number="(\d+)"[^>]*data-conclusion="([^"]*)"', jh)
         fails = [(n, s, c) for (s, n, c) in [(m[0], m[1], m[2]) for m in steps] if c not in ("success", "skipped", "")]
-        if fails:
-            out.append((label, fails, len(steps)))
+        out.append((label, fails, len(steps), infra_notes(jh)))
     return out
+
+INFRA_PATTERNS = [
+    ("internal-server-error", "Internal server error"),
+    ("runner-not-acquired", "was not acquired by Runner"),
+    ("capacity", "Due to capacity constraints"),
+]
+
+def infra_notes(job_html):
+    """job 页的公开 annotation 里，属于平台侧的文案。"""
+    m = re.search(r"<job-annotations.*?</job-annotations>", job_html, re.S)
+    if not m:
+        return []
+    txt = re.sub(r"<[^>]+>", " ", m.group(0))
+    txt = re.sub(r"\s+", " ", txt).lower()
+    return [name for name, pat in INFRA_PATTERNS if pat.lower() in txt]
 
 print(f"▶ 远端 CI 状态（{repo}）")
 print("")
@@ -140,9 +163,13 @@ bad, unreadable, seen = [], [], []
 for wf in wfs:
     try:
         rs = runs(wf)
-    except (urllib.error.URLError, urllib.error.HTTPError, RuntimeError, ValueError) as e:
-        unreadable.append((wf, str(e)))
-        print(f"  ? {wf}: 读不到（{e}）")
+    except Exception as e:  # noqa: BLE001
+        # 刻意兜住所有异常：本脚本的设计是「读不到 → 退出码 2」，
+        # 而网络层会以 ConnectionResetError / ssl.SSLError / TimeoutError 等
+        # 五花八门的形态出现（实测被 RST 时就是 ConnectionResetError）。
+        # 少列一种类型，就会让「读不到」变成一段 traceback，等于把设计丢了。
+        unreadable.append((wf, f"{type(e).__name__}: {e}"))
+        print(f"  ? {wf}: 读不到（{type(e).__name__}）")
         continue
     if not rs:
         unreadable.append((wf, "没有运行记录"))
@@ -157,24 +184,39 @@ for wf in wfs:
     if latest["concl"] != "success":
         bad.append((wf, latest))
 
-if want_steps and bad:
+real_bad, infra_bad, unknown = [], [], []
+if bad:
     print("")
-    print("▶ 失败步骤（最新一次运行，公开页面可读；日志正文需要登录）")
+    print("▶ 失败归因（读 job 页的 step 与公开 annotation；日志正文需要登录）")
     for wf, r in bad:
         try:
             detail = failed_steps(r["id"])
-        except (urllib.error.URLError, urllib.error.HTTPError) as e:
-            print(f"  ? {wf}: 步骤读不到（{e}）")
+        except Exception as e:  # noqa: BLE001
+            # 归因读不到 ≠ 门禁红：网络抖动一次就把「不可读」判成红，是最容易犯的错。
+            # 它进 unknown，最后统一按「证据不足」处理（退出码 2）。
+            unknown.append((wf, r, f"job 页读不到：{type(e).__name__}"))
+            print(f"  ? {wf}: job 页读不到（{type(e).__name__}），证据不足")
             continue
-        if not detail:
-            print(f"  ? {wf}: 没找到失败步骤（可能仍在进行中）")
-            continue
-        for label, fails, total in detail:
-            print(f"  {wf} · {label}")
-            for step, num, concl in fails:
-                print(f"    ✗ step {num}: {step}（{concl}）")
+        any_step_fail = any(d[1] for d in detail)
+        notes = [(d[0], d[3]) for d in detail if d[3]]
+        if (not any_step_fail) and notes:
+            infra_bad.append((wf, r, notes))
+        else:
+            real_bad.append((wf, r, detail, ""))
+    for wf, r, notes in infra_bad:
+        print(f"  ⚠ {wf} #{r['n']}（{r['sha']}）：平台侧，不是门禁判定")
+        for label, ns in notes:
+            print(f"      {label}：" + "、".join(ns))
+    for wf, r, detail, why in real_bad:
+        print(f"  ✗ {wf} #{r['n']}（{r['sha']}）：门禁判定失败" + (f"（{why}）" if why else ""))
+        for label, fails, total, ns in (detail or []):
+            if fails:
+                for step, num, concl in fails:
+                    print(f"      {label} · step {num}: {step}（{concl}）")
+            elif ns:
+                # 有平台注解又有别的失败：以 step 失败为准，但把注解一并列出，便于人判断
+                print(f"      {label}：另含平台注解 " + "、".join(ns))
 
-print("")
 if expect:
     hit = [r for _, r in seen if r["sha"].startswith(expect[:7])]
     if hit:
@@ -188,10 +230,21 @@ if unreadable:
         print(f"✗ {wf} 读不到：{why}——「读不到」既不是绿也不是红")
     print("判定：证据不足（退出码 2）")
     sys.exit(2)
-if bad:
-    for wf, r in bad:
+if real_bad:
+    for wf, r, _, _ in real_bad:
         print(f"✗ {wf} 最近一次 #{r['n']}（{r['sha']}）结论 {r['concl'] or r['st']}")
-    print(f"判定：{len(bad)} 个 workflow 最近一次不是 success（退出码 1）")
+    print(f"判定：{len(real_bad)} 个 workflow 最近一次是门禁失败（退出码 1）")
     sys.exit(1)
+if unknown:
+    for wf, r, why in unknown:
+        print(f"? {wf} 最近一次 #{r['n']}（{r['sha']}）不是 success，且{why}")
+    print(f"判定：{len(unknown)} 个 workflow 的证据不足，不能判红也不能判绿（退出码 2）")
+    sys.exit(2)
+if infra_bad:
+    for wf, r, _ in infra_bad:
+        print(f"⚠ {wf} 最近一次 #{r['n']}（{r['sha']}）不是 success，但红在平台侧")
+    print(f"判定：{len(infra_bad)} 个 workflow 的红全部归因平台（runner 未分配 / 服务端错误），"
+          "不构成门禁结论（退出码 3）")
+    sys.exit(3)
 print(f"判定：{len(wfs)} 个 workflow 最近一次均为 success（退出码 0）")
 PY
