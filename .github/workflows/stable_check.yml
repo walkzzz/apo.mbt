@@ -59,14 +59,14 @@ jobs:
       # 「哪一段消失」由 GitHub 的 step 状态直接回答，不依赖日志正文（未登录 404）。
       # 另两平台保持一次跑完——它们从未出现这个现象，拆了只会多两个 step。
       - name: moon test (js)
-        if: runner.os == 'Darwin'
+        if: runner.os == 'macOS'
         shell: bash
         env:
           CI_LOG: ci-test-js.log
         run: bash scripts/ci_step_wrapper.sh --targets js --no-check
 
       - name: moon test (wasm / wasm-gc)
-        if: runner.os == 'Darwin'
+        if: runner.os == 'macOS'
         shell: bash
         env:
           CI_LOG: ci-test-wasm.log
@@ -77,7 +77,7 @@ jobs:
       # `trace 末尾` 那一组是 #24 里唯一没被拿来用的证据——trace 停在 `+ failed=0`
       # 说明下一条语句还没开始，把最后几条 `+` 行打出来就能从「某处」缩到「这一条之后」。
       - name: moon test (CI-safe targets)
-        if: runner.os != 'Darwin'
+        if: runner.os != 'macOS'
         shell: bash
         run: bash scripts/ci_step_wrapper.sh
 
