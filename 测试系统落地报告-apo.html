@@ -846,6 +846,16 @@
     </table>
     <div class="callout ok"><b>同一份证据，过去只能说「2 个红」，现在能说清 1 个是平台的、1 个是我们的。</b>「我们那个」就是 <code>Deploy</code> 缺仓库设置——这句话现在有工具背书，不再靠人记。顺带修掉两个同源毛病：① <code>except</code> 原本只列 <code>URLError</code>/<code>HTTPError</code>，实测被 RST 时抛的是 <code>ConnectionResetError</code>，于是打 traceback，把「读不到 → 退出码 2」的设计丢了，现在兜住所有异常；② 「归因读不到」原本被算成门禁红，等于<b>把不可读判成红</b>，现在单列 <code>unknown</code> 走退出码 2。</div>
     <div class="callout"><b>欠着的一条：</b>#18、#20、#21 连续三次，<code>stable_check</code> 的 6 个 job 全是 <code>internal-server-error</code>，macOS 一次也没拿到机器。所以「去掉 <code>set -e</code> 之后 macOS 是否变绿」仍<b>没有证据</b>——D51 的修复写进了代码，但还没被任何一次真实的绿证明过。这条不许在总结里说成「已修复」。</div>
+    <h3>机器给到之后：第一个死法修好了，换成了第二个</h3>
+    <p>#23 是第一次「真跑起来、且 step 级失败」的样本：<code>stable_check #23 · job 153065969252 · step moon test (CI-safe targets): 9</code>，日志 174 行。它同时带来两个结论——一个是好消息，一个是新问题。</p>
+    <p><b>好消息</b>：174 行日志说明 D51 的修复起效了。脚本不再在 <code>set -e</code> 处静默退出，而是走到了 <code>run_tests</code> 内部、解析出 257 条用例。这次失败是<b>另一个原因</b>。</p>
+    <table>
+      <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
+      <tr><td><b>D52</b></td><td>脚本调了 <code>fail()</code>，远端只见 workflow 自己那行 rc 诊断，失败正文完全消失</td><td><code>annotate_error</code> 的 <code>${msg:0:3000}</code> 是<b>字节切片</b>。moon 输出含中文，bash 3.2 按字节切在多字节字符中间 → 非法 UTF-8 → <b>GitHub 静默丢弃整条 annotation</b>。bash 5 上输出短于 3000 字节，所以 Linux/Windows 从没暴露</td><td>去掉 bash 层截断（长度交给 GitHub）；取样改为「失败的用例行（前 6）+ 末 8 行」，否则只剩尾巴时会被正常输出淹掉</td></tr>
+      <tr><td><b>D53</b></td><td>#24 的 trace 停在 <code>+ failed=0</code>——257 条刚全过、下一条 <code>if</code> 的 trace 都还没出现，进程就没了</td><td>不是判定逻辑退出（那会走 <code>fail()</code> 打注解），不是超时（job 1m42s）。更像<b>进程被杀</b></td><td>每段测试完成打一条 <code>::notice::ok …（N 条）</code>，让「最后完成的是哪一段」变成公开可读的事实</td></tr>
+    </table>
+    <div class="callout"><b>D52 与 D49 是同源的两个变体：</b>一次是「上报通道自己出错」，一次是「上报通道把消息弄成非法编码」，两次都表现为<b>脚本明明报了错、远端什么都没看见</b>。所以有了一条不太好听但很实用的纪律：<b>取证链路本身必须被取证</b>——它的失败会伪装成「没有问题」。</div>
+    <div class="callout"><b>本轮没答完的问题：</b>#25（带 <code>::notice::</code> 的那次）在收尾时读不到——本机到 github.com 的连接持续被 RST/超时，<code>ci_status.sh</code> 与 <code>probe_ann.py</code> 都只能报「证据不足」。所以「最后完成的是哪一段」还没有答案，D53 是不是内存导致也没有直接证据，只有「trace 突然停止」这一条间接线索。这三件事都留给下一次能连通、也能拿到机器的 run。</div>
   </section>
   </section>
 </section>
