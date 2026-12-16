@@ -1816,6 +1816,90 @@ bash scripts/check_desktop_runtime.sh --deep
 
 ---
 
+### 2026-12-16（第四十五轮）— T061：白名单确实是那堵墙，但墙后面还有一道门
+
+**状态向量**：门禁 G1–G14 全绿（**G14 首次打出「LLM 真参与」**，G10 16/16）；测试 245/245（native/wasm/wasm-gc）、257/257（js）；覆盖率 93.1%。
+
+上一轮的边界①写着：「放行起源是 Ollama 侧的环境配置，**应用侧改不了**」。那是**断言**，我没验过。这一轮先把它变成证据，再把它推翻。
+
+**第一步：把「墙在哪、只有一处」做成硬证据**（新建 `scripts/proton/llm_origin_check.ps1`，三态 allowed/blocked/unreachable，退出码 0/3/4；`-Verify` 自起临时实例做对照，不动用户的 Ollama）：
+
+```
+① 主实例 11434 + Origin: https://proton.localhost  → OPTIONS 403，无任何 ACAO
+② 临时实例 11435（OLLAMA_ORIGINS 放行）           → OPTIONS 204 + ACAO=https://proton.localhost
+③ 页面内 fetch 11434 → TypeError: Failed to fetch；fetch 11435 → status=200（27ms）
+④ 页面内真 POST 11435（qwen3:0.6b）→ status=200，22588ms，content="通路畅通."
+```
+
+对照成立：同一台机器、同一个起源、同一个请求，只差 `OLLAMA_ORIGINS`。接进 G14 深验段后，常态 rc=3、`-Verify` 零残留收场、`--deep` 通过。
+
+**第二步：把它拆了——然后门禁开始撒谎。**
+
+放行之后 `--deep` 跑出的是：
+
+```
+✓ LLM 通路：起源白名单已放行（桌面壳能用上模型）
+✓ 编排闭环：桌面端完成一次任务编排
+- LLM 未参与本轮（规则模式编排；降级原因见 _build/desktop_deep.log）
+```
+
+而同一份 `_build/desktop_deep.log` 里躺着：
+
+```
+[告警]LLM 请求失败，本条任务按规则解析。
+[主编排]任务已受理：撰写技术方案（任务 task-23，拓扑 |>，参与 doc-agent,model-agent）（LLM 解析：本地 Ollama（qwen3:8b））
+[主编排]任务完成：task-23 聚合交付（|>）：
+```
+
+**qwen3:8b 真的解析了这次任务**（拓扑 `|>`、参与方都来自模型），只是同一轮里另有一条请求失败降级。而门禁把这件事说成「LLM 未参与」。
+
+| 编号 | 现象 | 根因 | 修法 |
+|---|---|---|---|
+| D62 | `desktop_smoke.ps1` 判出「本轮 LLM 未参与」，而日志里明写「LLM 解析：本地 Ollama（qwen3:8b）」 | 判据是「只要出现降级告警 → 就是没参与」，把**混合事实**（一条失败 + 一条成功）压成一句结论。与 D58/D59 同族：用一句笼统的话盖住同时成立的两种事 | 改三态，**先认成功证据**：抓到 `LLM 解析：` 就报「已参与」并打印解析来源；有失败只作附注（「同轮混合」）；两者都无才报「规则模式」 |
+| D63 | 修完 D62，`check_desktop_runtime.sh` 与 `quality_gate.sh` 仍各自 grep 自己的关键词，三处判据各说各话 | 判据被复制了三份（ps1 / G14 sh / quality_gate sh），改一处不改其余，就会「smoke 说参与、门禁说未参与」 | 判据只留在 `desktop_smoke.ps1`；sh 与 quality_gate 只**搬运**它的结论词（`LLM 已参与` / `LLM 未参与`），不再自己判 |
+| D64 | 用户级 `setx OLLAMA_ORIGINS` 成功后，从托盘重新拉起 Ollama，**依旧是 blocked** | `setx` 写的是注册表里的用户变量，对**已登录会话无效**——explorer 的环境是登录那一刻的快照，它拉起的 Ollama 读不到新值 | 这解释了「为什么文档里写的修法不管用」。新增 `-Fix`：停掉 ollama/app，**启动时用显式环境**把变量交给进程，再复检 |
+| D65 | `-Fix` 结论都打完了，终端 3 分钟不返回，看着像修复卡死 | `Start-Process` 起的 serve 继承调用方的 stdout/stderr 句柄，而 serve 永不退出 → 调用方等不到 EOF。改用 `cmd /c start /b` **一样挂**（它仍挂同一个控制台） | 走 WMI `Win32_Process::Create` 创建进程，没有父控制台可继承，`-Fix` 从 >180s 降到 **14s** 返回 |
+
+**修后的取证**（都跑在新产物上）：
+
+```
+bash scripts/check_desktop_runtime.sh --selftest
+  ✓ 负向①：产物缺失被识别为 expected-absent
+  ✓ 负向②：CDP 连不上时探针返回非零
+  ✓ 负向③：源码比产物新时被判为陈旧（_build/stale_probe/src_new.mbt）
+  ✓ 负向③对照：产物更新时不误判
+  ✓ 负向④：端点连不上被判 unreachable（exit 4），没有当成「不放行」
+  ✓ 负向④对照：结论行写的是 unreachable 而不是 blocked
+
+pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1 -Fix      # rc=0，14s
+  - 已停 ollama（pid=35316）
+  ✓ 已就绪（端口 11434），复检：当前端点：allowed（OPTIONS 204，ACAO=https://proton.localhost）
+
+bash scripts/check_desktop_runtime.sh --deep                        # rc=0
+  ✓ LLM 通路：起源白名单已放行（桌面壳能用上模型）
+  ✓ 编排闭环：桌面端完成一次任务编排
+  ✓ LLM 参与本轮解析：本地 Ollama（qwen3:8b）
+  EVIDENCE: cond=verified+deep
+
+bash scripts/quality_gate.sh                                        # rc=0
+  ✓ 通过 16 / 16                                   （G10）
+  ✓ 桌面壳真实启动 + 一次编排（LLM 真参与：本地 Ollama（qwen3:8b））  （G14）
+  全部质量门禁通过（TESTING.md §3）
+```
+
+**这一轮的意义**：T028（proton 桌面产物）里挂了三十多轮的「LLM 参与编排」从未被验过，现在有了一条会自己复现的门禁——不是人工点一次截图，而是每次跑 G14 都真提交一次任务、真看模型有没有解析。
+
+**诚实边界**：
+
+① **这不是「LLM 全面可用」**。它证明的是「通路打开时，桌面壳会把任务交给本地模型并采用其解析结果」。模型答得好不好、超时怎么定、冷启动那条失败请求要不要重试，都还没做——本轮只是把「到底通不通」这件事从猜测变成读数。
+② **同一轮里「参与」与「降级」可以并存**。现在门禁报的是「参与了，但有一条失败」，不是「这一次全对」。要把「哪一条失败、为什么」也变成门禁读数，得先让 `LlmChain` 把每次失败的请求单独计数——那是引擎侧改动，本轮没做。
+③ **`-Fix` 会重启 Ollama**（停掉 `ollama` 与 `ollama app`，再以显式环境起 serve），这会中断正在跑的推理。它是有副作用的命令，所以只在显式 `-Fix` 时才动，`-Verify` 永远只碰临时端口。
+④ **`setx` 那条路我没能证成可用**。写进用户级变量后，从托盘重启仍是 blocked（D64）。要在「双击托盘」这条路径上长期生效，得重新登录（或把变量写成系统级，那要管理员）。所以文档里推荐 `-Fix`，而不是 `setx`。
+⑤ 本机改过用户环境变量 `OLLAMA_ORIGINS=https://proton.localhost`（D64 的取证需要）。撤销：`[Environment]::SetEnvironmentVariable('OLLAMA_ORIGINS',$null,'User')`。撤销后 `-Fix` 依然可用——它不依赖这个变量，而是启动时直接传。
+⑥ 191 行起的 `desktop/app` 仍然 0 条单元测试。本轮新增的全是脚本与判据，`moon test` 覆盖不到；取证靠上面四段实跑输出。
+
+---
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

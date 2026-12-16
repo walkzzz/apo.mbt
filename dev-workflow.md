@@ -45,7 +45,7 @@
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
 | G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / **桌面壳模块边界** / native 与 Web 两个入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
 | G13 | `scripts/check_desktop_contract.sh`（G11 之后） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失（SC-007 的 profile）、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对 |
-| G14 | `scripts/check_desktop_runtime.sh`（G13 之后） | 桌面壳真的开不起来：产物在位但 CDP 40s 内不通、只读探针非零退出、或首屏/持久层读不到。**另两条**：产物比源码旧（`cond=stale-artifact`）也判红；默认 `--deep` 会真提交一次任务，`编排闭环` 没出现同样判红。产物不在时如实缺席（`cond=expected-absent`），不算通过 |
+| G14 | `scripts/check_desktop_runtime.sh`（G13 之后） | 桌面壳真的开不起来：产物在位但 CDP 40s 内不通、只读探针非零退出、或首屏/持久层读不到。**另三条**：产物比源码旧（`cond=stale-artifact`）也判红；默认 `--deep` 会真提交一次任务，`编排闭环` 没出现同样判红；deep 前先问 Ollama 放不放行本页起源（`llm_origin_check.ps1`，blocked 时打印修复命令）。产物不在时如实缺席（`cond=expected-absent`），不算通过 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 
@@ -118,6 +118,10 @@ git config core.hooksPath .githooks   # 仓库内已配置
 第 6 条（同一轮踩的）：**后台跑门禁时不要编辑被跑的那个脚本**。bash 是边读边执行，改自己的脚本会让文件偏移错位，实测出现 `line 250: $'…': command not found` 和 G10 之后的乱序输出——那一轮的日志整份作废，只能重跑。改文档没关系，改 `.sh` / `.mbt` 要等门禁跑完。
 
 第 7 条（同一轮踩的）：**「全部质量门禁通过」不等于 G10 满了**。G10 默认不阻断（`UI_GATE_ENFORCE=0`），所以 `! UI 断言失败但不阻断：通过 15 / 16` 会和末尾的「全部通过」同时存在。T060 改了 LLM 提示文案却没改 `US-7` 的断言，就是这么被盖住的。**读日志要读到 G10 那一行**（`Select-String 'G10|通过 1'`），改产品文案时顺手 grep 一遍 `ui_story_check.ps1` 里的正则。
+
+第 8 条（T061 踩的）：**「连不上」不等于「不放行」**。同一个端点，OPTIONS 403（白名单没放行）和连接被拒（服务没起）是两件事，修法完全不同：一个改环境变量，一个启动服务。混成一句「LLM 不可用」，人就会照着错误的指南去改。`llm_origin_check.ps1` 因此分三态（allowed / blocked / unreachable，exit 0/3/4），G14 的 selftest 专门有一条负向守这个区分。
+
+第 9 条（同一轮踩的）：**「一条失败」会把「一条成功」盖掉**。T061 那一轮 qwen3:8b 真的解析了任务（日志里写着 `LLM 解析：本地 Ollama（qwen3:8b）`），但同轮另有一条请求失败降级，门禁就报「LLM 未参与」。**先认成功证据，再报失败**——混合事实要分两句说，不要压成一句结论。这与第 5、6、7 条同族：都是「一句话盖住两件事」。
 
 ## 7. 读远端状态的三条纪律
 

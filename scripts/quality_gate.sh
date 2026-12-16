@@ -285,10 +285,14 @@ DEEP_FLAG="--deep"
 # shellcheck disable=SC2086
 if bash scripts/check_desktop_runtime.sh ${DEEP_FLAG} > _build/gate_desktop_runtime.log 2>&1; then
   if grep -q 'EVIDENCE: cond=verified+deep' _build/gate_desktop_runtime.log; then
-    if grep -q 'LLM 未参与本轮' _build/gate_desktop_runtime.log; then
+    # 三态而非两态：T061 实测「LLM 参与了」和「LLM 未参与」会在同一轮里同时成立
+    # （一条请求失败降级 + 另一条解析成功），所以先认「已参与」，再看「未参与」。
+    if grep -q 'LLM 参与本轮解析' _build/gate_desktop_runtime.log; then
+      pass "桌面壳真实启动 + 一次编排（LLM 真参与：$(grep -m1 'LLM 参与本轮解析' _build/gate_desktop_runtime.log | sed 's/^ *✓ *//; s/^LLM 参与本轮解析：//')）"
+    elif grep -q 'LLM 未参与' _build/gate_desktop_runtime.log; then
       pass "桌面壳真实启动 + 一次规则模式编排（LLM 未参与，原因见 _build/desktop_deep.log）"
     else
-      pass "桌面壳真实启动 + 一次编排（含 LLM 解析）"
+      pass "桌面壳真实启动 + 一次编排（LLM 判定缺席，见 _build/desktop_deep.log）"
     fi
   elif grep -q 'EVIDENCE: cond=verified' _build/gate_desktop_runtime.log; then
     pass "桌面壳真实启动成立（只读探针；深验被 DESKTOP_DEEP=0 关闭）"

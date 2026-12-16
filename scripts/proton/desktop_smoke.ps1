@@ -231,8 +231,21 @@ try {
   # （PowerShell 对 $false 取 .Count 也是 1），那种写法会把超时误判成成功。
   if ($lastDelta -match '任务已受理' -or $lastDelta -match '任务完成') {
     Write-Host '结论：桌面端完成一次任务编排'
-    if ($lastDelta -match 'LLM 请求失败|已自动降级|规则降级适配器') {
-      Write-Host '      注意：本轮 LLM 未参与（详见上面的降级原因），这是一次「规则模式」编排'
+    # 混合事实不能压成一句：同一轮里完全可能「有一条请求失败降级」而「另一条解析成功」。
+    # T061 实测就是这样——先打了降级告警，随后 task-23 的受理行写着「LLM 解析：本地 Ollama（qwen3:8b）」，
+    # 而旧写法只要命中告警就宣布「未参与」，把真参与了说成没参与。先认成功证据，失败只作附注。
+    $llmHit = [regex]::Match($lastDelta, 'LLM 解析：([^）\r\n]+）)')
+    if ($llmHit.Success) {
+      Write-Host "      LLM 已参与：$($llmHit.Groups[1].Value.Trim())"
+      if ($lastDelta -match 'LLM 请求失败|已自动降级') {
+        Write-Host '      同轮混合：另有请求失败后降级（冷启动/超时），但至少有一次真实模型解析'
+      }
+    }
+    elseif ($lastDelta -match 'LLM 请求失败|已自动降级|规则降级适配器') {
+      Write-Host '      LLM 未参与：请求失败后降级（原因见上面告警）'
+    }
+    else {
+      Write-Host '      LLM 未参与：本轮没有解析来源标记，走的是规则模式'
     }
     exit 0
   }

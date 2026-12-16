@@ -187,7 +187,7 @@ bash scripts/check_desktop_contract.sh      # 单跑 G13：桌面壳契约（sin
 bash scripts/check_desktop_contract.sh --selftest  # 自测：造坏样本，断言每条检查都会红
 bash scripts/check_desktop_runtime.sh       # 单跑 G14：起打包产物 → 等 CDP → 只读探针（首屏 / 持久层）→ 杀掉进程树
 bash scripts/check_desktop_runtime.sh --deep       # 深验：再真提交一次任务，让「编排能跑出来」也进证据（会落一条任务）
-bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失要如实缺席、CDP 连不上要报错、产物陈旧要被抓到
+bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失如实缺席、CDP 连不上报错、产物陈旧被抓到、端点连不上≠不放行
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
@@ -221,13 +221,23 @@ pwsh -File scripts\ui_story_check.ps1 -Edge             # 边界路径：超时�
 `enable_llm` 返回真只代表配置可用，一个包都没发出去过。真实原因是 Ollama 的起源白名单不放行桌面壳的页面起源
 `https://proton.localhost`，预检直接 403（对照：`Origin: http://localhost:3000` 是 204 + 全套 CORS 头）。
 所以「探测不可达」是对的，撒谎的是那句「已接入」。现在：启动文案改「已配置；可达性在首次请求时判定」，
-请求失败时把原因、端点、页面起源一起打上屏。**要真的让模型参与**，得在 Ollama 侧放行：
+请求失败时把原因、端点、页面起源一起打上屏。**要真的让模型参与**，得在 Ollama 侧放行。一条命令：
 
 ```
-setx OLLAMA_ORIGINS "https://proton.localhost"    # 然后重启 Ollama
+pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1          # 先看：allowed / blocked / unreachable
+pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1 -Verify  # 对照：自起临时实例证明「墙只有白名单一处」，不动你的 Ollama
+pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1 -Fix     # 修：以显式环境重启 Ollama（会中断在跑的推理）
 ```
 
-应用侧做不到这件事——除非把浏览器安全关掉，那不划算。
+`setx OLLAMA_ORIGINS "https://proton.localhost"` 这条路**不管用**（T061 实测）：它写的是注册表里的用户变量，
+对**已登录会话无效**——explorer 的环境是登录那一刻的快照，从托盘重新拉起的 Ollama 照样读不到，一直是 blocked。
+要么重新登录，要么用 `-Fix` 在启动时直接把变量交给进程。
+
+放行之后 `bash scripts/check_desktop_runtime.sh --deep` 会打出 `✓ LLM 参与本轮解析：本地 Ollama（qwen3:8b）`——
+这是全仓库唯一一处能自动证明「桌面壳真的把任务交给了模型、并且用了模型给的解析」的证据。
+
+应用侧改不了页面起源（`bridge_page_policy_for_entry`：起源由入口形态决定），除非自起 HTTP 服务换掉入口形态，
+或把浏览器安全关掉——两条都不划算。
 
 汇总分三档：`通过 16 / 16`、`通过 14 / 16（跳过 2，失败 0）`、或带 ✘ 的失败。
 **跳过不是通过**：本地模型（`localhost:11434`）没起时，依赖语义解析的 US-7

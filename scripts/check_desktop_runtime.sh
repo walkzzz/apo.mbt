@@ -108,7 +108,28 @@ if [ "$SELFTEST" = "1" ]; then
   else
     skip "自测③：没有 touch，跳过陈旧判定"
   fi
-  echo "自测结束：三条负向都如实报错"
+
+  # 负向四（T061）：起源检查必须把「连不上」和「不放行」分开。
+  # 混成一句「LLM 不可用」是同族错误的第六次；这里用端口 1 逼出 unreachable（exit 4），
+  # 与 blocked（exit 3）区分——两种状态的修法完全不同，判据也不能是同一个。
+  ORIGIN_SCRIPT="scripts/proton/llm_origin_check.ps1"
+  if [ -n "$PWSH" ] && [ -f "$ORIGIN_SCRIPT" ]; then
+    "$PWSH" -NoProfile -File "$ORIGIN_SCRIPT" -Port 1 > _build/llm_origin_selftest.log 2>&1
+    orc=$?
+    if [ "$orc" = "4" ]; then
+      ok "负向④：端点连不上被判 unreachable（exit 4），没有当成「不放行」"
+    else
+      bad "自测④：端口 1 上期望 exit 4（unreachable），实际 ${orc}"
+    fi
+    if grep -q '^ORIGIN_CHECK: cond=unreachable' _build/llm_origin_selftest.log; then
+      ok "负向④对照：结论行写的是 unreachable 而不是 blocked"
+    else
+      bad "自测④对照：结论行不是 unreachable（见 _build/llm_origin_selftest.log）"
+    fi
+  else
+    skip "自测④：没有 pwsh 或缺少 ${ORIGIN_SCRIPT}"
+  fi
+  echo "自测结束：四条负向都如实报错"
   exit "$STATUS"
 fi
 # ---- 常态 ----
@@ -211,6 +232,38 @@ ok "持久层可恢复（SC-007 的桌面路径）"
 if [ "$DEEP" = "1" ]; then
   echo ""
   echo "▶ 深验：提交一次真实任务（desktop_smoke -Task）"
+
+  # 先问清「LLM 到底能不能用」，再跑任务（T061）。
+  # 为什么先说这件事：deep 跑出来的编排在 LLM 不可用时全是规则模式，而「规则模式」
+  # 和「桌面壳坏了」在屏幕上长得几乎一样。上一轮把原因写进了文档，这一轮把它变成读数。
+  # 三态必须分开：allowed 能用；blocked 是起源白名单没放行（环境侧，给了修复命令）；
+  # unreachable 是服务没起（另一件事）——混成一句「LLM 不可用」就又回到老毛病上。
+  LLM_STATE="skip"
+  ORIGIN_SCRIPT="scripts/proton/llm_origin_check.ps1"
+  if [ -f "$ORIGIN_SCRIPT" ] && [ -n "$PWSH" ]; then
+    "$PWSH" -NoProfile -File "$ORIGIN_SCRIPT" > _build/llm_origin.log 2>&1
+    LLM_STATE=$(grep -m1 '^ORIGIN_CHECK: cond=' _build/llm_origin.log | sed 's/^.*cond=//')
+    [ -z "$LLM_STATE" ] && LLM_STATE="unknown"
+    case "$LLM_STATE" in
+      allowed)
+        ok "LLM 通路：起源白名单已放行（桌面壳能用上模型）"
+        ;;
+      blocked)
+        skip "LLM 通路：起源白名单未放行 https://proton.localhost（环境侧，不是桌面壳缺陷）"
+        echo "      修复：setx OLLAMA_ORIGINS \"https://proton.localhost\" 后重启 Ollama"
+        echo "      对照取证：pwsh -NoProfile -File ${ORIGIN_SCRIPT} -Verify（不动你的 Ollama，另起一个放行实例）"
+        ;;
+      unreachable)
+        skip "LLM 通路：端点连不上（服务没起或端口不对，与「不放行」是两件事；见 _build/llm_origin.log）"
+        ;;
+      *)
+        skip "LLM 通路：检查脚本没给出结论（见 _build/llm_origin.log）"
+        ;;
+    esac
+  else
+    skip "LLM 通路：缺 ${ORIGIN_SCRIPT}，本轮不判定"
+  fi
+
   DEEP_OUT="_build/desktop_deep.log"
   TASK_DEEP="${DESKTOP_DEEP_TASK:-撰写技术方案}"
   "$PWSH" -NoProfile -File "$SMOKE" -Port "$PORT" -Task "$TASK_DEEP" \
@@ -219,10 +272,21 @@ if [ "$DEEP" = "1" ]; then
   case "$drc" in
     0)
       ok "编排闭环：$(grep -m1 '结论：' "$DEEP_OUT" | sed 's/^结论：//')"
-      if grep -q '本轮 LLM 未参与' "$DEEP_OUT"; then
-        skip "LLM 未参与本轮（规则模式编排；降级原因见 ${DEEP_OUT}）"
+      # 判据交给 smoke（它才知道成功证据长什么样）；这里只搬运它的三态结论，
+      # 并用「LLM 已参与」这个词区分——旧版在这里另写一套判据，结果和 smoke 各说各话。
+      if grep -q 'LLM 已参与' "$DEEP_OUT"; then
+        ok "LLM 参与本轮解析：$(grep -m1 'LLM 已参与' "$DEEP_OUT" | sed 's/^ *LLM 已参与：//')"
+        grep -q '同轮混合' "$DEEP_OUT" && skip "同轮另有请求失败后降级（冷启动/超时），但不掩盖这次真实解析"
+      elif grep -q 'LLM 未参与' "$DEEP_OUT"; then
+        if [ "$LLM_STATE" = "blocked" ]; then
+          skip "本轮是规则模式编排——原因已定位为起源白名单，不是桌面壳缺陷"
+        elif [ "$LLM_STATE" = "unreachable" ]; then
+          skip "本轮是规则模式编排——端点在点任务时连不上"
+        else
+          skip "LLM 未参与本轮（通路已放行，失败在请求本身；详见 ${DEEP_OUT}）"
+        fi
       else
-        ok "LLM 参与本轮解析"
+        skip "smoke 没有给出 LLM 判定（见 ${DEEP_OUT}）"
       fi
       ;;
     3)

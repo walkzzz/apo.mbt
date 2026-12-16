@@ -123,7 +123,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
 | 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | `ui_gate.yml` 的 `distribution` job（ubuntu，先 `build_web.sh` 再 `DIST_ARTIFACT_EXPECT=absent`） |
 | 桌面壳契约（T054） | G13 `check_desktop_contract.sh` | `stable_check.yml` 的 `desktop shell contract` 步骤（三平台，纯 grep） |
-| 桌面壳真实启动（T059/T060） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；并检查产物是否落后于源码） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
+| 桌面壳真实启动（T059/T060/T061） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；检查产物是否落后于源码；deep 前先问 Ollama 放不放行本页起源） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 
@@ -620,6 +620,26 @@ step 7: Complete job                 -> success
 **边界**：① LLM 仍不通——放行起源是 Ollama 侧环境配置（`OLLAMA_ORIGINS`），应用侧改不了；开 `--disable-web-security` 能通但等于关掉浏览器安全，不做；② deep 会真往持久层落一条任务（`DESKTOP_DEEP=0` 可退回只读探针）；③ 切片依赖 `.apo-line` 这个 class，改类名会静默退化成「本轮没有消息」然后超时——这是新的耦合点，写在这里；④ 本轮没有新单元测试，三处缺陷都在「脚本怎么看页面」与「装配层怎么说人话」，取证靠实跑输出而不是断言。
 
 **D61 的教训单独说一句**：`US-7` 断言改为认三档措辞后，单跑 `--ui-only` 复核回 16/16。**读门禁日志要读到 G10 那一行**（`Select-String 'G10|通过 1'`），末尾的「全部通过」不覆盖它。
+
+
+**6.22 T061：白名单确实是那堵墙，但墙后面还有一道门**
+
+一句话概括：上一条边界写着「应用侧改不了」，我没验过。验完发现那句是对的，但**拆掉这堵墙以后 LLM 依然被判「未参与」**——因为门禁的判据把同时成立的两种事压成了一句。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D62 | `--deep` 报「LLM 未参与本轮」，而同一份日志里写着「LLM 解析：本地 Ollama（qwen3:8b）」 | 判据是「出现降级告警 = 没参与」，把**一条失败 + 一条成功**的混合事实压成一句。与 D58/D59 同族 |
+| D63 | 修完 D62，sh 侧与 `quality_gate.sh` 仍各 grep 自己的词，三处结论会互相矛盾 | 判据被复制成三份，改一处不改其余 |
+| D64 | 用户级 `setx OLLAMA_ORIGINS` 成功后，从托盘重启 Ollama **仍是 blocked** | `setx` 写注册表用户变量，对**已登录会话无效**：explorer 环境是登录时快照，它拉起的 Ollama 读不到 |
+| D65 | `-Fix` 结论打完了，终端 3 分钟不返回，看着像卡死 | `Start-Process` 起的 serve 继承调用方 stdout/stderr 句柄，serve 不退出 → 调用方等不到 EOF。`cmd /c start /b` 同样挂；改用 WMI `Win32_Process::Create` 后 14s 返回 |
+
+**取证（墙只有一处）**：主实例 11434 + `Origin: https://proton.localhost` → OPTIONS **403 无 ACAO**；临时实例 11435（`OLLAMA_ORIGINS` 放行）→ **204 + ACAO**；页面内 `fetch` 11434 → `TypeError: Failed to fetch`，11435 → `status=200`（27ms）；页面内真 POST（qwen3:0.6b）→ `status=200`，22588ms，`content=通路畅通.`。同一台机器、同一请求，只差一个环境变量。
+
+**修法**：① 新建 `scripts/proton/llm_origin_check.ps1`（三态 allowed/blocked/unreachable → 0/3/4；`-Verify` 自起临时实例做对照后零残留；`-Fix` 一条命令修好）；② 接进 G14 深验段，blocked 时打印修复命令；③ `desktop_smoke.ps1` 三态判据，**先认成功证据**（抓到 `LLM 解析：` 就报已参与并打印来源），失败只作附注；④ sh 与 `quality_gate.sh` 只搬运 smoke 的结论词，不再自己判；⑤ G14 selftest 加到四条负向（新增「连不上 ≠ 不放行」）。
+
+**取证**：`--selftest` 四条负向 + 两条对照全过；`-Fix` rc=0、14s、复检 `allowed`；`--deep` → `EVIDENCE: cond=verified+deep`、`✓ LLM 参与本轮解析：本地 Ollama（qwen3:8b）`；全量门禁 rc=0、G10 16/16、`✓ 桌面壳真实启动 + 一次编排（LLM 真参与：本地 Ollama（qwen3:8b））`。
+
+**边界**：① 这不是「LLM 全面可用」——只证明「通路打开时任务会交给模型且采用其解析结果」，模型质量、超时策略、失败请求要不要重试都没做；② 「参与」与「降级」可以同轮并存，门禁报的是「参与了，但有一条失败」，不是「这次全对」；③ `-Fix` 会重启 Ollama（中断在跑的推理），只在显式 `-Fix` 时动，`-Verify` 永远只碰临时端口；④ `setx` 那条路没证成可用，所以文档推荐 `-Fix`；⑤ 改过用户环境变量 `OLLAMA_ORIGINS`，撤销见 quality-log 第四十五轮边界⑤。
 
 
 ## 7. 规范漂移迁移说明
