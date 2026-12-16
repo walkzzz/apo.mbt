@@ -48,10 +48,13 @@ jobs:
 
       # G12：静态检查脚本里的「多字节字符紧邻变量展开」。
       # 这条守的缺陷只在 macOS 的 bash 3.2 上现形（#19 起连续多次「静默消失」的根因），
-      # 但检查本身与平台无关。**三个平台都跑**：代价约 10 秒，换来的是一旦它在某台
-      # runner 上失败，脚本会把自己的 stdout+stderr 一起打出来（含 python traceback），
-      # 不会再是「静默 exit 1」——#30 里它就这样失手过一次，那正是它要防的那种失败。
+      # 但检查本身与平台无关，脚本内容是同一份，所以**在 Linux 上跑一遍就够**。
+      # 为什么不在 macOS 跑（#34 的教训）：那台机器的 `python` 是 Python 2.7，
+      # stdout 是 ASCII，脚本里打印中文会抛 codecs.charmap_encode → 一道防「静默退出」的
+      # 门禁自己静默 exit 1。现在脚本只接受 python3、缺失就明确跳过，但既然三平台都能跑
+      # 只会多花时间，就把这一步固定在有 python3 的那台上。
       - name: multibyte-var guard (bash 3.2 hazard)
+        if: runner.os == 'Linux'
         shell: bash
         run: bash scripts/check_multibyte_var.sh
 

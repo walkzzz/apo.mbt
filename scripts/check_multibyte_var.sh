@@ -24,13 +24,26 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
+# 只接受 python3。**不要回退到 python**：macOS runner 上的 `python` 是 Python 2.7，
+# stdout 编码为 ASCII，脚本里任何一个中文 print 都会抛 `codecs.charmap_encode` 并退出 1；
+# #34 的 macOS job 就是这么红的——一道防「静默退出」的门禁，自己静默退出了。
+# 判断版本而不是只看有没有 `python`，是因为「有 python」和「能用 python 处理 UTF-8」
+# 在 macOS 上是两件不同的事。
+PY=""
 if command -v python3 >/dev/null 2>&1; then
   PY=python3
 elif command -v python >/dev/null 2>&1; then
-  PY=python
-else
-  echo "跳过：没有 python3/python——这条检查要按 UTF-8 判断字节边界，shell 自己做不可靠" >&2
-  echo "::warning::check_multibyte_var 跳过（没有 python）" 
+  if [ "$(python -c 'import sys; sys.stdout.write(str(sys.version_info[0]))' 2>/dev/null)" = "3" ]; then
+    PY=python
+  fi
+fi
+if [ -z "$PY" ]; then
+  echo "跳过：没有 python3（只有 Python 2.x 或都没有）。"
+  echo "  理由：Python 2 的 stdout 是 ASCII，打印中文会抛 codecs.charmap_encode，"
+  echo "  跑起来只会红在「门禁自己」上，不会给出任何有效结论。"
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    printf '::notice::G12 跳过：没有 python3（Python 2 不能用于本检查）\n'
+  fi
   exit 0
 fi
 
