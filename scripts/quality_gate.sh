@@ -268,6 +268,22 @@ bash scripts/check_desktop_contract.sh > _build/gate_desktop_contract.log 2>&1 \
   && pass "$(grep -m1 '^✓ 桌面壳契约成立' _build/gate_desktop_contract.log | sed 's/^✓ //')" \
   || fail "桌面壳契约不成立（见 _build/gate_desktop_contract.log）"
 
+step "G14 桌面壳真实启动（check_desktop_runtime.sh：产物 + CDP 只读探针）"
+# 为什么需要它（T059）：G13 只证明契约写在代码里，G11 只验 desktop_smoke.ps1 在位。
+# 全仓库唯一能证明「窗口真能开、首屏真能读、IndexedDB 真能恢复」的脚本，此前从未被
+# 任何门禁驱动过——它要人先手动启动应用，于是「它还能跑」只是记忆而不是证据。
+# 本段自己起（打包产物 + 调试端口）、自己探（-Probe 只读，不需要 Ollama）、自己收场。
+# 产物不在时如实缺席（EVIDENCE: cond=expected-absent），**不当通过**——CI 上它永远不在。
+if bash scripts/check_desktop_runtime.sh > _build/gate_desktop_runtime.log 2>&1; then
+  if grep -q 'EVIDENCE: cond=verified' _build/gate_desktop_runtime.log; then
+    pass "桌面壳真实启动成立（窗口能开 + 首屏能读 + 持久层可恢复）"
+  else
+    warn "桌面壳真实启动如实缺席（产物不在或没有 pwsh；见 _build/gate_desktop_runtime.log）"
+  fi
+else
+  fail "桌面壳真实启动失败（见 _build/gate_desktop_runtime.log）"
+fi
+
 echo ""
 echo "============================================"
 echo "  全部质量门禁通过（TESTING.md §3）"
