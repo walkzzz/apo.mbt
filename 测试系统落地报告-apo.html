@@ -1211,6 +1211,65 @@ step 7: Complete job                  -&gt; success</code></pre>
     <p><strong>边界</strong>：① 「那 15 分钟花在哪」仍然不知道，能说的只有「step 全绿 + 注解在 job 层 + 时长离群」，三者合起来指向平台，但<strong>没有一条直接测到等待本身</strong>；② 中位数只统计窗口内该 workflow 的 <code>success</code> run，跨 workflow 不通用；③ <code>#23</code> 的具体失败点本轮未重读（那是 T052 已查过的 D55 现场）；④ 本机 G1–G13 全过（G10 为 14/16，跳过 2 项因本地模型不在线）。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">44</span>第四十二轮：<code>ollama list</code> 列得出 9 个模型，门禁却说「本地模型未启动」</h2>
+
+  <p>这一轮不是从代码开始的，是从一条命令的输出开始的。<code>ollama list</code> 能列出 9 个模型、<code>qwen3:8b</code> 也在——而 <code>ollama list</code> <strong>只有在服务在线时才列得出来</strong>。可 G10 的日志已经连续十几轮写着：</p>
+  <pre><code>[环境] 本地模型（localhost:11434）：未启动——依赖语义解析的断言将记为「跳过」
+US-1   多步编排闭环   —   跳过：本地模型未启动，任务只能走规则解析</code></pre>
+
+  <p>一句话里有两件事都可能是错的：<strong>服务可能没起</strong>，或者<strong>我没问到</strong>。先查服务：<code>api/tags</code> OK、<code>模型数=9</code>。那就只剩「我没问到」。</p>
+
+  <p>探测原来是一行 <code>Invoke-WebRequest ... -TimeoutSec 3</code>。<strong>3 秒。</strong>实测这个端点：</p>
+  <table>
+    <tr><th>阈值</th><th>结果</th><th>用时</th></tr>
+    <tr><td>10s × 4 次</td><td>全部 200</td><td>2041 / 2052 / 2041 / 2061 ms</td></tr>
+    <tr><td>2s</td><td>超时</td><td>2028ms</td></tr>
+    <tr><td>1s</td><td>超时</td><td>1005ms</td></tr>
+  </table>
+
+  <p><strong>稳定 2.04–2.06 秒，阈值 3 秒只剩不到一秒余量</strong>；而 G10 还要同时起 python 静态服务与无头 Edge，超支是常事。于是「探测超时」被写成「本地模型未启动」，一写就是十几轮，每一次都在让人去启动一个本来就在跑的服务。</p>
+
+  <div class="callout">
+    <p><strong>这是同一族错误的第四次</strong>：T031 把「读不到」判成红，T055 把「没跑完」判成红，T056 把「看不见」当成不存在，这一次是<strong>把「没问到」说成「它没有」</strong>。四次的形状一模一样——<strong>没有信息被当成了信息</strong>。</p>
+  </div>
+
+  <h3>修法</h3>
+  <table>
+    <tr><th>项</th><th>修前</th><th>修后</th></tr>
+    <tr><td>超时 / 重试</td><td>3s / 无</td><td>10s / 3 次，间隔 500ms</td></tr>
+    <tr><td>状态</td><td>布尔 <code>LlmUp</code></td><td>三态 <code>online</code> / <code>probe_failed</code> / <code>forced_offline</code></td></tr>
+    <tr><td>措辞</td><td>「未启动」</td><td><code>probe_failed</code> 时「探测失败（…）——这是「没问到」，不是「没启动」」</td></tr>
+    <tr><td>跳过理由</td><td>写死「本地模型未启动」</td><td>按状态生成，明写「不能判定为「未启动」」</td></tr>
+    <tr><td>可测性</td><td>只能停 Ollama 去赌</td><td>新增 <code>APO_LLM_PROBE_URL</code>，指到没人听的端口即可复现</td></tr>
+  </table>
+
+  <h3>正向：同一台机器、同一套断言，只改阈值</h3>
+  <pre><code>[环境] 本地模型（localhost:11434）：在线
+US-7   LLM 接入提示         ✔
+US-1   多步编排闭环           ✔
+US-7   LLM 语义解析         ✔
+通过 16 / 16
+跳过预算 2 条，实际 0 条——未超支</code></pre>
+
+  <p><strong>14/16 → 16/16，跳过 2 → 跳过 0。</strong>十几轮里被当成「环境常态」的那两项，其实一直是能跑的。</p>
+
+  <h3>负向：探测失败仍要说真话</h3>
+  <pre><code>[环境] 本地模型（localhost:11434）：探测失败（第 3 次失败：HttpRequestException（4110ms））——这是「没问到」，不是「没启动」；依赖语义解析的断言将记为「跳过」
+US-1   多步编排闭环   —   跳过：本地模型探测失败（…），不能判定为「未启动」，任务只能走规则解析
+通过 14 / 16（跳过 2，失败 0）
+跳过预算 2 条，实际 2 条——未超支</code></pre>
+
+  <p>探测失败<strong>没有被吞成通过</strong>（仍 14/16、仍跳过），也<strong>没有被判成红</strong>（<code>rc=0</code>，未超预算）——它落在该落的地方：如实说「没问到」。</p>
+
+  <div class="callout ok">
+    <p><strong>顺带更正一处历史陈述</strong>：前两轮的「边界」里我写过「G10 为 14/16，跳过 2 项因本地模型不在线，属已知常态」。那句把原因判错了，已就地改为「真因见 T058——探测超时 3s 贴边，不是模型不在线」。<strong>结论（14/16）没变，变的只是它为什么是 14/16。</strong></p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 2041–2061ms 是<strong>这台机器</strong>的读数，别处的 Ollama 可能更快或更慢，10 秒不是普适真理而是五倍余量；② 三次重试与 500ms 间隔同样是经验值，<code>probe_failed</code> 的真因（连接被拒 vs 超时）只体现在异常类型上，没有细分；③ <code>APO_LLM_PROBE_URL</code> 只为取证存在——<strong>它能让探测失败，也能让人把地址指到别处去凑一个 16/16</strong>，这是一条刻意的后门，代价写在这里；④ 本机 G1–G13 全过，G10 为 <strong>16/16</strong>。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

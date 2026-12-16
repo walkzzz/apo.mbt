@@ -439,17 +439,62 @@ if ($Bootstrap) {
 
 # 本地模型是否在线：决定「依赖 LLM 语义解析」的断言是判过还是如实跳过。
 # 不做「服务没起就判红」——那不是产品缺陷，是环境没到位；但也不许当通过（那是假绿）。
+#
+# T058：这里原来是一行 `Invoke-WebRequest ... -TimeoutSec 3`，失败就当「模型未启动」。
+# 实测这台机器上 Ollama 的 /api/tags 稳定在 2.04–2.06 秒（连测四次都是），
+# 3 秒阈值只剩不到 1 秒余量；G10 同时还要起 python 静态服务与无头 Edge，
+# 超支是常事。于是「探测超时」被写成「本地模型未启动」，一写就是十几轮，
+# 而 ollama list 一直能列出 9 个模型、qwen3:8b 也在。
+# 这与 T031/T055/T056 是同一族错误：把「我没问到」当成「它没有」。
+#
+# 现在分三态，且措辞不许含混：在线 / 探测失败（带原因与耗时）/ 强制离线。
 $script:LlmUp = $false
-try { $script:LlmUp = (Invoke-WebRequest 'http://localhost:11434/api/tags' -TimeoutSec 3).StatusCode -eq 200 } catch { $script:LlmUp = $false }
+$script:LlmProbe = 'unknown'
+$llmProbeDetail = ''
+# APO_LLM_PROBE_URL：只为取证存在。默认就是真地址；把它指到一个没人听的端口，
+# 就能在不停 Ollama 的前提下复现「探测失败」这条分支——否则这条分支永远验不到，
+# 而验不到的分支写进文档就等于没写。
+$llmProbeUrl = if ($env:APO_LLM_PROBE_URL) { $env:APO_LLM_PROBE_URL } else { 'http://localhost:11434/api/tags' }
+if (-not ($env:APO_LLM_FORCE_OFFLINE -eq '1')) {
+  # 本地请求给 10 秒：实测 2 秒，留 5 倍余量；重试 2 次，避开 G10 起盘时的瞬时占满。
+  foreach ($attempt in 1..3) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try {
+      if ((Invoke-WebRequest $llmProbeUrl -TimeoutSec 10).StatusCode -eq 200) {
+        $script:LlmUp = $true
+        $script:LlmProbe = 'online'
+        $llmProbeDetail = "第 ${attempt} 次探测成功，用时 $($sw.ElapsedMilliseconds)ms"
+        break
+      }
+    } catch {
+      $llmProbeDetail = "第 ${attempt} 次失败：$($_.Exception.GetType().Name)（$($sw.ElapsedMilliseconds)ms）"
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  if (-not $script:LlmUp) { $script:LlmProbe = 'probe_failed' }
+}
 # APO_LLM_FORCE_OFFLINE=1：把「模型不在线」这件事变成可复现的输入，而不是靠停服务去赌。
 # 存在的理由是取证——跳过预算（-MaxSkip）只有在真的跳过时才能被验证；
 # 代价是它只会让断言更容易被跳过（不会让红的变绿），且跳过本身要过预算。
 if ($env:APO_LLM_FORCE_OFFLINE -eq '1') {
   $script:LlmUp = $false
+  $script:LlmProbe = 'forced_offline'
   Write-Host '[环境] 已按 APO_LLM_FORCE_OFFLINE=1 强制置为离线（取证跳过预算用）'
 }
+# 跳过理由必须说实话：探测失败不等于服务没起。把两者写成一句话，
+# 就会让人去「启动 ollama」——而它本来就在跑。
+$script:LlmSkipWhy = switch ($script:LlmProbe) {
+  'forced_offline' { '本地模型已按 APO_LLM_FORCE_OFFLINE=1 强制置为离线' }
+  'probe_failed' { "本地模型探测失败（$llmProbeDetail），不能判定为「未启动」" }
+  default { '本地模型未启动' }
+}
 if ($Bootstrap -or $All -or $Edge -or $Overlap) {
-  Write-Host ("[环境] 本地模型（localhost:11434）：" + $(if ($script:LlmUp) { '在线' } else { '未启动——依赖语义解析的断言将记为「跳过」' }))
+  $state = switch ($script:LlmProbe) {
+    'online' { '在线' }
+    'forced_offline' { '强制离线' }
+    default { "探测失败（$llmProbeDetail）——这是「没问到」，不是「没启动」" }
+  }
+  Write-Host ("[环境] 本地模型（localhost:11434）：" + $state + $(if ($script:LlmUp) { '' } else { '；依赖语义解析的断言将记为「跳过」' }))
   if ($MaxSkip -ge 0) { Write-Host "[环境] 跳过预算：$MaxSkip 条（超支 exit 4）" }
 }
 # ---- 探索模式：提交一条，看回复 ----
@@ -847,13 +892,13 @@ if ($script:LlmUp) {
 } else {
   # 没有本地模型时，规则模式会把能力标签退化成任务全文 → 必然「能力暂无在线 Agent」。
   # 这不是编排坏了，是语义解析缺席；如实跳过，别拿它当红也别当绿。
-  $results += Skip-Story 'US-1' '多步编排闭环' '本地模型未启动，任务只能走规则解析'
+  $results += Skip-Story 'US-1' '多步编排闭环' ($script:LlmSkipWhy + '，任务只能走规则解析')
 }
 $results += Assert-Story 'US-8' '示例 Agent 参与' @('doc-agent', 'model-agent') $text
 if ($script:LlmUp) {
   $results += Assert-Story 'US-7' 'LLM 语义解析' @('LLM 解析：本地 Ollama') $text
 } else {
-  $results += Skip-Story 'US-7' 'LLM 语义解析' '本地模型未启动'
+  $results += Skip-Story 'US-7' 'LLM 语义解析' $script:LlmSkipWhy
 }
 
 $stamp = [DateTimeOffset]::Now.ToUnixTimeSeconds()
