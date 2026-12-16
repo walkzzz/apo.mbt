@@ -811,7 +811,7 @@
     <p>中途有一个很诱人的误判：trace 里出现一行 <code>+ Total tests: 257, passed: 257, failed: 0.</code>，看着就像「字符串被当命令执行」。本机用 <code>bash -x</code> 复跑同一条命令后确认，那是 <code>out=$(...)</code> <strong>赋值内容的末行</strong>——bash 打印多行赋值时续行本来就没有 <code>+</code> 前缀，被 annotation 单行化之后更看不出来。<strong>先验证再下结论，省掉了一整轮错误修复。</strong></p>
     <table>
       <tr><th>缺陷</th><th>症状</th><th>根因</th><th>处理</th></tr>
-      <tr><td><b>D51</b></td><td>macOS 上第一次测试通过后脚本静默 exit 1，不出任何注解</td><td><b><code>set -e</code> 的隐式退出</b>。脚本每一步都在自己判定（检查返回码、解析用例数、断言下限），<code>set -e</code> 等于在那之外再插一刀，<b>而这一刀的落点随 bash 版本变</b>：macOS 系统 bash 是 3.2.57，Linux/Windows 是 5.x</td><td>去掉 <code>-e</code>（保留 <code>-u</code> 与 <code>pipefail</code>）；<code>run_tests</code> 显式取 <code>out</code>/<code>rc</code>；<code>total</code>/<code>failed</code> 用 <code>case</code> 断言纯数字；主流程显式 <code>exit 0</code></td></tr>
+      <tr><td><b>D51</b></td><td>macOS 上第一次测试通过后脚本静默 exit 1，不出任何注解</td><td><s><b><code>set -e</code> 的隐式退出</b></s> <b>（已在 §37 撤回）</b>。当时以为脚本每一步都在自己判定，<code>set -e</code> 等于在那之外再插一刀；真因是 bash 3.2 把紧跟 <code>$var</code> 的多字节字符首字节并进变量名（D55）</td><td>去掉 <code>-e</code>（保留 <code>-u</code> 与 <code>pipefail</code>）；<code>run_tests</code> 显式取 <code>out</code>/<code>rc</code>；<code>total</code>/<code>failed</code> 用 <code>case</code> 断言纯数字；主流程显式 <code>exit 0</code>。<b>这些改动无害，但不解释现象</b></td></tr>
     </table>
     <p>这类缺陷最难查，因为它<strong>不报错，只是不再往下走</strong>。所以修完之后必须能用「坏掉时是什么样」来证明——这就是负向取证：</p>
     <table>
@@ -848,7 +848,7 @@
     <div class="callout"><b>欠着的一条：</b>#18、#20、#21 连续三次，<code>stable_check</code> 的 6 个 job 全是 <code>internal-server-error</code>，macOS 一次也没拿到机器。所以「去掉 <code>set -e</code> 之后 macOS 是否变绿」仍<b>没有证据</b>——D51 的修复写进了代码，但还没被任何一次真实的绿证明过。这条不许在总结里说成「已修复」。</div>
     <h3>机器给到之后：第一个死法修好了，换成了第二个</h3>
     <p>#23 是第一次「真跑起来、且 step 级失败」的样本：<code>stable_check #23 · job 153065969252 · step moon test (CI-safe targets): 9</code>，日志 174 行。它同时带来两个结论——一个是好消息，一个是新问题。</p>
-    <p><b>好消息</b>：174 行日志说明 D51 的修复起效了。脚本不再在 <code>set -e</code> 处静默退出，而是走到了 <code>run_tests</code> 内部、解析出 257 条用例。这次失败是<b>另一个原因</b>。</p>
+    <p><b>当时的读法</b>：174 行日志说明 D51 的修复起效了。脚本不再在 <code>set -e</code> 处静默退出，而是走到了 <code>run_tests</code> 内部、解析出 257 条用例。这次失败是<b>另一个原因</b>。（<b>更正</b>：这只说明退出点换了位置，D51 不是根因——真正的断点是 <code>$total（</code> 与 <code>$TARGETS；</code>，见 §37。）</p>
     <table>
       <tr><th>缺陷</th><th>现象</th><th>根因</th><th>处置</th></tr>
       <tr><td><b>D52</b></td><td>脚本调了 <code>fail()</code>，远端只见 workflow 自己那行 rc 诊断，失败正文完全消失</td><td><code>annotate_error</code> 的 <code>${msg:0:3000}</code> 是<b>字节切片</b>。moon 输出含中文，bash 3.2 按字节切在多字节字符中间 → 非法 UTF-8 → <b>GitHub 静默丢弃整条 annotation</b>。bash 5 上输出短于 3000 字节，所以 Linux/Windows 从没暴露</td><td>去掉 bash 层截断（长度交给 GitHub）；取样改为「失败的用例行（前 6）+ 末 8 行」，否则只剩尾巴时会被正常输出淹掉</td></tr>
