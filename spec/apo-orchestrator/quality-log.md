@@ -2057,6 +2057,10 @@ check (ubuntu-latest)：internal-server-error
 ④ `#23`/`#27`/`#21` 已滑出默认 25 次窗口，`--run` 找不到时如实走退出码 2，不假装看过。
 ⑤ **这一轮的远端结论仍然不是绿**：`#55`/`#56` 判 `rc=3`（平台侧），`pages-deploy` 与 `ui_gate` 是 success。要等平台恢复后用同一提交重跑才能拿到那条绿——本轮没有假装它已经绿了。
 
+**远端读数（本轮提交 `89942fa` 跑完之后补）**：`#57` 三个 workflow 全绿——`stable_check` **success 1m 50s**、`pages-deploy` success 39s、`ui_gate` success 1m 47s，`ci_status.sh --limit 2` 判 **rc=0**。
+
+这条读数本身又是一份证据：**同一份代码，`#56` 是 15m3s 的红，`#57` 是 1m50s 的绿**。中间没有任何代码改动（`#57` 的 diff 只加了分类器、自检与文档）。这正是 `server-all` 那句判词想说的——它不是我们的门禁坏了，是平台那段时间坏了。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）

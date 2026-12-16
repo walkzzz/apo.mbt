@@ -1599,7 +1599,8 @@ qwen3:8b     6.0 GB   31%/69% CPU/GPU    4096      冷启动 187s</code></pre>
 自检：全部通过</code></pre>
 
   <div class="callout">
-    <p><strong>边界</strong>：① <code>capacity</code> 与 <code>server-part</code> <strong>没有真实样本</strong>，只有 fixture——判据成立但未被现实验证过，真出现时要回来核对。② 只判「这一次 run 的形态」，不解释平台为什么坏；<code>Correlation ID</code> 只对 GitHub 支持有意义，我们没拿它做任何判断。③ 归因读的是公开 HTML，GitHub 改版会让 job 名那一级正则失效——失效时退回 job id，<strong>不会因此把红判成绿</strong>（<code>server-all</code> 靠注解计数，不靠名字）。④ <code>#23</code>/<code>#27</code>/<code>#21</code> 已滑出默认 25 次窗口，<code>--run</code> 找不到时如实走退出码 2，不假装看过。⑤ <strong>这一轮的远端结论仍然不是绿</strong>：<code>#55</code>/<code>#56</code> 判 <code>rc=3</code>（平台侧），<code>pages-deploy</code> 与 <code>ui_gate</code> 是 success。要等平台恢复后用同一提交重跑才能拿到那条绿——本轮没有假装它已经绿了。</p>
+    <p><strong>边界</strong>：① <code>capacity</code> 与 <code>server-part</code> <strong>没有真实样本</strong>，只有 fixture——判据成立但未被现实验证过，真出现时要回来核对。② 只判「这一次 run 的形态」，不解释平台为什么坏；<code>Correlation ID</code> 只对 GitHub 支持有意义，我们没拿它做任何判断。③ 归因读的是公开 HTML，GitHub 改版会让 job 名那一级正则失效——失效时退回 job id，<strong>不会因此把红判成绿</strong>（<code>server-all</code> 靠注解计数，不靠名字）。④ <code>#23</code>/<code>#27</code>/<code>#21</code> 已滑出默认 25 次窗口，<code>--run</code> 找不到时如实走退出码 2，不假装看过。⑤ <strong>这一轮的远端结论仍然不是绿</strong>：<code>#55</code>/<code>#56</code> 判 <code>rc=3</code>（平台侧），<code>pages-deploy</code> 与 <code>ui_gate</code> 是 success。</p>
+    <p><strong>远端读数（提交 89942fa 跑完后补）</strong>：<code>#57</code> 三个 workflow 全绿——<code>stable_check</code> <strong>success 1m 50s</strong>、<code>pages-deploy</code> success 39s、<code>ui_gate</code> success 1m 47s，<code>ci_status.sh --limit 2</code> 判 <strong>rc=0</strong>。这条读数本身又是一份证据：<strong>同一份代码，<code>#56</code> 是 15m3s 的红，<code>#57</code> 是 1m50s 的绿</strong>，中间没有任何代码改动（<code>#57</code> 的 diff 只加了分类器、自检与文档）——这正是 <code>server-all</code> 那句判词想说的：不是门禁坏了，是平台那段时间坏了。</p>
   </div>
 </section>
 </main>
