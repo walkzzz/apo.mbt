@@ -235,6 +235,11 @@ pub struct Engine {
   // 报进度，是为了让「不该发生的事发生了」变成可断言的读数——它比文案可靠：
   // 页面上写「没走同步通道」是承诺，计数为 0 才是事实。
   mut sync_llm_calls : Int32
+  // T068：本条任务执行期间不调 LLM（含协同轮次里的收敛判断）。
+  // 与 `skip_sync_llm_for` 的区别：那个是**待消费的一次性指令**（装配层在预取超时
+  // 或确定失败时下达），这个是**执行期间的生效状态**。讨论轮次发生在解析之后，
+  // 只消费前者的话，收敛判断仍会在轮次里调一次同步 XHR——冻结只是从解析挪到了讨论。
+  mut llm_suppressed_for : String
 }
 
 ///|
@@ -268,6 +273,7 @@ pub fn Engine::new(now_ms : Int64) -> Engine {
     prefetched_source: "",
     skip_sync_llm_for: "",
     sync_llm_calls: 0,
+    llm_suppressed_for: "",
   }
 }
 
@@ -755,6 +761,20 @@ fn Engine::run_task_text(
   self : Engine,
   text : String,
 ) -> Array[@types.EngineEvent] {
+  // T068：LLM 抑制要覆盖**整条任务的执行期间**，不只是解析那一下。
+  // 任务解析只是一条路；研讨组轮次里的收敛判断（`execute_discussion`）是另一条，
+  // 而它发生在解析之后——所以标记不能在解析处就清掉，必须由这里统一收尾。
+  let events = self.run_task_text_inner(text)
+  self.llm_suppressed_for = ""
+  events
+}
+
+///|
+/// `run_task_text` 的主体（不含抑制标记的收尾）。
+fn Engine::run_task_text_inner(
+  self : Engine,
+  text : String,
+) -> Array[@types.EngineEvent] {
   // T023 LLM 语义解析优先（FR-026）：链降级 → 规则产物 + 不可用提示；
   // 裸适配器解析失败 → 规则兜底 + 回退提示；未接入 → 纯规则（无提示）。
   // SC-008：LLM 端点断开流程不中断，提示降级来源。
@@ -783,6 +803,9 @@ fn Engine::run_task_text(
       // 不该再让用户看第二次同样的等待，只是这次连界面都不动。
       if self.skip_sync_llm_for != "" && self.skip_sync_llm_for == text {
         self.skip_sync_llm_for = ""
+        // T068：标记改成「这条任务执行期间都不调 LLM」，由 `run_task_text` 收尾清空。
+        // 只在解析处清掉的话，后面的研讨轮次照样会调一次同步 XHR——冻结挪了个地方而已。
+        self.llm_suppressed_for = text
         (
           rule_breakdown(text),
           "（LLM 在限时内没有返回，本条任务按规则解析）",

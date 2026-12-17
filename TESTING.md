@@ -883,6 +883,34 @@ UNACCOUNTED core/engine/execution.mbt:467
 
 **边界**：① 第二处记账只有**静态门禁**保证写法正确，没有运行时用例证明它在真实讨论轮次里真的 `+1`（构造要注册多 Agent 并跑到轮次上限，成本高于本轮收益）。② G16 是**形状判据**：把 `match self.llm` 改写成 `if self.llm is Some(...)` 就会扫不到（`total` 变化会暴露，但需要人看读数）；语义判据要 AST，这个仓库没有工具链支撑。③ 6 行窗口是经验值，写法更啰嗦时会误报，那时改窗口而不是删门禁。④ `sync_llm_calls` 仍是引擎级累计计数：不区分任务、不记耗时、不记「哪一处加的」。
 
+**6.29 T068：抑制只顶了一次，冻结就从解析挪到了讨论**
+
+一句话概括：上一轮的边界①（第二处记账没有运行时用例）补上了，补的过程撞到更实的缺口——**抑制是一次性的，而执行链不止一步**。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D84 | 超时后解析按规则走了、文案也写了「按规则解析（不是降级）」，界面却在研讨轮次里**又冻一次** | `skip_sync_llm_for` 在 `run_task_text` 读到就当场清空；规则解析下「评审/研讨/校验」照样给 `CrossCheck`，研讨组照建，轮次中间的 `llm_converged` 又是一次同步 XHR |
+| D85 | 一条用例里同时验「有抑制 → 0」和「无抑制 → ≥1」，负向只红一次，看不出是哪半坏了 | 一个行为要一条用例：两条负向各自指向一行代码（记账行 / `if` 条件）才能一眼分清 |
+
+**修法**：`Engine` 新增 `mut llm_suppressed_for : String`（执行期间的生效状态），与 `skip_sync_llm_for`（装配层下达的待消费指令）分工明确；`run_task_text` 变薄壳——`run_task_text_inner(text)` 跑完主体后清空标记（主体有受理/高风险挂起/边界拒绝多个返回点，逐个清理必漏）；`execute_discussion` 的收敛判断先看标记，非空就退回会话自身收敛规则（保守基线，SC-008 语义不变）。
+
+**取证**：
+
+```
+$ moon test core/engine --target native
+Total tests: 86, passed: 86, failed: 0.
+
+# 负向一：注释 execution.mbt 的记账行
+("sync_llm_calls_counts_discussion_convergence") failed  prefetch_test.mbt:226   # rc=2
+
+# 负向二：研讨侧抑制条件改成 if false
+("skip_sync_llm_also_suppresses_discussion_verdict") failed  `1 != 0`  :260     # rc=2
+```
+
+负向二那句 `1 != 0` 就是 D84 的完整形状：**一次**多余的同步调用，正好发生在该被抑制的时候。
+
+**边界**：① 抑制期间研讨只能靠会话启发式判收敛（两轮以上且末轮无「异议」），语义一致但超时路径的轮次可能比正常路径多或少一轮。② 标记按任务文本匹配（与 `skip_sync_llm_for` 同口径），安全性来自引擎单线程 + 一条任务跑完才收尾，是**时序**保证、不是类型保证。③ `-TimeoutProbe` 仍只覆盖「单 Agent 任务解析」，**研讨路径没有桌面壳级探针**，本轮证据到「引擎层计数为 0」，没到「界面上真的没卡」。④ 抑制不跨任务：立刻重提同一条任务会重新尝试 LLM（有意如此）。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

@@ -1815,6 +1815,67 @@ UNACCOUNTED core/engine/execution.mbt:467
     <p><strong>边界</strong>：① 第二处记账目前只有<strong>静态门禁</strong>保证「写法正确」，没有运行时用例证明它在真实讨论轮次里真的 <code>+1</code>——构造一条会走到 <code>execute_discussion</code> 的任务要注册多 Agent 并跑到轮次上限，成本高于本轮收益，如实留空。② G16 是<strong>形状判据</strong>：把 <code>match self.llm</code> 改写成 <code>if self.llm is Some(...)</code> 就会扫不到（<code>total</code> 变化会暴露，但需要人看读数）；语义判据要 AST，这个仓库没有工具链支撑。③ 6 行窗口是经验值：现有两种写法分别在 <code>+1</code> 与 <code>+4</code> 行内记账，写法更啰嗦时会误报，那时应当改窗口而不是删门禁。④ <code>sync_llm_calls</code> 仍是引擎级累计计数：不区分任务、不记耗时、不记「哪一处加的」。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">54</span>第五十二轮：抑制只顶了一次，冻结就从解析挪到了讨论</h2>
+
+  <p>上一轮的边界①写着：「第二处记账只有<strong>静态门禁</strong>保证写法正确，没有运行时用例证明它在真实讨论轮次里真的 <code>+1</code>」。这一轮去补那条用例——补的过程中撞到一件更实的事。</p>
+
+  <h3>第一半：把「第二处会 +1」从推理变成读数</h3>
+
+  <p>新增 <code>sync_llm_calls_counts_discussion_convergence</code>：注册 <code>a-1</code> / <code>a-2</code> 两个「评审方案」能力 Agent → 预取命中把任务解析摘出同步通道 → <code>submit("评审方案")</code> 走 CrossCheck / 自由研讨 → 断言 <code>mock.parse_calls() == 0</code> 且 <code>sync_llm_calls() &gt;= 1</code>。负向：把 <code>execution.mbt</code> 的记账行注释掉，该用例在 <code>prefetch_test.mbt:226</code> 断言失败。</p>
+
+  <h3>顺着用例看下去，看到的缺口</h3>
+
+  <p><code>skip_sync_llm_for</code> 是<strong>一次性指令</strong>：<code>run_task_text</code> 读到就当场清空。但一条任务的执行链并不止解析这一下——规则解析下「评审 / 研讨 / 校验」这类关键词照样给出 <code>CrossCheck</code>，研讨组仍会建起来，而轮次中间的收敛判断（<code>execute_discussion</code> 里的 <code>llm_converged</code>）<strong>又是一次同步 XHR</strong>。</p>
+
+  <p>于是超时路径的实际效果是：解析按规则走了，文案也写了「按规则解析（不是降级）」，然后界面在讨论轮次里<strong>又冻一次</strong>。<strong>抑制等于只顶了一次——冻结没被消掉，只是从解析挪到了讨论。</strong></p>
+
+  <table>
+    <tr><th>编号</th><th>现象</th><th>根因</th></tr>
+    <tr><td>D84</td><td>超时后解析走规则、文案也对，界面却在研讨轮次里再冻一次</td><td>「别再等 LLM」被当成<strong>一次性指令</strong>，而它的语义是<strong>执行期间的状态</strong>；执行链有多个会调模型的出口，清早了等于只守住了第一个</td></tr>
+    <tr><td>D85</td><td>一条用例里同时验「有抑制 → 0」和「无抑制 → ≥1」，负向只红一次，分不清是哪半坏了</td><td>一个行为一条用例：两条负向各自指向一行代码（记账行 / <code>if</code> 条件），红在哪一眼能看出来</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>为什么 T065 / T066 的探针看不出来</strong>：<code>-TimeoutProbe</code> 提交的是单 Agent 任务，压根不会进研讨。<strong>绿不是假绿，是范围外的绿</strong>——探针覆盖的那条路径确实没冻，缺陷长在它没看的那条路上。</p>
+  </div>
+
+  <h3>修法：把「指令」和「状态」分开</h3>
+
+  <ol>
+    <li><code>Engine</code> 新增 <code>mut llm_suppressed_for : String</code>（当前被抑制的任务文本）。原来的 <code>skip_sync_llm_for</code> 语义不动——它是装配层下达的<strong>待消费指令</strong>；新字段是<strong>已生效状态</strong>。</li>
+    <li><code>run_task_text</code> 变成一层薄壳：<code>run_task_text_inner(text)</code> 跑完主体后清空标记。主体有受理 / 高风险挂起 / 边界拒绝多个返回点，<strong>逐个加清理必然漏一个</strong>，所以收尾放在壳上。</li>
+    <li><code>execute_discussion</code> 的收敛判断先看标记：非空就 <code>None</code>，退回会话自身收敛规则（保守基线，SC-008「不中断研讨」语义不变）。</li>
+  </ol>
+
+  <h3>取证：两条负向，各自指向一行代码</h3>
+
+  <pre><code>$ moon test core/engine --target native
+Total tests: 86, passed: 86, failed: 0.
+
+# 负向一：注释 execution.mbt 的记账行
+("sync_llm_calls_counts_discussion_convergence") failed  prefetch_test.mbt:226    # rc=2
+
+# 负向二：把研讨侧的抑制条件改成 if false
+("skip_sync_llm_also_suppresses_discussion_verdict") failed  `1 != 0`  :260      # rc=2</code></pre>
+
+  <p>负向二那句 <code>1 != 0</code> 就是 D84 的完整形状：<strong>一次</strong>多余的同步调用，正好发生在该被抑制的时候。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>251</strong>、js <strong>274</strong>，失败 0（本轮 +2：协同收敛会记账、抑制覆盖研讨）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.2%</strong>（T067 时 93.1%）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G16</td><td><code>✓ 引擎里 2 处同步 LLM 调用全部记账</code></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE: ok worst=6ms samples=3 sync=0</code>（超时路径仍绿）</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 抑制期间研讨只能靠<strong>会话自身启发式</strong>判收敛（两轮以上且末轮无「异议」关键词）。这与「LLM 判未收敛不阻断」的既有语义一致，但超时路径的研讨可能比正常路径多跑或少跑一轮——语义没坏，体验有别。② 标记按<strong>任务文本</strong>匹配（与 <code>skip_sync_llm_for</code> 同口径）：安全性来自「引擎单线程 + 一条任务跑完才收尾」，这是<strong>调用时序</strong>的保证，不是类型层面的保证。③ <code>-TimeoutProbe</code> 仍只覆盖「单 Agent 任务解析」这条路径，<strong>研讨路径没有桌面壳级探针</strong>——要验它得先注册两个 Agent 再提交评审任务，探针复杂度翻倍；本轮证据到「引擎层计数为 0」为止，没到「界面上真的没卡」。④ 抑制是「本任务期间一律不问模型」，不是「这次超时就这次不问」：立刻重提同一条任务，新任务会重新尝试 LLM（收尾已清空状态），有意如此。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

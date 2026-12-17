@@ -63,6 +63,7 @@ pub struct Engine {
   mut prefetched_source : String
   mut skip_sync_llm_for : String
   mut sync_llm_calls : Int32
+  mut llm_suppressed_for : String
 }
 pub fn Engine::attach_storage(Self, &@types.StoragePort) -> Unit
 pub fn Engine::bring_agent_online(Self, @types.AgentId) -> Bool
