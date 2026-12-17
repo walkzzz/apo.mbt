@@ -729,15 +729,29 @@ fn Engine::cmd_unload(
 
 ///|
 /// /status：系统运行概览。
+///
+/// T072：三态显式分支。此前是 `if Online { online } else { offline }`——
+/// 把 `Revoked` 吞进「离线」。而两者的人话是相反的：离线是「它掉线了，
+/// 可以接回来」，吊销是「它被撤了，不能再接」。当前运行时造不出 Revoked 条目
+/// （吊销走的是「移出注册表」，见 `CredentialLifecycle::revoke_and_sync`），
+/// 所以这个分支今天走不到；但它一旦可达，旧写法会建议运维去复活一个已被撤销的主体。
+/// 显式写出来，是让「吊销算在哪一栏」成为一条读得到的决定，而不是 else 的副产品。
 fn Engine::cmd_status(self : Engine) -> Array[@types.EngineEvent] {
   let mut online = 0
   let mut offline = 0
+  let mut revoked = 0
   for summary in self.registry.summaries() {
-    if summary.online is @types.OnlineStatus::Online {
-      online = online + 1
-    } else {
-      offline = offline + 1
+    match summary.online {
+      @types.OnlineStatus::Online => online = online + 1
+      @types.OnlineStatus::Offline => offline = offline + 1
+      @types.OnlineStatus::Revoked => revoked = revoked + 1
     }
+  }
+  // 吊销为 0 时不出现在读数里：多一栏恒为 0 的数字，只会让读数变长、不变准。
+  let revoked_note = if revoked > 0 {
+    "｜吊销 " + revoked.to_string()
+  } else {
+    ""
   }
   [
     @types.EngineEvent::MessageShown(
@@ -748,6 +762,7 @@ fn Engine::cmd_status(self : Engine) -> Array[@types.EngineEvent] {
       online.to_string() +
       "｜离线 " +
       offline.to_string() +
+      revoked_note +
       "，心跳阈值 " +
       (self.heartbeat_timeout_ms / 1000L).to_string() +
       "s）｜任务 " +

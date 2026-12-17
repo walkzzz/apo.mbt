@@ -2084,6 +2084,74 @@ Total tests: 254, passed: 254, failed: 0.
     <p><strong>边界</strong>：① 文案把「先 /unload 再 /register」写成唯一的回来路径；若将来真做「恢复时自动上线」，这句要一起改。② 白盒用例守的是「只有重复才挂话」，守不住「这句话是否让人看得懂」。③ 本轮<strong>没有界面级取证</strong>——改的是告警文案，引擎用例已能完整读到那句话，壳里再跑一遍只多一层确认，不增信息。④ 两次方向被否意味着<strong>本轮没有产出功能</strong>：产出的是一条结论（这两个方向都别走）和一句把既有裁决带到用户眼前的话。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">58</span>第五十六轮：结算一条永远不会发生的状态</h2>
+
+  <p>上一轮留下的边界里有一条：<em>「<code>find_offline_by_capability</code> 只认 <code>Offline</code> 不认 <code>Revoked</code>，这条区分只在注释里、没钉用例」</em>。这轮去钉它——取证先把这条边界本身推翻了。</p>
+
+  <h3>取证：Revoked 在运行时到不了</h3>
+
+  <table>
+    <tr><th>读数</th><th>结论</th></tr>
+    <tr><td><code>CredentialLifecycle::revoke_and_sync</code></td><td><code>revoke(credential_id, now)</code> + <code>registry.unregister(agent_id)</code>（带 <code>try/catch</code>，注释写「表项可能已离线清除：同步幂等」）——<strong>吊销 = 吊销凭证 + 把表项移出注册表</strong></td></tr>
+    <tr><td><code>Registry</code> 里所有写 <code>online</code> 的地方</td><td><code>mark_online</code> → <code>Online</code>；<code>mark_offline</code> / <code>sweep_offline</code> → <code>Offline</code>。<strong>没有一处写 <code>Revoked</code></strong></td></tr>
+    <tr><td>全仓 <code>OnlineStatus::Revoked</code> 命中</td><td>除 <code>types_test.mbt</code> 的 roundtrip 外为零</td></tr>
+  </table>
+
+  <p>所以 T070 那句边界要更正：不是「没钉用例」，是<strong>钉不出来</strong>——那个分支永远不成立。吊销在用户侧的真身是「表项从注册表里消失」，<code>/status</code> 的 Agent 总数会减 1。</p>
+
+  <h3>但这不等于可以放着</h3>
+
+  <p><code>cmd_status</code> 当时写的是 <code>if Online { online += 1 } else { offline += 1 }</code>。「非在线 ⇒ 离线」今天等价于「离线 ⇒ 离线」，但两者在 <code>Revoked</code> 可达那天会给出<strong>相反的建议</strong>：算进「离线」等于告诉运维「它掉线了，接回来」；而吊销的人话是「它被撤了，不能再接」。</p>
+
+  <div class="callout">
+    <p><strong>同一个 else，两种结局。</strong>这类缺陷不会在今天爆，只会在某天有人给 <code>Revoked</code> 加写入口之后爆——那时候没人会记得 <code>/status</code> 曾经用 else 吞过它。</p>
+  </div>
+
+  <h3>修法：把决定写成读得到的</h3>
+
+  <ol>
+    <li><code>cmd_status</code> 改成三态显式 <code>match</code>：<code>Online</code> / <code>Offline</code> / <code>Revoked</code> 各自计数。</li>
+    <li>读数里「吊销」单列，且<strong>只在 <code>revoked &gt; 0</code> 时出现</strong>——恒为 0 的一栏只会让读数变长、不变准。</li>
+    <li>「离线 N，」这个片段保持连续（吊销栏插在它后面），既有断言与 grep 口径不受影响。</li>
+  </ol>
+
+  <h3>D91 / D92：两条登记</h3>
+
+  <p><strong>D91</strong>：<code>OnlineStatus::Revoked</code> 是不可达状态——plan.md 要求的三态之一，运行时只有两态。两条路都不走：删掉该变体 = 改规范；让吊销置 <code>Revoked</code> 而不移除表项 = 改 D1 的语义与 <code>revoke_and_sync</code> 的幂等设计。<strong>有意悬置</strong>，只把「不可达」写成用例与文档。</p>
+
+  <p><strong>D92</strong>：用例第一版断言「暂无在线 Agent」，实际文案是「注册表为空：请先注册 Agent（提供能力标签），再提交任务」——因为吊销后表项被移除，<code>orchestrate</code> 走到 <code>RegistryEmpty</code> 而不是 <code>NeedRegistration</code>。这条差异恰好是「吊销 ≠ 掉线」的证据：<strong>掉线走能力缺口那条路（T070 的文案），吊销走注册表为空那条路。</strong></p>
+
+  <h3>取证</h3>
+
+  <pre><code>$ moon test core/engine --target native
+Total tests: 92, passed: 92, failed: 0.
+$ moon test --target all
+257 [wasm] / 257 [wasm-gc] / 280 [js] / 257 [native]，失败 0
+
+# 负向一：Revoked 并回 offline
+("status_counts_revoked_separately_from_offline") failed  status_revoked_wbtest.mbt:46          # rc=2
+# 负向二：吊销栏恒输出
+("status_hides_revoked_column_when_zero") failed  status_revoked_wbtest.mbt:56                 # rc=2
+("revoke_removes_entry_so_status_never_reports_revoked") failed  status_revoked_wbtest.mbt:76   # rc=2</code></pre>
+
+  <p>负向一第一次没跑成：把 <code>revoked</code> 并入 <code>offline</code> 之后 <code>let mut revoked</code> 成了 <code>unused_mut</code>，<code>--deny-warn</code> 直接编译红——<strong>编译器比我更早发现那个计数没人用</strong>。把变量一并删掉，才得到真正的「旧写法」形态，用例随即在 <code>:46</code> 红。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>257</strong>、js <strong>280</strong>，失败 0（本轮 +3）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.2%</strong></td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE: ok worst=6ms samples=3 sync=0</code> + <code>COLLAB_PROBE: ok worst=4ms samples=3 sync=0 collab=yes done=1</code></td></tr>
+    <tr><td>G16</td><td>引擎里 2 处同步 LLM 调用全部记账</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 造 <code>Revoked</code> 条目靠白盒直接改 <code>engine.registry.entries</code>——<strong>测试专用通道，不是产品能力</strong>；用例守的是「如果它可达」，不是「它现在可达」。② <code>/status</code> 是给人看的字符串，UI 层不解析它；脚本若 grep「离线 N」依赖「｜离线 N，」片段连续，本轮保持了它，但这条约束没有门禁守着。③ 没把 <code>Revoked</code> 变成可达，也没删掉它——这条不决断留在类型层，是有意的悬置。④ 无界面级取证：「吊销 1」这一栏在界面上<strong>造不出来</strong>（见①），只有引擎层读数。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

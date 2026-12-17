@@ -996,6 +996,42 @@ Total tests: 254, passed: 254, failed: 0.
 
 **边界**：① 文案把「先 /unload 再 /register」写成唯一回来路径；若将来真做「恢复时自动上线」，这句要一起改。② 白盒用例守的是「只有重复才挂话」，守不住「这句话是否让人看得懂」。③ 本轮无界面级取证——改的是告警文案，引擎用例已能完整读到那句话，壳里再跑一遍只多一层确认。④ 两次方向被否意味着本轮没有产出功能，产出的是一条结论和一句把既有裁决带到用户眼前的话。
 
+**6.33 T072：结算一条永远不会发生的状态**
+
+一句话概括：上一轮边界里有一条「`find_offline_by_capability` 只认 `Offline` 不认 `Revoked`，没钉用例」。这轮去钉它，取证先把这条边界推翻了——**`Revoked` 在运行时到不了**。
+
+| 读数 | 结论 |
+|---|---|
+| `revoke_and_sync` | `revoke(credential)` + `registry.unregister(agent_id)`（幂等 `try/catch`）：吊销 = 吊销凭证 + 把表项移出注册表 |
+| `Registry` 里所有 `online` 写入点 | `mark_online` → `Online`；`mark_offline` / `sweep_offline` → `Offline`。**没有一处写 `Revoked`** |
+| 全仓 `OnlineStatus::Revoked` | 除 `types_test` 的 roundtrip 外为零 |
+
+T070 那句边界要更正为：不是没钉用例，是**钉不出来**。但 `/status` 当时写的是 `if Online { online } else { offline }`——「非在线 ⇒ 离线」今天等价，`Revoked` 一旦可达就给出相反建议（离线 = 接回来；吊销 = 不能再接）。
+
+**修法**：`cmd_status` 三态显式 `match`；「吊销」单列且**只在 `revoked > 0` 时出现**；「离线 N，」片段保持连续，既有断言与 grep 口径不变。
+
+**D91**：`OnlineStatus::Revoked` 是不可达状态（plan.md 要求的三态，运行时只有两态）。删变体 = 改规范；让吊销置 `Revoked` 而不移除表项 = 改 D1 语义。**有意悬置**，只把不可达写成用例与文档。
+**D92**：用例第一版断言「暂无在线 Agent」，实际文案是「注册表为空」——吊销后走 `RegistryEmpty`，掉线才走 `NeedRegistration`。这条差异正是「吊销 ≠ 掉线」的证据。
+
+**取证**：
+
+```
+$ moon test core/engine --target native
+Total tests: 92, passed: 92, failed: 0.
+$ moon test --target all
+257 [wasm] / 257 [wasm-gc] / 280 [js] / 257 [native]，失败 0
+
+# 负向一：Revoked 并回 offline（顺带删掉 unused_mut 的计数变量）
+("status_counts_revoked_separately_from_offline") failed  status_revoked_wbtest.mbt:46          # rc=2
+# 负向二：吊销栏恒输出
+("status_hides_revoked_column_when_zero") failed  status_revoked_wbtest.mbt:56                 # rc=2
+("revoke_removes_entry_so_status_never_reports_revoked") failed  status_revoked_wbtest.mbt:76   # rc=2
+```
+
+负向一第一次没跑成：并入 `offline` 后 `let mut revoked` 成了 `unused_mut`，`--deny-warn` 直接编译红——**编译器比我更早发现那个计数没人用**；把变量一并删掉才得到真正的「旧写法」。
+
+**边界**：① 造 `Revoked` 条目靠白盒改 `engine.registry.entries`，是**测试专用通道、不是产品能力**；用例守「如果它可达」而非「它现在可达」。② `/status` 是给人看的字符串，脚本若 grep「离线 N」依赖「｜离线 N，」片段连续，本轮保持连续但这条约束没门禁守。③ 没把 `Revoked` 变成可达、也没删它——有意悬置。④ 无界面级取证：「吊销 1」这一栏在界面上造不出来。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

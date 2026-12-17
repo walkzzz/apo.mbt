@@ -2439,6 +2439,68 @@ Total tests: 254, passed: 254, failed: 0.
 
 ---
 
+### 2026-12-17（第五十六轮）— T072：结算一条永远不会发生的状态
+
+**触发**：T071 留下两条边界，其中一条是 T070 边界②——「`find_offline_by_capability` 只认 `Offline` 不认 `Revoked`，这条区分只在注释里、没钉用例」。这一轮本想去钉它，先取证，结果取证把这条边界本身推翻了。
+
+**取证先于改动：`Revoked` 在运行时到不了**
+
+| 读数 | 结论 |
+|---|---|
+| `CredentialLifecycle::revoke_and_sync` | 做两件事：`revoke(credential_id, now)` + `registry.unregister(agent_id)`（带 `try/catch`，注释写「表项可能已离线清除：同步幂等」） |
+| `Registry` 里所有写 `online` 的地方 | 只有 `mark_online`（`Online`）、`mark_offline`（`Offline`）、`sweep_offline`（`Offline`）——**没有一处写 `Revoked`** |
+| 全仓 `OnlineStatus::Revoked` 命中 | 除 `types_test.mbt` 的 roundtrip 外为零 |
+
+所以 T070 那句边界要更正：不是「没钉用例」，是**钉不出来**——那个分支永远不成立。吊销在用户侧的真身是「表项从注册表里消失」，`/status` 的 Agent 总数会减 1。
+
+**但这不等于可以放着**：`cmd_status` 当时写的是
+
+```moonbit
+if summary.online is @types.OnlineStatus::Online { online = online + 1 } else { offline = offline + 1 }
+```
+
+「非在线 ⇒ 离线」今天等价于「离线 ⇒ 离线」，但两者在 `Revoked` 可达那天会给出**相反的建议**：算进「离线」等于告诉运维「它掉线了，接回来」；而吊销的人话是「它被撤了，不能再接」（D1 的语义：吊销后连 `/register` 都拒绝）。**同一个 else，两种结局。**
+
+**修法（三处，都不改行为，只把决定写成读得到的）**：
+
+1. `cmd_status` 改成三态显式 `match`：`Online` / `Offline` / `Revoked` 各自计数。
+2. 读数里「吊销」单列，且**只在 `revoked > 0` 时出现**——恒为 0 的一栏只会让读数变长、不变准。
+3. 「离线 N，」这个片段保持连续（`Revoked` 栏插在它后面），既有断言与 grep 口径不受影响。
+
+**D91（本轮登记）**：`OnlineStatus::Revoked` 是不可达状态。它是 plan.md 要求的三态之一，运行时只有两态。两条路都不走：删掉该变体 = 改规范；让吊销置 `Revoked` 而不移除表项 = 改 D1 的语义与 `revoke_and_sync` 的幂等设计。**有意悬置**，只把「不可达」写成用例与文档，让下一个人不会以为它有运行时含义。
+
+**D92（本轮观察）**：写用例时第一版把断言写成「暂无在线 Agent」，实际文案是「注册表为空：请先注册 Agent（提供能力标签），再提交任务」——因为吊销后表项被移除，`orchestrate` 走到 `RegistryEmpty` 而不是 `NeedRegistration`。这条差异恰好是「吊销 ≠ 掉线」的证据：**掉线走能力缺口那条路（T070 的文案），吊销走注册表为空那条路**。
+
+**取证**：
+
+```
+# 正向（新增 3 条白盒）
+$ moon test core/engine --target native
+Total tests: 92, passed: 92, failed: 0.
+$ moon test --target all
+257 [wasm] / 257 [wasm-gc] / 280 [js] / 257 [native]，失败 0
+
+# 负向一：把 Revoked 并回 offline
+("status_counts_revoked_separately_from_offline") failed  status_revoked_wbtest.mbt:46   # rc=2
+
+# 负向二：吊销栏恒输出（去掉 revoked > 0 判断）
+("status_hides_revoked_column_when_zero") failed  status_revoked_wbtest.mbt:56          # rc=2
+("revoke_removes_entry_so_status_never_reports_revoked") failed  status_revoked_wbtest.mbt:76  # rc=2
+```
+
+负向一第一次没跑成：把 `revoked` 并入 `offline` 之后 `let mut revoked` 成了 `unused_mut`，编译直接报错（`--deny-warn` 下即红）——**编译器比我更早发现那个计数没人用**。把变量一并删掉，才得到真正的「旧写法」形态，用例随即在 `:46` 红。
+
+**诚实边界**：
+
+① 造 `Revoked` 条目靠白盒直接改 `engine.registry.entries`——这是**测试专用通道，不是产品能力**。用例守的是「如果它可达」，不是「它现在可达」。
+② `/status` 是给人看的字符串，UI 层不解析它（只显示），所以加一栏不影响界面；但脚本若 grep「离线 N」，依赖的是「｜离线 N，」这个片段连续——本轮保持它连续，这条约束没有门禁守着，只在注释里。
+③ 没有把 `Revoked` 变成可达，也没有删掉它。这条不决断留在类型层，是**有意的悬置**：改哪边都要动规范。
+④ 本轮无界面级取证。`-All` 的 US-2 story 断言「在线 2｜离线 0」是子串匹配、会照常跑到；但「吊销 1」这一栏在界面上**造不出来**（见①），所以它只有引擎层读数。
+
+**逃逸登记**：D91 属「类型与运行时脱节」——一个声明存在的状态，没有任何写入口。它不修，但被记成了读数。D92 属「文档偏差」：T070 边界② 的表述（「没钉用例」）本身是错的，本轮更正为「钉不出来」。
+
+---
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。
