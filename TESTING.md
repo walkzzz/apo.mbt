@@ -939,6 +939,33 @@ COLLAB_PROBE: ok worst=4ms samples=3 sync=0 collab=yes done=1
 
 **边界**：① 探针会 unload/register 两个 Agent 并落一条任务（deep 本来就是写操作），**注册表里会固定多出两个评审员 Agent**；② 验的是「抑制生效后研讨不冻」，不是「LLM 收敛判断正常工作时的性能」；③ 规则适配器关键词改了，探针会退化成缺席而不是假绿（这就是 `sawCollab` 的用处）；④ D86 那条文案缺陷只登记未修；⑤ 仍只覆盖 Windows 桌面壳，CI 零覆盖。
 
+**6.31 T070：把「没这个能力」和「有这个能力但不在线」拆开（修 D86）**
+
+一句话概括：上一轮登记的 D86 这轮修完。触发场景是真实复现的——重启壳后注册表恢复 4 项、`/status` 报「在线 2｜离线 2」，提交「评审方案」时页面报「请注册对应能力的 Agent」，而那些 Agent 就在 `/list` 里。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D86（修） | 页面让用户「注册对应能力的 Agent」，用户照做必然撞 `DuplicateRegistration` | 一句文案盖了两种状态：**没有这个能力**（去注册）与 **有这个能力但不在线**（看状态、接回来）。两种修法相反 |
+| D89（观察） | 想验「确实没这个能力」的旧文案，提交「翻译文档」却被受理并跑出三个任务 | 能力匹配是「任一标签相交」，示例团队标签很宽；所以**能力缺口提示在真实使用里几乎只在「已注册但离线」时出现**——这正是那句话的错最常被踩到的位置 |
+
+**修法**：`registry` 加 `find_offline_by_capability`（不改组队口径，只给文案提供事实）；`orchestration` 加 `boundary_message_with_offline`（`offline` 为空原样返回旧文案，不回归）；`engine` 加私有 `boundary_text`——判定放在引擎，因为**只有引擎拿得到注册表**。
+
+**取证**：
+
+```
+$ moon test core/engine --target native
+Total tests: 87, passed: 87, failed: 0.
+
+# 负向：boundary_text 的离线名单换成 []
+("capability_gap_says_registered_but_offline") failed  engine_test.mbt:378    # rc=2
+
+# 界面层（重启壳，在线 2/离线 2，提交「评审方案」）
+[主编排]能力「评审方案」已有 2 个 Agent 注册但都不在线（a-1、a-2）——心跳超时即判离线，
+不代表能力缺失；先 /list 看状态，要重新接入请先 /unload 再 /register（直接 /register 会撞重复注册）
+```
+
+**边界**：① 文案写死了「心跳超时即判离线」的因果；若将来做「恢复时自动上线」，要改的是判定而不是文案。② `find_offline_by_capability` 只认 `Offline`、不认 `Revoked`（吊销是主动处置，不该出现在「接回来」的提示里），这条区分只在注释里、没钉用例。③ `missing` 里任一能力与某离线 Agent 任一标签相交就算「离线侧有人」，N 的口径是「具备其中任一能力」。④ 这条路径仍无桌面壳级自动化（造「注册但离线」状态的成本与 `-CollabProbe` 相当），用人工复现 + 引擎用例代替。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

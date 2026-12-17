@@ -352,6 +352,38 @@ test "execute_task_text_capability_gap_and_ready" {
 }
 
 ///|
+/// T070：能力缺口要分清「没这个能力」与「有这个能力但都不在线」。
+///
+/// 来源是一次真实踩坑：持久层恢复回来的 Agent 心跳已过期被判离线，页面报
+/// 「请注册对应能力的 Agent」，而 `/list` 里那个 Agent 就在、能力也对——
+/// 用户照着提示去注册，拿到的是 `DuplicateRegistration`。
+/// 两件事的修法相反（一个去注册、一个看状态接回来），判据必须能分开。
+test "capability_gap_says_registered_but_offline" {
+  let engine = @engine.Engine::new(1_700_000_000_000L)
+  let _ = engine.execute(
+    @engine.submit("/register a-1 评审员A 评审方案"),
+  )
+  // 注册表内容不动，只让心跳超出阈值（60s）——这就是页面重启后恢复出来的状态
+  let swept = engine.sweep_heartbeats_at(1_700_000_000_000L + 120_000L)
+  assert_true(swept.length() > 0)
+  let events = engine.execute(@engine.submit("评审方案"))
+  let texts : Array[String] = []
+  for event in events {
+    if event is @types.EngineEvent::MessageShown(_, t) {
+      texts.push(t)
+    }
+  }
+  let joined = texts.join("\n")
+  // 说清「已注册、只是不在线」，并点名是谁
+  assert_true(joined.contains("注册但都不在线"))
+  assert_true(joined.contains("a-1"))
+  // 不能再说「请注册」——那会把人送进重复注册
+  assert_true(!joined.contains("请注册对应能力的 Agent"))
+  // 也不能把「能力在」说成「能力缺失」
+  assert_true(!joined.contains("暂无在线 Agent"))
+}
+
+///|
 test "execute_audit_reports_signed_chain" {
   // T020 /audit：注册 + 任务受理执行留痕 → 链校验通过 + 分页输出带签名记录
   let engine = @engine.Engine::new(1_700_000_000_000L)

@@ -895,7 +895,10 @@ fn Engine::run_task_text_inner(
       }
       events
     }
-    other =>
+    other => {
+      // T070：边界文案要带上「能力在、人不在线」这一层——
+      // 只说「请注册」会把「已注册但离线」的用户送进重复注册。
+      let bmsg = self.boundary_text(other)
       // T043：高风险判定先于能力匹配——能力缺口不是「可以不问人」的理由。
       if is_high_risk(text) {
         let events : Array[@types.EngineEvent] = [
@@ -909,21 +912,14 @@ fn Engine::run_task_text_inner(
             note,
           ),
         ]
-        self.hold_high_risk_no_plan(
-          events,
-          root,
-          @orchestration.boundary_message(other),
-        )
+        self.hold_high_risk_no_plan(events, root, bmsg)
         events
       } else {
         // 边界拒绝（空注册表/能力缺口）不是"什么都没发生"：根任务已建出来，
         // 若留在 INIT 就在任务树里成为永久孤儿（D6）。这里显式收终态为 ABORTED，
         // 并在消息流与审计链留下可追溯记录（拒绝原因 + 状态迁移）。
         let events : Array[@types.EngineEvent] = [
-          @types.EngineEvent::MessageShown(
-            @types.MsgRole::Orchestrator,
-            @orchestration.boundary_message(other),
-          ),
+          @types.EngineEvent::MessageShown(@types.MsgRole::Orchestrator, bmsg),
         ]
         let aborted : Result[@types.TaskNode, @types.TaskError] = Ok(
           self.tasks.transition(root.task_id, @types.TaskStatus::ABORTED),
@@ -935,7 +931,7 @@ fn Engine::run_task_text_inner(
             self.audit_log(
               "TASK_REJECT",
               root.task_id.text(),
-              "边界拒绝：" + @orchestration.boundary_message(other),
+              "边界拒绝：" + bmsg,
             )
             events.push(
               @types.EngineEvent::TaskStatusChanged(
@@ -949,6 +945,27 @@ fn Engine::run_task_text_inner(
         }
         events
       }
+    }
+  }
+}
+
+///|
+/// 边界提示文案（T070）：把「没有这个能力」与「有这个能力但都不在线」分开说。
+///
+/// 判定放在引擎里而不是 orchestration：只有引擎拿得到注册表，能回答
+/// 「这些能力有没有人注册过、他们现在在不在线」。orchestration 那边只知道
+/// 「组不出队」这个结论——**结论相同、原因不同、修法相反**。
+fn Engine::boundary_text(
+  self : Engine,
+  outcome : @orchestration.BoundaryOutcome,
+) -> String {
+  match outcome {
+    @orchestration.BoundaryOutcome::NeedRegistration(missing) =>
+      @orchestration.boundary_message_with_offline(
+        outcome,
+        self.registry.find_offline_by_capability(missing),
+      )
+    _ => @orchestration.boundary_message(outcome)
   }
 }
 

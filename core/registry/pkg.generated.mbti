@@ -69,6 +69,7 @@ pub struct Registry {
 pub fn Registry::contains(Self, @types.AgentId) -> Bool
 pub fn Registry::find(Self, @types.AgentId) -> RegistryEntry raise @types.RegistryError
 pub fn Registry::find_by_capability(Self, Array[@types.Capability]) -> Array[@types.AgentSummary]
+pub fn Registry::find_offline_by_capability(Self, Array[@types.Capability]) -> Array[@types.AgentSummary]
 pub fn Registry::handle_heartbeat(Self, &@crypto.CryptoSuite, @messaging.Message, Int64) -> @types.AgentSummary raise @types.RegistryError
 pub fn Registry::handle_register(Self, &@crypto.CryptoSuite, @messaging.Message) -> @types.AgentSummary raise @types.RegistryError
 pub fn Registry::handle_unregister(Self, &@crypto.CryptoSuite, @messaging.Message) -> RegistryEntry raise @types.RegistryError

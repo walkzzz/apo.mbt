@@ -19,6 +19,8 @@ pub fn aggregate_results(@types.CollabType, Array[String]) -> String
 
 pub fn boundary_message(BoundaryOutcome) -> String
 
+pub fn boundary_message_with_offline(BoundaryOutcome, Array[@types.AgentSummary]) -> String
+
 pub fn breakdown_from_parse(@llm.TaskParse, String) -> TaskBreakdown
 
 pub fn build_plan(@types.TaskId, @types.CollabType, TaskBreakdown, Array[@types.AgentId]) -> @types.CollabPlan

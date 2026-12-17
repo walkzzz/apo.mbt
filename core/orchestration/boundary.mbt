@@ -53,6 +53,42 @@ pub fn boundary_message(outcome : BoundaryOutcome) -> String {
 }
 
 ///|
+/// 边界提示文案（带「能力在、人不在线」这一层，T070）。
+///
+/// 为什么需要第二版：`boundary_message` 只知道「缺口」这个结论，不知道缺口是
+/// 怎么来的。实测踩到的场景——持久层恢复回来的 Agent 心跳已过期、被判离线，
+/// 于是页面报「以下能力暂无在线 Agent：评审方案，请注册对应能力的 Agent」，
+/// 而 `/list` 里那两个 Agent 就在、能力就是 `[评审方案]`。用户照着提示去注册，
+/// 拿到的是 `DuplicateRegistration`——一句文案把人送进了一条必然失败的路。
+///
+/// 「没人有这个能力」和「有人但不在线」的修法完全相反：前者去注册，后者去看状态、
+/// 把它接回来（重新接入要先 `/unload`，否则撞重复注册）。所以这里把两者分开说。
+pub fn boundary_message_with_offline(
+  outcome : BoundaryOutcome,
+  offline : Array[@types.AgentSummary],
+) -> String {
+  match outcome {
+    NeedRegistration(missing) =>
+      if missing.is_empty() {
+        "任务分解为空：请提供可执行的任务步骤"
+      } else if offline.is_empty() {
+        boundary_message(outcome)
+      } else {
+        let caps = missing.map(fn(c) { c.text() }).join("、")
+        let names = offline.map(fn(a) { a.agent_id.text() }).join("、")
+        "能力「" +
+        caps +
+        "」已有 " +
+        offline.length().to_string() +
+        " 个 Agent 注册但都不在线（" +
+        names +
+        "）——心跳超时即判离线，不代表能力缺失；先 /list 看状态，要重新接入请先 /unload 再 /register（直接 /register 会撞重复注册）"
+      }
+    _ => boundary_message(outcome)
+  }
+}
+
+///|
 /// 虚拟复合 Agent：嵌套子协同组对外的统一封装（FR-009）——
 /// 内部多 Agent 协同，对外呈现为单个 Agent（统一 ID、成员表、能力并集）。
 pub struct VirtualCompositeAgent {

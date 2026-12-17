@@ -1944,6 +1944,64 @@ COLLAB_PROBE: ok worst=4ms samples=3 sync=0 collab=yes done=1
     <p><strong>边界</strong>：① 探针会 <code>unload</code> + <code>register</code> 两个 Agent 并落一条任务——deep 本来就是写操作，但现在<strong>你的注册表里会固定多出两个评审员 Agent</strong>，要清就 <code>/unload a-1</code> <code>/unload a-2</code>。② 它验的是「抑制生效之后研讨不冻」，不是「LLM 收敛判断正常工作时的性能」：500ms 超时保证抑制必然生效，有意如此。③ 规则适配器的关键词表一旦改动，探针会退化成「没进研讨 → 缺席」而不是假绿——这就是 <code>sawCollab</code> 的用处。④ D86 那条文案缺陷（「请注册对应能力的 Agent」出现在「已注册但离线」时）本轮只登记未修。⑤ 仍只覆盖 Windows 桌面壳，CI 零覆盖。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">56</span>第五十四轮：一句文案把人送进了一条必然失败的路</h2>
+
+  <p>上一轮登记的 D86 这一轮修完。它的形状很小——一句提示语；它的后果不小——<strong>用户照提示去做，必然失败</strong>。</p>
+
+  <h3>场景复盘（这次是真的复现了）</h3>
+
+  <p>重打包、重启壳：注册表恢复 4 项，<code>/status</code> 报「在线 2｜离线 2」。提交「评审方案」——恢复回来的 <code>a-1</code>、<code>a-2</code> 心跳已过期被判离线（这是对的，页面重启后没人给它们发心跳），于是页面报：</p>
+
+  <pre><code>[主编排]以下能力暂无在线 Agent：评审方案，请注册对应能力的 Agent</code></pre>
+
+  <p>而 <code>/list</code> 里那两个 Agent 就在，能力就是 <code>[评审方案]</code>。用户照提示去 <code>/register</code>，拿到的是 <code>DuplicateRegistration</code>。<strong>一句话盖了两种状态，而这两种状态的修法完全相反</strong>：没有这个能力 → 去注册；有这个能力但不在线 → 去看状态、把它接回来。</p>
+
+  <h3>修法：把判定放在拿得到注册表的那一层</h3>
+
+  <ol>
+    <li><code>registry</code> 新增 <code>find_offline_by_capability</code>：<strong>不改组队口径</strong>（<code>find_by_capability</code> 仍然只返回在线），只给文案提供「离线侧有没有人」这个事实。</li>
+    <li><code>orchestration</code> 新增 <code>boundary_message_with_offline(outcome, offline)</code>：<code>offline</code> 为空时原样返回旧文案（不回归），非空时改成——「能力「X」已有 N 个 Agent 注册但都不在线（a-1、a-2）——心跳超时即判离线，不代表能力缺失；先 /list 看状态，要重新接入请先 /unload 再 /register（直接 /register 会撞重复注册）」。</li>
+    <li><code>engine</code> 新增私有 <code>boundary_text</code>：判定放在引擎而不是 orchestration——<strong>只有引擎拿得到注册表</strong>，能回答「这些能力有没有人注册过、他们现在在不在线」；orchestration 那边只知道「组不出队」这个结论。</li>
+  </ol>
+
+  <h3>D89：一个顺手的观察，解释了这条缺陷为什么能活这么久</h3>
+
+  <p>本想去界面验「确实没这个能力」那一半的旧文案，提交「翻译文档」却<strong>被受理并跑出了三个任务</strong>——因为能力匹配是「任一标签相交」，而示例团队的能力标签很宽（<code>撰写技术方案,撰写评审文档</code>）。</p>
+
+  <div class="callout">
+    <p>于是：<strong>能力缺口提示在真实使用里几乎只在「已注册但离线」时出现</strong>。「请注册」那句话的错，恰好落在它最常出现的那条路上——所以它一直被人读到，却一直没人发现它是错的（读的人要么以为是自己没注册，要么直接放弃了）。</p>
+  </div>
+
+  <h3>取证：引擎层一条负向，界面层一句真话</h3>
+
+  <pre><code>$ moon test core/engine --target native
+Total tests: 87, passed: 87, failed: 0.
+
+# 负向：把 boundary_text 的离线名单换成 []
+("capability_gap_says_registered_but_offline") failed  engine_test.mbt:378    # rc=2
+
+# 界面层（重启壳，在线 2 / 离线 2，提交「评审方案」）
+[主编排]能力「评审方案」已有 2 个 Agent 注册但都不在线（a-1、a-2）——心跳超时即判离线，
+不代表能力缺失；先 /list 看状态，要重新接入请先 /unload 再 /register（直接 /register 会撞重复注册）</code></pre>
+
+  <p>界面那一行是本轮最有说服力的证据：同样的操作、同样的状态，修前是「请注册」，修后是「注册了但不在线，怎么办」。<strong>文案修没修对，看它把人指向哪条路。</strong></p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>252</strong>、js <strong>275</strong>，失败 0（本轮 +1）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.2%</strong></td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE ok</code> + <code>COLLAB_PROBE: ok worst=6ms samples=3 sync=0 collab=yes done=1</code></td></tr>
+    <tr><td>G16</td><td><code>✓ 引擎里 2 处同步 LLM 调用全部记账</code></td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 文案写死了「心跳超时即判离线」这句因果——若将来做「恢复时自动上线」，要改的是判定而不是文案。② <code>find_offline_by_capability</code> 只认 <code>Offline</code>、不认 <code>Revoked</code>（吊销是主动处置，不该出现在「接回来」的提示里），这条区分只在注释里、没钉用例。③ <code>missing</code> 里任一能力与某离线 Agent 任一标签相交就算「离线侧有人」，N 的口径是「具备其中任一能力」。④ 这条路径仍无桌面壳级自动化：造出「注册但离线」状态的成本与 <code>-CollabProbe</code> 相当，本轮用人工复现 + 引擎用例代替。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
