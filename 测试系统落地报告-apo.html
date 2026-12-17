@@ -2229,6 +2229,62 @@ $ bash scripts/check_doc_constants.sh --selftest
     <p><strong>边界</strong>：① 只核对三个数字（被复述最多、真值唯一的），不是「所有该核对的」——<code>MAX_PLAN_DEPTH</code>、<code>DEFAULT_MAX_CLOCK_SKEW_MS</code> 在文档里没有稳定句式，硬加只会做出误报。② 判据是正则 + 句式约定：把「默认 60 秒」改写成「默认一分钟」，门禁会当成「没复述」而跳过——<strong>它守得住格式，守不住语义</strong>。③ 结果不进 CI：同 G16，判据是仓库内部的源码与文档形状，本机与 CI 读同一份，跑两次不增信息。④ 它守的是「文档与代码一致」，不是「文档说得对」——代码本身错了，门禁只会帮着一错到底。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">60</span>第五十八轮：「卸载」只卸了半个身子</h2>
+
+  <p>这一轮不是从边界来的，是一个问句——<code>/unload</code> 到底卸载了什么？答案是：<strong>只卸了注册表，没卸执行体</strong>。</p>
+
+  <table>
+    <tr><th>读数</th><th>结论</th></tr>
+    <tr><td><code>cmd_unload</code></td><td>只做 <code>self.registry.unregister(agent_id)</code>；引擎里的第二张表 <code>self.runners</code>（<code>set_runner</code> 写入的行为注入点）<strong>没被碰过</strong></td></tr>
+    <tr><td><code>sweep_heartbeats_at</code> 跳过判据</td><td><code>!self.runners.contains(agent_id.text())</code>——有 runner 的条目不参与心跳判定</td></tr>
+  </table>
+
+  <h3>两条后果，先红后修</h3>
+
+  <pre><code># ① 行为继承：注册 → 注入行为 → 卸载 → 重新接入 → 提交任务
+("unload_drops_injected_runner_so_re_register_is_clean") failed  :36   `true` is not false
+   交付物里出现上一个实例的执行体输出「STALE-RUNNER：旧执行体」
+
+# ② 心跳分岔：同一序列后 sweep(now + 120s)
+("unloaded_agent_does_not_keep_skipping_heartbeat") failed  :52   `0 != 1`
+   标记 0 条——这条 Agent 永不判离线；同样的命令在没注入过 runner 的 Agent 上照常生效</code></pre>
+
+  <div class="callout">
+    <p>两条其实是同一件事的两面：<strong>同一个 id 的命运，取决于它的历史，而不取决于它当下的配置</strong>。用户以为「卸载 = 清空」，实际拿到的是一个带着前任执行体的新实例；而这条实例偏偏又是唯一不受「心跳超时判离线」管的那一种。</p>
+  </div>
+
+  <h3>修法：一行</h3>
+
+  <pre><code>self.runners.remove(agent_id.text())</code></pre>
+
+  <p><code>cmd_unload</code> 的成功分支加这一行。<strong>「卸载」做一个半截，比不做更难查</strong>：它让两条规范行为（干净接入、心跳超时判离线）在同一条命令上分岔。</p>
+
+  <h3>D95：它为什么活了这么久</h3>
+
+  <p>这个缺陷从 T017（执行链接入）起就在，一直活到今天——<strong>它没被任何门禁发现，因为它不改变任何一条既有断言</strong>：既有用例里 <code>/unload</code> 与 <code>set_runner</code> 从未同时出现。</p>
+
+  <p>这是「用例覆盖面」与「状态空间」之间那道永久的缝：每个用例各自成立，<strong>交叉处没人去过</strong>。它也不在 trace_matrix 的视野里——那张表对齐的是「需求—实现—用例」，而这里漏的不是需求，是一个从来没被写成需求的状态组合。</p>
+
+  <h3>D96：修完还剩一条顺序依赖</h3>
+
+  <p><code>set_runner</code> 是覆盖式写入，不检查该 Agent 是否在注册表里。于是「先注入、后注册」仍能造出「runner 在、条目在、但没人知道它属于哪一次接入」。这条<strong>登记不修</strong>：拒绝注入会牵动装配层的初始化顺序（demo 团队是先注入后注册还是反过来，要重新核），而修它带不来用户可见的差别。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>259</strong>、js <strong>282</strong>，失败 0（本轮 +2）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.3%</strong>（上一轮 93.2%，新增的清理分支被用例走到）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE: ok worst=14ms samples=3 sync=0</code> + <code>COLLAB_PROBE: ok worst=4ms samples=3 sync=0 collab=yes done=1</code></td></tr>
+    <tr><td>G16 / G17</td><td>2 处同步调用全部记账 / 文档读数自检 3 条 + 三组数字一致</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 修完之后「重新接入 = 干净实例」成为规范；若将来把 <code>runners</code> 持久化（现在不持久化，恢复后全走虚拟执行），这条要一起改。② <strong>没有界面级取证</strong>：界面上没有「给同一个 id 先注入行为、再卸载」的入口——demo 团队自带注入、<code>/register</code> 无注入，<strong>这个操作序列造不出来</strong>，只有单元层能表达它。③ 心跳跳过判据本身没变，只是不再被卸载路径污染：恢复出来的 Agent 一律走虚拟执行、一律受心跳管，这条不对称仍在。④ <code>/unload</code> 仍不吊销凭证（旧凭证 Active），这是 D1 定下的分工，本轮没动。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

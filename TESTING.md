@@ -1070,6 +1070,33 @@ $ bash scripts/check_doc_constants.sh --selftest
 
 **边界**：① 只核对三个数字（被复述最多、真值唯一的），不是「所有该核对的」——`MAX_PLAN_DEPTH` 等没有稳定句式，硬加只会误报。② 判据是正则 + 句式约定：把「默认 60 秒」改写成「默认一分钟」会被当成「没复述」而跳过——**守得住格式，守不住语义**。③ 不进 CI（同 G16，本机与 CI 读同一份仓库）。④ 它守「文档与代码一致」，不守「文档说得对」。
 
+**6.35 T074：「卸载」只卸了半个身子**
+
+一句话概括：这轮不是从边界来的，是一个问句——`/unload` 到底卸载了什么？答案是：只卸了注册表，没卸执行体。
+
+| 读数 | 结论 |
+|---|---|
+| `cmd_unload` | 只做 `self.registry.unregister(agent_id)`；`self.runners`（`set_runner` 写入的行为注入表）没被碰过 |
+| `sweep_heartbeats_at` 跳过判据 | `!self.runners.contains(agent_id.text())`——有 runner 的条目不参与心跳判定 |
+
+**两条后果，先红后修**：
+
+```
+("unload_drops_injected_runner_so_re_register_is_clean") failed  :36   `true` is not false
+   → 卸载后重新接入同 id，交付物里出现上一个实例的执行体输出「STALE-RUNNER：旧执行体」
+("unloaded_agent_does_not_keep_skipping_heartbeat") failed  :52   `0 != 1`
+   → 同一序列后 sweep(now+120s) 标记 0 条：这条 Agent 永不判离线
+```
+
+同一件事的两面：**同一个 id 的命运取决于它的历史，而不取决于它当下的配置**。
+
+**修法**：`cmd_unload` 成功分支加 `self.runners.remove(agent_id.text())`。修后 engine 94/94、四目标 259/259（js 282）。
+
+**D95**：卸载半个身子，从 T017 起就在——**没被任何门禁发现，因为它不改变任何一条既有断言**：既有用例里 `/unload` 与 `set_runner` 从未同时出现。这是「用例覆盖面」与「状态空间」之间那道永久的缝。
+**D96**：`set_runner` 是覆盖式写入、不检查 Agent 是否在注册表里，「先注入后注册」仍能造出归属不明的 runner。**登记不修**：拒绝注入会牵动装配层的初始化顺序，且没有用户可见差别。
+
+**边界**：① 修后「重新接入 = 干净实例」成为规范；将来的 runners 持久化要一起改。② 无界面级取证：界面上没有「给同一 id 先注入再卸载」的入口（demo 团队自带注入、`/register` 无注入），只有单元层能表达。③ 心跳跳过判据本身没变，只是不再被卸载路径污染——恢复出来的 Agent 一律走虚拟执行、一律受心跳管，这条不对称仍在。④ `/unload` 仍不吊销凭证（旧凭证 Active），这是 D1 定下的分工，本轮没动。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

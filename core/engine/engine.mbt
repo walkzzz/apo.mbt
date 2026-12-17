@@ -704,6 +704,11 @@ fn Engine::cmd_unload(
   }
   match removed {
     Ok(_) => {
+      // T074：卸载也要摘掉执行体。否则同一个 id 重新接入会带着上一个实例的行为回来，
+      // 而 `sweep_heartbeats_at` 的跳过判据正是 `runners.contains`——残留 runner 会让
+      // 这条 Agent 永不判离线。「卸载」做一个半截，比不做更难查：它让两条规范行为
+      // （干净接入、心跳超时判离线）在同一条命令上分岔。
+      self.runners.remove(agent_id.text())
       self.audit_log(
         "UNREGISTER",
         agent_id.text(),
