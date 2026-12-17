@@ -2152,6 +2152,83 @@ $ moon test --target all
     <p><strong>边界</strong>：① 造 <code>Revoked</code> 条目靠白盒直接改 <code>engine.registry.entries</code>——<strong>测试专用通道，不是产品能力</strong>；用例守的是「如果它可达」，不是「它现在可达」。② <code>/status</code> 是给人看的字符串，UI 层不解析它；脚本若 grep「离线 N」依赖「｜离线 N，」片段连续，本轮保持了它，但这条约束没有门禁守着。③ 没把 <code>Revoked</code> 变成可达，也没删掉它——这条不决断留在类型层，是有意的悬置。④ 无界面级取证：「吊销 1」这一栏在界面上<strong>造不出来</strong>（见①），只有引擎层读数。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">59</span>第五十七轮：把「我们说过的话」变成一道门禁</h2>
+
+  <p>前几轮一直在做同一件事——把说过的话变成可核对的读数。但有一类话一直没人守：<strong>文档里复述的数字</strong>。</p>
+
+  <table>
+    <tr><th>说法</th><th>出现在</th><th>唯一的代码真值</th></tr>
+    <tr><td>「命令表（16 条斜杠命令）」</td><td>README §3</td><td><code>/help</code> 文案里的 <code>APO 命令表（16）：</code></td></tr>
+    <tr><td>「心跳阈值（<code>?hb=&lt;秒&gt;</code>）：默认 60 秒」</td><td>README §6</td><td><code>DEFAULT_HEARTBEAT_TIMEOUT_MS = 60_000L</code></td></tr>
+    <tr><td>「达到轮次上限 10 未收敛」</td><td>README 示例</td><td><code>DEFAULT_MAX_ROUNDS = 10</code></td></tr>
+  </table>
+
+  <p>这三个数字被复述了很多轮。改动其中任何一个常量，README 会立刻变成假话，而 <strong>G1–G16 全都还是绿的</strong>——没有一道门禁读文档。</p>
+
+  <h3>做法：只核对「有唯一真值」的数字</h3>
+
+  <p><code>scripts/check_doc_constants.sh</code>，挂成 <strong>G17</strong>。它不是全文数字扫描——那样会把 quality-log 里「阈值压到 4s 实测」这类一次性读数也当成契约，最后只能逼人删掉有用的证据。它只核对四组：</p>
+
+  <ol>
+    <li><code>/help</code> 文案<strong>自洽</strong>：自称 N 条，文案里真实列出的命令数必须也是 N（先抓「文案自己撒谎」）。</li>
+    <li>命令条数：<code>/help</code> 实际条数 = README「命令表（N 条…）」。</li>
+    <li>默认心跳：「默认 N 秒」= <code>DEFAULT_HEARTBEAT_TIMEOUT_MS / 1000</code>。</li>
+    <li>轮次上限：「轮次上限 N」= <code>DEFAULT_MAX_ROUNDS</code>。</li>
+  </ol>
+
+  <p>文档没写某项则跳过——不强制必须复述，只要求「写了就得对」。</p>
+
+  <div class="callout">
+    <p><strong>D93（本轮最有价值的发现）</strong>：命令数第一版是 <code>grep -oE '(\||：)/[a-z]+'</code> 扫<strong>整个</strong> <code>engine.mbt</code>，得到 16——正好等于真值。但那 16 个来自<strong>别的行</strong>：<code>/help</code> 那一行的分隔符是 <code>" | /exit"</code>（<code>|</code> 与 <code>/</code> 之间有空格），旧正则根本匹配不上。</p>
+    <p><strong>一个凑巧对上的读数，比错的读数更危险</strong>：它不会红，也不会让人发现判据是错的。直到 <code>--selftest</code> 用「两条命令」的最小样例跑出「自称 2 条、实际 1 条」，才把它抓出来。</p>
+  </div>
+
+  <h3>取证：正的、两条负向、三条自检</h3>
+
+  <pre><code>$ bash scripts/check_doc_constants.sh
+  ✓ 命令表自洽：/help 自称 16 条，实际列出 16 条
+  ✓ 默认心跳：代码 60s = README 60s
+  ✓ 轮次上限：代码 10 = README 10
+  ✓ 命令表条数：代码 16 = README 16
+✓ 文档读数与代码常量一致（命令 16 条 / 心跳 60s / 轮次上限 10）
+
+# 负向一：README 的「默认 60 秒」改成「默认 45 秒」
+  ✗ 默认心跳漂移：代码 60s ≠ README 45s（README.md）        # rc=1
+# 负向二：代码常量改成 90_000L（改常量、忘改文档）
+  ✗ 默认心跳漂移：代码 90s ≠ README 60s（README.md）        # rc=1
+
+$ bash scripts/check_doc_constants.sh --selftest
+  ✓ 一致时不报错
+  ✓ 心跳不一致会红
+  ✓ 命令数不一致会红</code></pre>
+
+  <p>两个负向分别从「文档改错」和「代码改错」两个方向打：<strong>门禁要能在任何一侧漂移时红，而不只是被人改文档时才红</strong>。负向二模拟的正是这道门禁存在的理由。</p>
+
+  <h3>D94：我自己的新脚本，先被自己的旧门禁拦下</h3>
+
+  <p>这个脚本第一次跑进全量门禁时，是 <strong>G12</strong> 先红的：<code>$doc_rounds（</code> 这种「多字节字符紧跟变量展开」的写法，在 macOS 的 bash 3.2 上会把变量名读串。</p>
+
+  <div class="callout">
+    <p>我写过这条门禁、也写过它的说明，还是在<strong>新脚本里</strong>犯了同一个错。G12 的价值不在于它抓过多少次，而在于它抓得住<strong>写门禁的人</strong>。</p>
+  </div>
+
+  <h3>全量门禁 rc=0（G17 已入列）</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>257</strong>、js <strong>280</strong>，失败 0（本轮无新增用例）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.2%</strong></td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE: ok worst=12ms samples=3 sync=0</code> + <code>COLLAB_PROBE: ok worst=5ms samples=3 sync=0 collab=yes done=1</code></td></tr>
+    <tr><td>G16</td><td>引擎里 2 处同步 LLM 调用全部记账</td></tr>
+    <tr><td><strong>G17</strong></td><td>自检 3 条 + <code>文档读数与代码常量一致（命令 16 条 / 心跳 60s / 轮次上限 10）</code></td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 只核对三个数字（被复述最多、真值唯一的），不是「所有该核对的」——<code>MAX_PLAN_DEPTH</code>、<code>DEFAULT_MAX_CLOCK_SKEW_MS</code> 在文档里没有稳定句式，硬加只会做出误报。② 判据是正则 + 句式约定：把「默认 60 秒」改写成「默认一分钟」，门禁会当成「没复述」而跳过——<strong>它守得住格式，守不住语义</strong>。③ 结果不进 CI：同 G16，判据是仓库内部的源码与文档形状，本机与 CI 读同一份，跑两次不增信息。④ 它守的是「文档与代码一致」，不是「文档说得对」——代码本身错了，门禁只会帮着一错到底。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

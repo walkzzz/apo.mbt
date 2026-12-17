@@ -10,6 +10,7 @@
 #   / G10 GUI 故事（UI_GATE=0 关）/ G12 多字节紧邻变量 / G13 桌面壳契约
 #   / G14 桌面壳真实启动（默认含 --deep 真跑一次编排；DESKTOP_DEEP=0 退回只读）
 #   / G15 远端归因分类器自检（纯本地：整 run 服务端故障 vs 真容量）
+#   / G17 文档读数与代码常量对齐（16 条命令 / 默认 60s / 轮次上限 10）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -327,6 +328,18 @@ bash scripts/check_sync_llm_paths.sh --selftest > _build/gate_sync_llm_selftest.
 bash scripts/check_sync_llm_paths.sh > _build/gate_sync_llm.log 2>&1 \
   && pass "$(grep -m1 '^✓ ' _build/gate_sync_llm.log | sed 's/^✓ //')" \
   || fail "有同步 LLM 调用没记账（见 _build/gate_sync_llm.log）"
+
+# G17（T073）：文档里说过的数字，必须与代码里的常量一致。
+# 为什么需要它：「16 条命令」「默认 60 秒」「轮次上限 10」被复述了很多轮，每个都只有
+# 一个代码真值，却没有任何东西拦着它们漂移——改了常量忘了改 README，文档就开始撒谎，
+# 而其他门禁全都还是绿的。只核对有唯一真值的数字，不做全文数字扫描。
+step "G17 文档读数与代码常量对齐（check_doc_constants.sh：命令条数 / 默认心跳 / 轮次上限）"
+bash scripts/check_doc_constants.sh --selftest > _build/gate_doc_constants_selftest.log 2>&1 \
+  && pass "文档读数自检 $(grep -c '^  ✓' _build/gate_doc_constants_selftest.log) 条（一致 / 心跳漂移 / 命令数漂移）" \
+  || fail "文档读数自检不过（见 _build/gate_doc_constants_selftest.log）"
+bash scripts/check_doc_constants.sh > _build/gate_doc_constants.log 2>&1 \
+  && pass "$(grep -m1 '^✓ ' _build/gate_doc_constants.log | sed 's/^✓ //')" \
+  || fail "文档里有数字与代码常量不一致（见 _build/gate_doc_constants.log）"
 
 echo ""
 echo "============================================"
