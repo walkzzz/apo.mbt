@@ -302,11 +302,44 @@ if [ "$DEEP" = "1" ]; then
       sed -n '1,20p' "$DEEP_OUT" | sed 's/^/      /' >&2
       ;;
   esac
+
+  # ---- 超时探针（T065）：超时之后到底冻不冻界面 ----
+  # 为什么单独一段：上面那条 deep 证明的是「预取成功时能跑出编排」，而 T063 的边界
+  # 说的是「一旦超时就转同步通道、界面冻住」。只看文案验不了这件事——旧实现照样会
+  # 打一句慢提示，然后把主线程冻 187 秒。所以这里量 CDP 往返耗时。
+  # 判据：真的触发了超时 + 最慢往返 < 3000ms + 本轮没有「LLM 解析：」。
+  PROBE_OUT="_build/desktop_timeout_probe.log"
+  "$PWSH" -NoProfile -File "$SMOKE" -Port "$PORT" -Task "$TASK_DEEP" \
+    -TimeoutProbe > "$PROBE_OUT" 2>&1
+  prc=$?
+  if [ "$prc" = "0" ]; then
+    ok "超时路径：$(grep -m1 '^结论：' "$PROBE_OUT" | sed 's/^结论：//')"
+    grep -m1 '^TIMEOUT_PROBE: ok' "$PROBE_OUT" | sed 's/^/      /'
+  else
+    case "$prc" in
+      3)
+        skip "超时路径：500ms 内模型就回了，本轮验不到超时（不是缺陷，见 ${PROBE_OUT}）"
+        ;;
+      4)
+        bad "探针拒绝下结论：产物比源码旧（打包被占用时静默失败，见 ${PROBE_OUT}）"
+        sed -n '1,20p' "$PROBE_OUT" | sed 's/^/      /' >&2
+        ;;
+      1)
+        bad "超时之后主线程被占住（同步通道仍在参与；见 ${PROBE_OUT}）"
+        sed -n '1,20p' "$PROBE_OUT" | sed 's/^/      /' >&2
+        ;;
+      *)
+        bad "超时探针返回 ${prc}（见 ${PROBE_OUT}）"
+        sed -n '1,20p' "$PROBE_OUT" | sed 's/^/      /' >&2
+        ;;
+    esac
+  fi
 fi
 
 if [ "$STATUS" = "0" ] && [ "$DEEP" = "1" ]; then
   echo "EVIDENCE: cond=verified+deep"
   echo "  ✓ 桌面壳真实启动成立，且提交一次任务能跑出编排"
+  echo "  ✓ 超时路径也验过：预取超时之后不再进同步通道（T065）"
 elif [ "$STATUS" = "0" ]; then
   echo "EVIDENCE: cond=verified"
   echo "  ✓ 桌面壳真实启动成立（产物在位 + CDP 就绪 + 首屏/持久层可读）"

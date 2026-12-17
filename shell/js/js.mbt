@@ -29,6 +29,23 @@ pub extern "js" fn page_origin() -> String =
   #| }
 
 ///|
+/// 读 URL 查询参数里的正整数（T065 诊断开关专用）。
+///
+/// 为什么需要它：`?hb=<秒>` 早就用同一套办法把心跳阈值调小，用来在几秒内演示
+/// 「全员离线」；「预取超时之后不再进同步通道」这件事同样要能低成本复现——
+/// 否则验一次得真等 240 秒。它只改一个数字，不改任何判定逻辑，解析不出就回退默认值，
+/// 所以拿它当「造假绿」的后门不成立：超时之后走的是真实代码路径。
+pub extern "js" fn query_int(name : String, fallback : Int32) -> Int32 =
+  #| (name, fallback) => {
+  #|   try {
+  #|     const raw = new URLSearchParams(location.search).get(name);
+  #|     if (raw === null) { return fallback; }
+  #|     const n = parseInt(raw, 10);
+  #|     return Number.isFinite(n) && n > 0 ? n : fallback;
+  #|   } catch (e) { return fallback; }
+  #| }
+
+///|
 /// 非流式 HTTP POST（LLM 客户端专用）。headers_json 为 JSON 对象字符串；
 /// on_done(ok, body)：ok 为响应状态 2xx，body 为响应文本；网络错误回调 (false, "")。
 pub extern "js" fn fetch_post_json(

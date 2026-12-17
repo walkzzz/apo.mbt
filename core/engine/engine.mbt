@@ -224,6 +224,12 @@ pub struct Engine {
   mut prefetched_for : String
   // 预取解析的来源名（/status 与受理提示要如实写明是哪条链给的解析）
   mut prefetched_source : String
+  // T065：「这一条任务别再走同步 LLM」的标记。装配层的异步预取已经等满了上限
+  // （240s 都没回），此时再让引擎用**同步** XHR 试一次，代价是主线程整整冻住
+  // 同样的时长甚至更久——同步 XHR 按规范不吃 timeout，没有任何办法中断它。
+  // 所以超时之后不是「再等一次」，而是「这一轮按规则走，并如实说没等到」。
+  // 仍然按任务文本匹配：连提两个任务时，标记只对触发它的那一条生效。
+  mut skip_sync_llm_for : String
 }
 
 ///|
@@ -255,6 +261,7 @@ pub fn Engine::new(now_ms : Int64) -> Engine {
     prefetched_parse: None,
     prefetched_for: "",
     prefetched_source: "",
+    skip_sync_llm_for: "",
   }
 }
 
@@ -373,6 +380,19 @@ pub fn Engine::prefetch_parse(
 /// 是否有待消费的预取结果（装配层据此判断要不要再发起异步请求）。
 pub fn Engine::has_prefetched_parse(self : Engine) -> Bool {
   self.prefetched_parse is Some(_)
+}
+
+///|
+/// 声明「这一条任务不要再走同步 LLM」（T065）。
+///
+/// 调用方只有一处：装配层在预取**超时**时调用。语义是「异步通道已经等满了上限，
+/// 别再拿同步通道去换一次同样的等待」——同步 XHR 的等待不占异步、直接压主线程，
+/// 而且没有超时可设（按规范 `xhr.timeout` 对同步请求无效），一旦进去就只能等它结束。
+///
+/// 一次性、按文本匹配：连提两个任务时，标记只对触发它的那一条生效，
+/// 不会让后一条莫名其妙地也失去模型解析。
+pub fn Engine::skip_sync_llm_for(self : Engine, task_text : String) -> Unit {
+  self.skip_sync_llm_for = task_text
 }
 
 ///|
@@ -741,21 +761,33 @@ fn Engine::run_task_text(
       (@orchestration.breakdown_from_parse(parsed, text), note, true)
     }
     _ =>
-      match self.llm {
-        Some(adapter) =>
-          match
-            @orchestration.llm_task_breakdown_with_vocab(
-              adapter, text, vocabulary,
-            ) {
-            Some(b) => (b, self.llm_parse_note(), true)
-            None =>
-              (
-                rule_breakdown(text),
-                "（LLM 解析失败，已回退规则解析）",
-                false,
-              )
-          }
-        None => (rule_breakdown(text), "", false)
+      // T065：装配层的异步预取已经超时（等满上限还没回），这一条别再进同步通道。
+      // 同步 XHR 没有超时可设，进去就是主线程真冻住——「慢」已经见过一次，
+      // 不该再让用户看第二次同样的等待，只是这次连界面都不动。
+      if self.skip_sync_llm_for != "" && self.skip_sync_llm_for == text {
+        self.skip_sync_llm_for = ""
+        (
+          rule_breakdown(text),
+          "（LLM 在限时内没有返回，本条任务按规则解析）",
+          false,
+        )
+      } else {
+        match self.llm {
+          Some(adapter) =>
+            match
+              @orchestration.llm_task_breakdown_with_vocab(
+                adapter, text, vocabulary,
+              ) {
+              Some(b) => (b, self.llm_parse_note(), true)
+              None =>
+                (
+                  rule_breakdown(text),
+                  "（LLM 解析失败，已回退规则解析）",
+                  false,
+                )
+            }
+          None => (rule_breakdown(text), "", false)
+        }
       }
   }
   let root = self.tasks.create_root(text)

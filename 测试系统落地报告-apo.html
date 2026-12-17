@@ -1603,6 +1603,85 @@ qwen3:8b     6.0 GB   31%/69% CPU/GPU    4096      冷启动 187s</code></pre>
     <p><strong>远端读数（提交 89942fa 跑完后补）</strong>：<code>#57</code> 三个 workflow 全绿——<code>stable_check</code> <strong>success 1m 50s</strong>、<code>pages-deploy</code> success 39s、<code>ui_gate</code> success 1m 47s，<code>ci_status.sh --limit 2</code> 判 <strong>rc=0</strong>。这条读数本身又是一份证据：<strong>同一份代码，<code>#56</code> 是 15m3s 的红，<code>#57</code> 是 1m50s 的绿</strong>，中间没有任何代码改动（<code>#57</code> 的 diff 只加了分类器、自检与文档）——这正是 <code>server-all</code> 那句判词想说的：不是门禁坏了，是平台那段时间坏了。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">51</span>第四十九轮：超时之后，不要再进那扇会冻住人的门</h2>
+
+  <p>T063 把「冻结三分钟」换成了「看得见的三分钟」——等待被挪到异步阶段，界面能动了。但那一轮自己写下的边界②还留在那里：<strong>超过 240 秒，装配层仍会发 <code>TaskReady</code>，引擎拿同步 XHR 再问一遍，那 187 秒照样砸在主线程上</strong>。这一轮去消掉它。</p>
+
+  <h3>先把方向改对：不是给同步通道加超时</h3>
+
+  <p>最直接的想法是「给同步通道也加个超时」。这条路走不通：<code>XMLHttpRequest</code> 在同步模式下<strong>按规范忽略 <code>xhr.timeout</code></strong>，写上去不生效——那等于贴了一行假代码，看起来防住了，其实没有。</p>
+
+  <p>所以方向反过来：<strong>不是让同步通道学会超时，而是别让它进去</strong>。T062 时「超时后再用同步通道试一次」是对的，因为那时超时是 12s/30s，模型只是慢；现在超时已经是 240s，比实测最慢冷启动（<code>qwen3:8b</code> 187s）还宽，<strong>再超时就不该再拿主线程赌一遍</strong>。</p>
+
+  <pre><code>超时 → Engine::skip_sync_llm_for(task_text) → run_task_text 直接走规则 → 「（LLM 在限时内没有返回，本条任务按规则解析）」</code></pre>
+
+  <h3>四个缺陷，其中一个是「我在取证」这件事坏了</h3>
+
+  <table>
+    <tr><th>编号</th><th>现象</th><th>根因</th></tr>
+    <tr><td>D74</td><td>预取超时后装配层发 <code>TaskReady</code>，引擎用同步 XHR 再问一遍，187 秒全砸在主线程</td><td>超时的语义是「这条别再等」，实现却是「换条路再等一遍」</td></tr>
+    <tr><td>D75</td><td>负向版量到 <code>4846ms</code> 主线程被占住，探针却报「本轮验不到」<code>rc=3</code></td><td>判据顺序写反：先判「有没有抓到超时专属文案」，没抓到就落进缺席分支——<strong>硬读数被软文案否决</strong></td></tr>
+    <tr><td>D76</td><td>恢复代码、重新打包、复测仍报 <code>3541ms</code>，与预期相反，于是去查引擎和降级分支</td><td>打包时 <code>apo.exe</code> 还在跑，<code>rename</code> 旧目录 <code>Access is denied</code>（rc=1）；错误行被 <code>Select-Object -Last 2</code> 挤掉、<code>$LASTEXITCODE</code> 又被后一条命令覆盖——<strong>跑的是上一版产物</strong></td></tr>
+    <tr><td>D77</td><td>给打包加「进程占用就先报错」的保护，首次实现静默失效</td><td>git-bash 把 <code>tasklist /FI</code> 的 <code>/FI</code> 当路径转成 <code>C:/Program Files/Git/FI</code></td></tr>
+  </table>
+
+  <div class="callout">
+    <p>D76 是这一轮最贵的一条。它让「代码对不对」这个问题污染成了「产物是不是新的」：探针的结论<strong>只对某一份产物成立</strong>，而产物新旧当时只靠眼睛看 mtime。更糟的是我自己把它藏了起来——<code>Select-Object -Last 2</code> 把失败行裁掉，<code>$LASTEXITCODE</code> 只记最后一条命令，于是「打包失败」伪装成了「打包成功 + 代码没生效」。</p>
+  </div>
+
+  <h3>修法：七处，两处在门禁里</h3>
+
+  <table>
+    <tr><th>#</th><th>改动</th><th>为什么</th></tr>
+    <tr><td>1</td><td><code>Engine</code> 新增 <code>mut skip_sync_llm_for</code> + <code>pub fn Engine::skip_sync_llm_for(self, task_text)</code></td><td>把「这条别再等」这件事变成引擎能记住的状态</td></tr>
+    <tr><td>2</td><td><code>run_task_text</code> 的 <code>_ =&gt;</code> 分支前置判断：命中就 <code>rule_breakdown</code> + 「（LLM 在限时内没有返回，本条任务按规则解析）」，<code>used_llm=false</code></td><td>命中时<strong>根本不调 <code>self.llm</code></strong>——不是「跳过等待」，是「不进那条路」</td></tr>
+    <tr><td>3</td><td>装配层超时分支先标记再发 <code>TaskReady</code>；文案改「本条任务按规则解析（<strong>不是降级</strong>）」+ 不再承诺同步等待 + 「再提交一次通常几秒内有结果」</td><td>同一队列、顺序成立；文案不能再承诺一件我们故意不做的事</td></tr>
+    <tr><td>4</td><td>新增 <code>?llm_timeout=&lt;ms&gt;</code>（<code>@js.query_int</code>，与 <code>?hb=</code>、<code>?demo=</code> 同族）</td><td>只改数字不改判定——把「240 秒之后」压缩成几十秒可取证，否则这条路径要 4 分钟才验一次</td></tr>
+    <tr><td>5</td><td><code>desktop_smoke.ps1 -TimeoutProbe</code>：CDP 注入 → 提交 → 每 300ms 新建连接测 <code>Runtime.evaluate</code> 往返，<strong>先判 <code>worst -ge 3000</code> 再判文案</strong>，三态 0/1/3</td><td>判据是<strong>测量</strong>不是读文案；主线程被占住不需要文案背书</td></tr>
+    <tr><td>6</td><td><code>Assert-FreshArtifact</code>：跑探针前比 <code>apo.exe</code> 与 <code>shell/app|js|ui</code> 的 mtime，旧了 <code>exit 4</code></td><td>D76 的补强：探针先自证「我验的是这一份产物」</td></tr>
+    <tr><td>7</td><td><code>package.sh --release</code> 占用前置检查（<code>exit 5</code>）+ <code>check_desktop_runtime.sh</code> 增「超时路径」段与 <code>exit 4</code> 判红分支</td><td>源头上提前报错，别让 rename 的 <code>Access denied</code> 埋在中段</td></tr>
+  </table>
+
+  <h3>取证：三态加两个前置失败态，全部走到</h3>
+
+  <pre><code>$ pwsh -File scripts/proton/desktop_smoke.ps1 -Port 9223 -Task 撰写技术方案 -TimeoutProbe
+  采样 3 次，最慢往返 14ms；本轮出现超时专属句：是
+  本轮新增：[主编排]任务已受理：撰写技术方案（任务 task-95，…）（LLM 在限时内没有返回，本条任务按规则解析）
+结论：超时之后没有进同步通道（主线程全程毫秒级响应），本条按规则解析
+TIMEOUT_PROBE: ok worst=14ms samples=3                                  # rc=0
+
+# 负向：注释掉 skip_sync_llm_for 调用 + HTTP keep_alive:0 卸载模型
+  采样 27 次，最慢往返 3528ms；本轮出现超时专属句：否
+结论：超时之后主线程被占住了 3528ms——同步通道还在参与                  # rc=1
+
+# 缺席：模型比 500ms 快（如实报「本轮验不到」，不当通过也不当红）
+结论：500ms 内没有出现超时专属句……本轮验不到，如实报缺席                 # rc=3
+
+# 产物旧：把 apo.exe 的 mtime 改到 2020 年
+结论：desktop-dist\apo\apo.exe 比 shell\app\app.mbt 旧——先重新打包        # rc=4
+
+# 占用：起壳后再打包
+✗ 有 apo.exe 正在运行：先关掉再打包（package 需要 rename desktop-dist/apo）  # rc=5</code></pre>
+
+  <p>正向这次刻意先 <code>keep_alive:0</code> 卸载模型再跑：14ms 的往返说明<strong>那 500ms 的超时之后，主线程一次都没有被占</strong>，而同一条任务的消息里写着「（LLM 在限时内没有返回，本条任务按规则解析）」——两件事同时成立，才是这条路径真的被切断。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>247</strong>、js <strong>270</strong>（T065 新增 native 2 条 + js 3 条），失败 0；release 同数</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.1%</strong>（≥90%）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>✓ 超时路径：超时之后没有进同步通道（主线程全程毫秒级响应），本条按规则解析</code> + <code>TIMEOUT_PROBE: ok worst=15ms samples=3</code></td></tr>
+    <tr><td>G15</td><td>归因分类器自检 6 条通过</td></tr>
+    <tr><td>其余</td><td>G1–G3、G6–G9、G11–G13 全通过</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 被切断的只有「<strong>超时之后</strong>再进同步通道」这一条路；<code>SyncTransport</code> 本身还在——预取失败（HTTP 4xx/5xx）、或某条任务压根没预取时，仍会用同步 XHR。真正异步化要引擎侧支持，不在本轮。② <code>skip_sync_llm_for</code> 按 <code>task_text</code> 精确匹配、<strong>不是按任务 id</strong>：同一句话被标记后又被提交，会一直按规则解析，直到下一次预取成功覆盖。语料里没有同文本并发任务，<strong>未实证</strong>。③ 探针是<strong>测量</strong>，模型比 500ms 快就 <code>rc=3</code> 缺席（G14 里这一项因此可能 skip）；为不产生副作用，探针不自己去卸载模型，冷启动由人制造。④ 3000ms 是经验阈值（正常 13–15ms vs 冻结 3528–4846ms，差两个量级），不是从规范推出来的。⑤ 只覆盖 Windows 桌面壳（CDP + WebView2）；CI 不跑桌面壳，这条链路在 CI 上仍是<strong>零自动化覆盖</strong>。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

@@ -61,6 +61,7 @@ pub struct Engine {
   mut prefetched_parse : @llm.TaskParse?
   mut prefetched_for : String
   mut prefetched_source : String
+  mut skip_sync_llm_for : String
 }
 pub fn Engine::attach_storage(Self, &@types.StoragePort) -> Unit
 pub fn Engine::bring_agent_online(Self, @types.AgentId) -> Bool
@@ -82,6 +83,7 @@ pub fn Engine::set_heartbeat_timeout_ms(Self, Int64) -> Unit
 pub fn Engine::set_llm(Self, &@llm.LlmAdapter) -> Unit
 pub fn Engine::set_llm_chain(Self, @llm.LlmChain) -> Unit
 pub fn Engine::set_runner(Self, @types.AgentId, (String) -> Result[String, @types.CollabError]) -> Unit
+pub fn Engine::skip_sync_llm_for(Self, String) -> Unit
 pub fn Engine::sweep_heartbeats(Self) -> Array[@types.EngineEvent]
 pub fn Engine::sweep_heartbeats_at(Self, Int64) -> Array[@types.EngineEvent]
 

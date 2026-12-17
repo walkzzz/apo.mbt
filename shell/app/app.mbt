@@ -128,6 +128,16 @@ fn prefetch_plan(text : String) -> PrefetchPlan? {
 }
 
 ///|
+/// 预取超时（毫秒）。默认 240 秒：本机实测最慢的冷启动是 187 秒
+/// （qwen3:8b，6.0GB 装不进显存、31% 溢出到 CPU），留出余量。
+///
+/// `?llm_timeout=<ms>` 只为诊断：验「超时之后不再进同步通道」时，
+/// 真等 240 秒没法反复跑。它与 `?hb=<秒>` 是同一族开关——只改数字，不改判定。
+fn prefetch_timeout_ms() -> Int32 {
+  @js.query_int("llm_timeout", 240_000)
+}
+
+///|
 /// 发起预取：异步取回解析结果放进引擎槽位，再让 UI 走 TaskReady 把任务交给引擎。
 ///
 /// 为什么用 `custom_cmd` 而不是直接在这里 fetch：update 里发起的东西必须作为
@@ -140,6 +150,7 @@ fn prefetch_cmd(
 ) -> @cmd.Cmd {
   let req = plan.request
   let source = plan.source
+  let timeout_ms = prefetch_timeout_ms()
   @cmd.custom_cmd(fn(scheduler : &@cmd.Scheduler) {
     @js.prefetch_stat("req")
     @js.fetch_post_json_async(
@@ -151,7 +162,7 @@ fn prefetch_cmd(
       // 31% 溢出到 CPU）也能在**异步阶段**跑完——异步期间界面照常响应；
       // 而一旦转进同步通道，界面会整整冻住那 187s（同步 XHR 没有超时可用）。
       // 所以「等」要尽量留在这里，配上 on_tick 的进度提示，等待才是看得见的。
-      240_000,
+      timeout_ms,
       fn(body : String) {
         // 解析成功才放槽位；失败就让引擎按原路走（降级链/规则），
         // 不在这里造一个「假装解析过」的结果。
@@ -172,10 +183,22 @@ fn prefetch_cmd(
         // 用户会照着文案去查网络和 CORS，而真正的原因只是模型还没加载完。
         // 只有拿到确定的失败（HTTP 4xx/5xx、网络错误）才报降级。
         if reason.has_prefix("预取超时") {
+          // T065：超时之后**不再**让引擎用同步通道再试一次。
+          // T062 那会儿这样做是对的——当时超时只有 12s/30s，模型其实只是慢，
+          // 同步再试一次常常就成功了。现在超时是 240s，已经把本机实测最慢的
+          // 冷启动（187s）都覆盖进去；再超时就不该是「再等一遍」，因为下一次
+          // 用的是同步 XHR：没有超时可设，主线程真冻住，而且是在用户已经看过
+          // 240 秒进度之后。宁可这一条按规则走，把「为什么」说清楚。
+          engine().skip_sync_llm_for(text)
           scheduler.add(
             emit(
               @ui.UiMsg::LlmSlow(
-                llm_slow_notice(req.endpoint, source, plan.model, 240),
+                llm_slow_notice(
+                  req.endpoint,
+                  source,
+                  plan.model,
+                  timeout_ms / 1000,
+                ),
               ),
             ),
           )
@@ -258,8 +281,13 @@ fn llm_waiting_notice(source : String, elapsed_sec : Int32) -> String {
 }
 
 ///|
-/// 模型「慢」的提示（T062）：预取没在限定时间内回来，但那次请求可能仍在跑，
-/// 引擎随后会用同步通道再试一次。这**不是**降级，说成降级会把人引去查错东西。
+/// 模型「慢」的提示（T062，T065 改口径）：预取没在限定时间内回来。
+///
+/// T062 写的是「改走同步通道继续等」——那时确实如此，也确实有用（30s 超时挡住的是
+/// 只是慢的模型，同步再试一次常常成功）。T065 起不再进同步通道了，因为同步 XHR
+/// 没有超时可设、会真冻住主线程，而 240s 已经把本机实测最慢的冷启动（187s）覆盖进去。
+/// 所以文案必须跟着改：写成「本条任务按规则解析」，并且**仍然不是降级**——
+/// 模型没坏、端点没错、配置没缺，只是这一轮没等到。
 fn llm_slow_notice(
   endpoint : String,
   source : String,
@@ -268,7 +296,7 @@ fn llm_slow_notice(
 ) -> String {
   "本地模型没有在 " +
   waited_sec.to_string() +
-  " 秒内返回，本条任务改走同步通道继续等（不是降级）。\n" +
+  " 秒内返回，本条任务按规则解析（不是降级）。\n" +
   "  端点：" +
   endpoint +
   "（" +
@@ -276,7 +304,9 @@ fn llm_slow_notice(
   "）\n" +
   "  首次加载慢是正常的：本机实测 qwen3:0.6b（100% GPU）冷启动 13.9s，" +
   "qwen3:8b（6.0GB，显存装不下，31%/69% CPU/GPU）冷启动 187s。\n" +
-  "  想让每条任务都快点：换个小模型（如 qwen3:0.6b），或先跑一次 " +
+  "  这一次不会再拿同步通道去等一遍——那会把界面冻住同样的时长。" +
+  "模型现在多半已经在显存里了，直接再提交一次，通常几秒内就有模型解析结果。\n" +
+  "  想让它一次就对：换个小模型（如 qwen3:0.6b），或先跑一次 " +
   "ollama run " +
   model +
   " 把模型预热到显存里。"

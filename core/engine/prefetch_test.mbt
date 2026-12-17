@@ -59,3 +59,64 @@ test "without_prefetch_engine_still_calls_adapter" {
   let _ = engine.execute(@engine.submit("写份技术方案"))
   assert_eq(mock.parse_calls(), 1)
 }
+
+///|
+// T065：预取超时之后不许再进同步通道。
+// 这两条钉的是「不再冻第二次」——一条证明跳过真的生效，
+// 一条证明它没有顺手把正常路径也跳过（否则模型就永远不被调用了）。
+
+///|
+/// 标记命中：引擎不调适配器，按规则分解，且提示如实写「没在限时内返回」。
+test "skip_sync_llm_avoids_blocking_second_call" {
+  let engine = @engine.Engine::new(1_000L)
+  let _ = engine.execute(
+    @engine.submit("/register doc-1 文档Agent 撰写技术方案"),
+  )
+  let mock = @llm.MockAdapter::new(
+    "mock",
+    Ok(
+      @llm.TaskParse::make("模型描述", @llm.TopologyHint::Sequential, [
+        "撰写技术方案",
+      ]),
+    ),
+    Ok(true),
+  )
+  engine.set_llm(mock)
+  engine.skip_sync_llm_for("撰写技术方案")
+  let events = engine.execute(@engine.submit("撰写技术方案"))
+  assert_true(events.length() > 0)
+  // 关键证据：适配器一次都没被调用——同步通道根本没进去
+  assert_eq(mock.parse_calls(), 0)
+  let texts : Array[String] = []
+  for e in events {
+    if e is @types.EngineEvent::MessageShown(_, text) {
+      texts.push(text)
+    }
+  }
+  let joined = texts.join("\n")
+  // 必须说「没等到」，不能说「失败」——失败意味着模型坏了，而这里只是慢
+  assert_true(joined.contains("LLM 在限时内没有返回"))
+  assert_true(joined.contains("按规则解析"))
+}
+
+///|
+/// 标记只对触发它的那条任务生效：别的任务照样走适配器。
+test "skip_sync_llm_is_scoped_to_its_task_text" {
+  let engine = @engine.Engine::new(1_000L)
+  let _ = engine.execute(
+    @engine.submit("/register doc-1 文档Agent 撰写技术方案"),
+  )
+  let mock = @llm.MockAdapter::new(
+    "mock",
+    Ok(
+      @llm.TaskParse::make("模型描述", @llm.TopologyHint::Sequential, [
+        "撰写技术方案",
+      ]),
+    ),
+    Ok(true),
+  )
+  engine.set_llm(mock)
+  engine.skip_sync_llm_for("另一条任务")
+  let _ = engine.execute(@engine.submit("写份技术方案"))
+  assert_eq(mock.parse_calls(), 1)
+}

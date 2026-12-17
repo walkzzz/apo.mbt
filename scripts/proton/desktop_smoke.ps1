@@ -21,19 +21,49 @@
 .PARAMETER TimeoutSec
   等待任务完成的秒数，默认 180。
 
+.PARAMETER TimeoutProbe
+  T065：验「预取超时之后不再进同步通道」。做法是把 `?llm_timeout=500` 写进 URL
+  （`prefetch_timeout_ms()` 每次提交任务时才读），再提交一条任务，然后每 300ms
+  测一次 CDP 往返：进了同步通道的主线程会整段冻住（冷启动实测 187 秒），
+  没进则每次都是毫秒级。**判据是往返耗时与专属文案，不是「看起来没卡」**。
+  退出码：0 成立 / 1 主线程被占住（同步通道还在参与）/ 3 本轮验不到（模型比
+  500ms 还快）/ 4 拒绝下结论：`desktop-dist\apo\apo.exe` 比源码旧，先重新打包。
+
 .EXAMPLE
   pwsh -File scripts/proton/desktop_smoke.ps1 -Probe
   pwsh -File scripts/proton/desktop_smoke.ps1 -Task "对两个模块的技术方案做交叉评审，指出分歧并汇总"
+  pwsh -File scripts/proton/desktop_smoke.ps1 -Task "撰写技术方案" -TimeoutProbe
 #>
 [CmdletBinding()]
 param(
   [int]$Port = 9222,
   [string]$Task = '',
   [int]$TimeoutSec = 180,
-  [switch]$Probe
+  [switch]$Probe,
+  [switch]$TimeoutProbe
 )
 
 $ErrorActionPreference = 'Stop'
+
+# 产物新鲜度：探针的结论只对「这一份产物」成立（D77）。
+# 踩过的坑：apo.exe 还在跑的时候，package.sh 复制产物要 rename 旧目录，
+# 拿到 Access is denied、rc=1；而命令拼成一行时错误行被 Select-Object 挤掉、
+# $LASTEXITCODE 又被后面那条命令覆盖——于是我以为打包成功，实际跑的是上一版，
+# 读完“正向却冻结 3541ms”去查引擎，而代码根本没进去。
+# 所以这里先硬断言一次，宁可 exit 4 也不要拿旧产物下结论。
+function Assert-FreshArtifact {
+  $exe = Join-Path $PSScriptRoot '..\..\desktop-dist\apo\apo.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { return }
+  $exeTime = (Get-Item -LiteralPath $exe).LastWriteTimeUtc
+  foreach ($rel in @('shell\app\app.mbt', 'shell\js\js.mbt', 'shell\ui\ui.mbt')) {
+    $p = Join-Path $PSScriptRoot "..\..\$rel"
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    if ((Get-Item -LiteralPath $p).LastWriteTimeUtc -gt $exeTime) {
+      Write-Host "结论：desktop-dist\apo\apo.exe 比 $rel 旧——先重新打包（打包前务必关掉正在运行的 apo.exe，否则 rename 会 Access denied）"
+      exit 4
+    }
+  }
+}
 
 function Get-CdpPage {
   param([int]$Port)
@@ -161,6 +191,7 @@ function Submit-Task {
 
 # ---- 主流程 ----------------------------------------------------------------
 
+if ($TimeoutProbe) { Assert-FreshArtifact }
 $page = Get-CdpPage -Port $Port
 Write-Host "[1/4] 已连上页面：$($page.title) — $($page.url)"
 
@@ -178,6 +209,76 @@ try {
     Write-Host "[3/4] 已注册 Agent：$($agents.Count) 个"
     foreach ($a in $agents) { Write-Host "      $a" }
     Write-Host '[4/4] 只读探针结束（未提交任务）'
+    exit 0
+  }
+
+  if ($TimeoutProbe) {
+    # T065 专项：超时之后到底冻不冻界面。
+    # 为什么不看文案就下结论：文案和「主线程有没有被占住」是两件事——旧实现照样会打印
+    # 一句慢提示，然后把界面冻 187 秒。所以这里量的是 CDP 往返耗时。
+    $wsUrl = $page.webSocketDebuggerUrl
+    $lineBaseT = Get-MessageCount $conn
+    Write-Host "[3/4] 超时探针：把预取超时改成 500ms（只改数字，判定逻辑不变）"
+    [void](Invoke-CdpEval $conn "(() => { history.replaceState({}, '', '/?llm_timeout=500'); return location.search; })()" -TimeoutSec 15)
+
+    [void](Submit-Task -WsUrl $wsUrl -Text $Task)
+    Start-Sleep -Milliseconds 300
+
+    # 从这一刻起，每次 evaluate 的往返耗时就是「冻没冻」的直接读数。
+    $worst = 0
+    $samples = 0
+    $deadlineT = (Get-Date).AddSeconds(12)
+    $sawTimeout = $false
+    while ((Get-Date) -lt $deadlineT) {
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+      $probePage = Get-CdpPage -Port $Port
+      $pc = New-CdpSocket -WsUrl $probePage.webSocketDebuggerUrl -TimeoutSec 10
+      try {
+        $m = Invoke-CdpEval $pc 'document.querySelectorAll(".apo-line").length' -TimeoutSec 8
+        $sw.Stop()
+        $samples++
+        if ($sw.ElapsedMilliseconds -gt $worst) { $worst = [int]$sw.ElapsedMilliseconds }
+        $deltaT = Get-DeltaText -Conn $pc -Base $lineBaseT
+        if ($deltaT -match 'LLM 在限时内没有返回') { $sawTimeout = $true }
+      } catch {
+        # 连不上/超时也是「被占住」的一种形态，按一次很长的往返记账。
+        $samples++
+        if ($sw.ElapsedMilliseconds -gt $worst) { $worst = [int]$sw.ElapsedMilliseconds }
+      } finally {
+        try { $pc.Socket.Dispose() } catch { }
+      }
+      if ($sawTimeout -and $samples -ge 3) { break }
+      Start-Sleep -Milliseconds 300
+    }
+
+    $deltaFinal = Get-DeltaText -Conn $conn -Base $lineBaseT
+    $llmTagged = $deltaFinal -match 'LLM 解析：'
+    Write-Host ("      采样 $samples 次，最慢往返 ${worst}ms；本轮出现超时专属句：$(if ($sawTimeout) { '是' } else { '否' })")
+    if ($deltaFinal -match 'LLM 在限时内没有返回') {
+      $hitLine = ($deltaFinal -split "`n" | Where-Object { $_ -match 'LLM 在限时内没有返回' } | Select-Object -First 1)
+      Write-Host "      本轮新增：$($hitLine.Trim())"
+    }
+    # 收尾：把 URL 还原，别让这个诊断值留在页面上影响下一个人。
+    [void](Invoke-CdpEval $conn "(() => { history.replaceState({}, '', '/'); return location.search; })()" -TimeoutSec 15)
+
+    # 判据顺序是有讲究的（负向实测踩到的）：**先看主线程有没有被占住，再看文案**。
+    # 第一次写反了：负向版（超时后仍进同步通道）明明量到 4846ms，却因为
+    # 「没抓到超时专属句」先落进「验不到」的缺席分支，报 rc=3——把一次真实的
+    # 冻结说成了「本轮没测到」。主线程被占住是硬读数，不需要文案来背书。
+    if ($worst -ge 3000) {
+      Write-Host "结论：超时之后主线程被占住了 ${worst}ms——同步通道还在参与"
+      exit 1
+    }
+    if (-not $sawTimeout) {
+      Write-Host '结论：500ms 内没有出现超时专属句（模型真比 500ms 还快）——本轮验不到，如实报缺席'
+      exit 3
+    }
+    if ($llmTagged) {
+      Write-Host '结论：本轮既有超时又有「LLM 解析：」——超时后仍在走同步通道'
+      exit 1
+    }
+    Write-Host '结论：超时之后没有进同步通道（主线程全程毫秒级响应），本条按规则解析'
+    Write-Host "TIMEOUT_PROBE: ok worst=${worst}ms samples=${samples}"
     exit 0
   }
 
@@ -243,11 +344,13 @@ try {
         Write-Host '      同轮混合：另有请求真失败后按规则解析，但至少有一次真实模型解析'
       }
     }
+    elseif ($lastDelta -match 'LLM 在限时内没有返回') {
+      # T065：超时之后不再进同步通道。判据必须认这句专属文案——
+      # 「不是降级」只是文案里的修饰，拿它当判据等于把否定句算成命中（T062 的坑）。
+      Write-Host '      LLM 未参与本轮：预取超时，本条按规则解析（未再进同步通道）'
+    }
     elseif ($lastDelta -match '本条任务按规则解析') {
       Write-Host '      LLM 未参与：请求失败后按规则解析（原因见上面告警）'
-    }
-    elseif ($lastDelta -match '不是降级') {
-      Write-Host '      LLM 未参与本轮：模型只在「慢」这一档（超时后转同步通道也没等到结果）'
     }
     else {
       Write-Host '      LLM 未参与：本轮没有解析来源标记，走的是规则模式'

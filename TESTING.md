@@ -123,7 +123,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | Edge Cases 覆盖矩阵 | G9 `check_edge_matrix.sh --enforce` | `traceability` job（edge-case matrix 步骤） |
 | 分发形态（FR-027 / SC-009） | G11 `check_distribution.sh` | `ui_gate.yml` 的 `distribution` job（ubuntu，先 `build_web.sh` 再 `DIST_ARTIFACT_EXPECT=absent`） |
 | 桌面壳契约（T054） | G13 `check_desktop_contract.sh` | `stable_check.yml` 的 `desktop shell contract` 步骤（三平台，纯 grep） |
-| 桌面壳真实启动（T059/T060/T061） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；检查产物是否落后于源码；deep 前先问 Ollama 放不放行本页起源） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
+| 桌面壳真实启动（T059/T060/T061/T065） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；检查产物是否落后于源码；deep 前先问 Ollama 放不放行本页起源；deep 末尾跑 `-TimeoutProbe` 验「预取超时之后不再进同步通道」，产物旧判红、模型比 500ms 快如实报缺席） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 | 远端归因分类器（T064） | G15 `ci_status.sh --selftest`（纯本地 6 条：整 run 服务端故障 / 真容量 / 局部 / 真红优先） | **不进 CI**（它验的是读 CI 的那个分类器本身，不需要网络，也不该依赖 Actions 当时的状态） |
@@ -764,6 +764,55 @@ $ bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 同
 **自检 6 条（G15，纯本地不联网）**：整 run 全挂（#56 实况）→ `server-all`；整 run 全挂且其中一个还带 `capacity`（#56 的真身）→ 仍 `server-all`；只有一个 job 没拿到机器 → `capacity`；局部服务端错误 → `server-part`；容量与服务端错误并存但没全挂 → `capacity`；有 step 级失败 → 真红优先，不进平台侧分支。**第 2 条和第 6 条是反例**，它们错了不会报错，只会把人带向错的修法。
 
 **边界**：① `capacity` 与 `server-part` 目前**没有真实样本**，只有自检 fixture——判据成立但未被现实验证过，等到真出现时要回来核对；② 只判「这一次 run 的形态」，不解释平台为什么坏（`Correlation ID` 只对 GitHub 支持有意义）；③ 归因读的是公开 HTML，GitHub 改版会让 job 名那一级正则失效——失效时退回 job id，**不会因此把红判成绿**（`server-all` 仍靠注解计数，不靠名字）；④ `#23`/`#27`/`#21` 已滑出默认 25 次窗口，`--run` 找不到时如实走退出码 2，不会假装看过。
+
+**6.26 T065：超时之后不要再进那扇会冻住人的门**
+
+一句话概括：T063 把「冻结三分钟」换成「看得见的三分钟」，但边界还留着一条——**超过 240s 仍会转同步通道并冻结**。这一轮消掉它：不是让同步通道学会超时（同步 XHR 按规范忽略 `xhr.timeout`，写了也不生效），而是**超时之后根本不进去**。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D74 | 预取超时后装配层发 `TaskReady`，引擎用同步 XHR 再问一遍，187 秒全砸在主线程 | 超时的语义是「这条别再等」，实现却是「换条路再等一遍」 |
+| D75 | 负向版量到 `4846ms` 主线程被占住，探针却报「本轮验不到」`rc=3` | 判据顺序写反：先判「抓到超时专属文案没有」，没抓到就落进缺席分支——**硬读数被软文案否决** |
+| D76 | 恢复代码、重新打包、复测仍报 `3541ms`，与预期相反，查了很久引擎 | 打包时 `apo.exe` 还在跑 → `rename` 旧目录 `Access is denied`（rc=1）；错误行被 `Select-Object -Last 2` 挤掉、`$LASTEXITCODE` 被后一条命令覆盖 → **跑的是上一版产物** |
+| D77 | 给打包加「进程占用就先报错」的保护，首次实现静默失效 | git-bash 把 `tasklist /FI` 的 `/FI` 当路径转成 `C:/Program Files/Git/FI` |
+| D78 | `skip` 文案写「1500ms 内」而探针实际用 500ms | 文案与实现各改各的 |
+
+**修法（七处）**：
+
+1. `Engine` 新增 `mut skip_sync_llm_for` + `pub fn Engine::skip_sync_llm_for(self, task_text)`。
+2. `run_task_text` 的 `_ =>` 分支前置判断：命中就 `rule_breakdown` + 「（LLM 在限时内没有返回，本条任务按规则解析）」，`used_llm=false`，**根本不调 `self.llm`**。
+3. 装配层超时分支先标记再发 `TaskReady`；文案改「本条任务按规则解析（**不是降级**）」+ 不再承诺同步等待 + 「再提交一次通常几秒内有结果」。
+4. 新增 `?llm_timeout=<ms>`（`@js.query_int`，与 `?hb=`、`?demo=` 同族）：只改数字不改判定，把 240 秒的可取证时间压缩成几十秒。
+5. `desktop_smoke.ps1 -TimeoutProbe`：CDP 注入 `?llm_timeout=500` → 提交 → 每 300ms 新建连接测 `Runtime.evaluate` 往返；**先判 `worst -ge 3000`，再判文案**；三态 0/1/3。
+6. `Assert-FreshArtifact`：跑探针前比 `apo.exe` 与 `shell/app|js|ui` 的 mtime，旧了 `exit 4`（D76 的补强）。
+7. `package.sh --release` 占用前置检查（`tasklist | grep -qi '^apo\.exe'` → `exit 5`）；`check_desktop_runtime.sh` 增「超时路径」段与 `exit 4` 判红分支。
+
+**取证（三态 + 两个前置失败态都走到了）**：
+
+```
+$ pwsh -File scripts/proton/desktop_smoke.ps1 -Port 9223 -Task 撰写技术方案 -TimeoutProbe
+  采样 3 次，最慢往返 14ms；本轮出现超时专属句：是
+  本轮新增：[主编排]任务已受理：撰写技术方案（任务 task-95，…）（LLM 在限时内没有返回，本条任务按规则解析）
+结论：超时之后没有进同步通道（主线程全程毫秒级响应），本条按规则解析
+TIMEOUT_PROBE: ok worst=14ms samples=3                                  # rc=0
+
+# 负向：注释掉 skip_sync_llm_for 调用 + HTTP keep_alive:0 卸载模型
+  采样 27 次，最慢往返 3528ms；本轮出现超时专属句：否
+结论：超时之后主线程被占住了 3528ms——同步通道还在参与                  # rc=1
+
+# 缺席：模型比 500ms 快
+结论：500ms 内没有出现超时专属句……本轮验不到，如实报缺席                 # rc=3
+
+# 产物旧：apo.exe 的 mtime 改到 2020 年
+结论：desktop-dist\apo\apo.exe 比 shell\app\app.mbt 旧——先重新打包        # rc=4
+
+# 占用：起壳后再打包
+✗ 有 apo.exe 正在运行：先关掉再打包（package 需要 rename desktop-dist/apo）  # rc=5
+```
+
+**全量门禁 rc=0**：native/wasm/wasm-gc **247**、js **270**、覆盖率 **93.1%**、G10 **16/16**、G14 deep `✓ 超时路径：超时之后没有进同步通道…` + `TIMEOUT_PROBE: ok worst=15ms samples=3`、G15 6 条。
+
+**边界**：① 只切断「超时之后」这条路；`SyncTransport` 仍在（预取失败 / 未预取时还是同步 XHR），真正异步化要引擎侧支持。② `skip_sync_llm_for` 按 `task_text` 精确匹配、不是按任务 id——同文本并发任务会互相影响（语料里没有，未实证）。③ 探针是**测量**：模型比 500ms 快就 `rc=3` 缺席（G14 里因此可能 skip）；为不产生副作用，探针不自己去卸载模型，冷启动由人制造。④ 3000ms 是经验阈值（正常 13–15ms vs 冻结 3528–4846ms，差两个量级），不是从规范推的。⑤ 仅覆盖 Windows 桌面壳；CI 不跑桌面壳，这条链路在 CI 上仍**零自动化覆盖**。
 
 
 

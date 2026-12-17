@@ -60,6 +60,17 @@ case "$MODE" in
     echo "✓ 桌面可执行已生成（_build/native/debug/build/desktop/app/app.exe）"
     ;;
   release)
+    # D77：apo.exe 还在跑的时候，`package` 要 rename 旧产物目录，会 Access is denied，
+    # 而那条报错埋在中段、rc=1 又容易被后面的命令覆盖——结果就是"以为打包成功，
+    # 实际跑的是上一版"。判定一个探针时踩过一次，绕了很久。把话说在前面。
+    # 注意：git-bash 会把 `/FI` 当路径转成 `C:/Program Files/Git/FI`，tasklist 直接报
+    # "Invalid argument/option" ——所以不传过滤参数，整表 grep 进程名。
+    if command -v tasklist >/dev/null 2>&1 &&
+      tasklist 2>/dev/null | grep -qi '^apo\.exe'; then
+      echo "✗ 有 apo.exe 正在运行：先关掉再打包（package 需要 rename desktop-dist/apo）" >&2
+      echo "  PowerShell: Get-Process -Name apo | Stop-Process -Force" >&2
+      exit 5
+    fi
     echo "▶ proton_cli build -- --release"
     "$CLI" build -- --release
     echo "▶ proton_cli package（dry-run 计划）"
