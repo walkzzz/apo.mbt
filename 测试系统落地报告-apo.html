@@ -1678,6 +1678,12 @@ TIMEOUT_PROBE: ok worst=14ms samples=3                                  # rc=0
     <tr><td>其余</td><td>G1–G3、G6–G9、G11–G13 全通过</td></tr>
   </table>
 
+  <h3>远端：这次一次就绿</h3>
+
+  <p><code>f45df88</code> 推上去之后是 <code>#59</code>：<code>stable_check</code> <strong>success 1m 45s</strong>、<code>pages-deploy</code> success 29s、<code>ui_gate</code> success 1m 49s，<code>ci_status.sh --limit 2</code> 判 <strong>rc=0</strong>。</p>
+
+  <p>顺手又收到第六个平台侧样本：<code>#58</code>（<code>d3f58a1</code>，T064 的补读数提交）<code>stable_check</code> 是 <strong>failure 15m 5s</strong>，归因 <code>server-all</code>——6/6 个 job 全报 <code>Internal server error</code>，<code>check (macos-latest)</code> 又同时带着 <code>runner-not-acquired</code> 与 <code>capacity</code>。形态与 <code>#55</code>/<code>#56</code> 一模一样，继续支持 T064 的结论：那个 <code>capacity</code> 注解是伴随物，不是主因。</p>
+
   <div class="callout">
     <p><strong>边界</strong>：① 被切断的只有「<strong>超时之后</strong>再进同步通道」这一条路；<code>SyncTransport</code> 本身还在——预取失败（HTTP 4xx/5xx）、或某条任务压根没预取时，仍会用同步 XHR。真正异步化要引擎侧支持，不在本轮。② <code>skip_sync_llm_for</code> 按 <code>task_text</code> 精确匹配、<strong>不是按任务 id</strong>：同一句话被标记后又被提交，会一直按规则解析，直到下一次预取成功覆盖。语料里没有同文本并发任务，<strong>未实证</strong>。③ 探针是<strong>测量</strong>，模型比 500ms 快就 <code>rc=3</code> 缺席（G14 里这一项因此可能 skip）；为不产生副作用，探针不自己去卸载模型，冷启动由人制造。④ 3000ms 是经验阈值（正常 13–15ms vs 冻结 3528–4846ms，差两个量级），不是从规范推出来的。⑤ 只覆盖 Windows 桌面壳（CDP + WebView2）；CI 不跑桌面壳，这条链路在 CI 上仍是<strong>零自动化覆盖</strong>。</p>
   </div>

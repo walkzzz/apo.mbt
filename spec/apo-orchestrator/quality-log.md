@@ -2115,6 +2115,10 @@ D76 是本轮最贵的一条：它让「代码对不对」这个问题污染成�
 ④ 判据阈值 3000ms 是实测值附近的经验线（正常往返 13–15ms，冻结 3528–4846ms，两个量级差 200 倍），不是从规范推出来的。
 ⑤ `-TimeoutProbe` 只覆盖 Windows 桌面壳（CDP + WebView2）。CI 不跑桌面壳，这条链路在 CI 上仍然**零自动化覆盖**。
 
+**远端读数（本轮 `f45df88` 跑完之后补）**：`#59` 三个 workflow 全绿——`stable_check` **success 1m 45s**、`pages-deploy` success 29s、`ui_gate` success 1m 49s，`ci_status.sh --limit 2` 判 **rc=0**。
+
+顺手又收到一个平台侧样本：`#58`（`d3f58a1`，T064 的补读数提交）`stable_check` 是 **failure 15m 5s**，`--run 58 --workflow stable_check.yml --steps` 判 `server-all`——6/6 个 job 全报 `Internal server error`，`check (macos-latest)` 又同时带 `runner-not-acquired` 与 `capacity`。这是第六个 `server-all` 样本，形态与 `#55`/`#56` 完全一致，继续支持 T064 的结论（那个 `capacity` 注解是伴随物，不是主因）。
+
 **逃逸登记**：D76 属 L3（门禁漏判）——G14 本来就有「产物比源码旧就判红」，但那是在门禁里；**手工单跑探针时没有任何一层在管产物新旧**，于是「我在取证」这个动作本身可以拿旧产物下结论。补强落成 `Assert-FreshArtifact`（探针侧硬断言）+ `package.sh` 占用前置检查（源头提前报错），两条都是这一轮新加的门禁/脚本行为，不是靠「下次注意」。
 
 ---
