@@ -2285,6 +2285,77 @@ $ bash scripts/check_doc_constants.sh --selftest
     <p><strong>边界</strong>：① 修完之后「重新接入 = 干净实例」成为规范；若将来把 <code>runners</code> 持久化（现在不持久化，恢复后全走虚拟执行），这条要一起改。② <strong>没有界面级取证</strong>：界面上没有「给同一个 id 先注入行为、再卸载」的入口——demo 团队自带注入、<code>/register</code> 无注入，<strong>这个操作序列造不出来</strong>，只有单元层能表达它。③ 心跳跳过判据本身没变，只是不再被卸载路径污染：恢复出来的 Agent 一律走虚拟执行、一律受心跳管，这条不对称仍在。④ <code>/unload</code> 仍不吊销凭证（旧凭证 Active），这是 D1 定下的分工，本轮没动。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">61</span>第五十九轮：<code>/status</code> 不知道有人在等它</h2>
+
+  <p>这一轮不是从边界来的，是一个运维视角的自问：我在这台机器前坐下，第一件事敲 <code>/status</code>——那么这一行读数，够不够回答<strong>「现在有没有事等着我」</strong>？</p>
+
+  <p>不够。它报 <code>Agent N 个（在线…｜离线…）｜任务 N 个｜时钟 N</code>。任务数是<strong>总量</strong>，不是<strong>待办量</strong>。十二个状态里，只有 <code>WAIT_HUMAN</code>（失败上报、高风险未审批）是「不看不知道、看了必须动手、不处理就一直停在原地」的那一个；而它在读数里，跟「没事」长得一模一样。</p>
+
+  <h3>先读，再改</h3>
+
+  <p>临时在 <code>/status</code> 后面插一行 <code>println</code>，读完即删：</p>
+
+  <pre><code>DBG1=系统状态：Agent 2 个（在线 2｜离线 0，心跳阈值 60s）｜任务 3 个｜时钟 0
+DBG2=系统状态：Agent 2 个（在线 2｜离线 0，心跳阈值 60s）｜任务 2 个｜待人工 1｜时钟 0</code></pre>
+
+  <p>DBG1 还顺手纠正了一个<strong>我自己的错判</strong>：一次提交跑出的是 <strong>3</strong> 个任务节点（父任务 + 两级子任务都在 <code>tasks</code> 表里），不是 1 个。第一版用例照着「任务 1 个」写，红在 <code>:33</code>——<strong>断言里的数字是我猜的，不是读出来的</strong>。改法：不锁具体数量，只认「｜任务 」这个栏位存在（数量属拓扑，栏位属契约）。</p>
+
+  <h3>修法：现算一遍，只在 &gt;0 时出一栏</h3>
+
+  <pre><code>let mut waiting = 0
+for node in self.tasks.all() {
+  if node.status is @types.TaskStatus::WAIT_HUMAN {
+    waiting = waiting + 1
+  }
+}
+let waiting_note = if waiting &gt; 0 { "｜待人工 " + waiting.to_string() } else { "" }</code></pre>
+
+  <p>插在「任务 N 个」之后、「｜时钟」之前。与上一轮「吊销」栏同一条原则：<strong>恒为 0 的一栏，只让读数变长，不变准</strong>。</p>
+
+  <h3>负向两向，都带电</h3>
+
+  <pre><code># ① 栏位拆掉（"｜待人工 " + waiting.to_string() → ""）
+("status_reports_waiting_human_and_clears_after_approve") failed  :50   `false` is not true
+   读过「待人工 1」，不出现就红——这一栏不是摆设
+
+# ② 条件放宽成恒输出（waiting &gt; 0 → waiting &gt;= 0）
+("status_has_no_waiting_column_when_nothing_waits") failed  :34   `true` is not false
+("status_reports_waiting_human_and_clears_after_approve") failed  :56   `true` is not false
+   没事的时候出现、批准之后不消失，两处都红</code></pre>
+
+  <div class="callout">
+    <p>只做一向（比如只验「有等待时出现」），把条件写成恒真也能过。<strong>两向合起来才说明：这一栏该出现的时候出现、该消失的时候消失。</strong></p>
+  </div>
+
+  <h3>D97：这一栏是「拉」的，不是「推」的</h3>
+
+  <p>任务进入 <code>WAIT_HUMAN</code> 的那一刻，没有任何东西主动发声：界面不会跳，提示不会响，只有人主动敲 <code>/status</code> 才看得见。加一栏解决的是「看了能知道」，<strong>没有解决「不看也能知道」</strong>。要往前一步，得先回答「谁在盯」——引擎没有后台时钟，所有推进都由 <code>/</code> 命令驱动。这是架构级改动，不在本轮射程内。</p>
+
+  <h3>D98：报的是个数，不是是谁</h3>
+
+  <p><code>待人工 3</code> 之后仍要逐条 <code>/task</code> 才知道是哪三个。本轮<strong>不列</strong>：<code>/status</code> 是一行读数，塞进不定长列表就把它变成了第二个 <code>/task</code>；而「哪几个」，<code>/task</code> 树本来就有。</p>
+
+  <h3>D99：<code>ABORTED</code> 也是「事在等人」，但它不在这一栏里</h3>
+
+  <p>两处会产生 <code>ABORTED</code>：人主动 <code>/abort</code>，和 <code>Engine::restore</code> 把未完成任务被动标掉（FR-025）。前者不该进「待人工」（是人自己停的），后者该进（要人 <code>/retry</code>）。但<strong>状态位来自同一个变体，引擎不记「是谁让它中止的」</strong>——所以这一栏刻意只认 <code>WAIT_HUMAN</code>，宁缺勿误。要修得先给 <code>TaskNode</code> 加一个「中止来源」字段，那是一次规范变更。登记，不修。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>261</strong>、js <strong>284</strong>，失败 0（本轮 +2）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.3%</strong>（≥90%，与上一轮持平）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE: ok worst=12ms samples=3 sync=0</code> + <code>COLLAB_PROBE: ok worst=4ms samples=3 sync=0 collab=yes done=1</code></td></tr>
+    <tr><td>G16 / G17</td><td>2 处同步调用全部记账 / 文档读数自检 3 条 + 三组数字一致（16 条命令 / 60s / 10 轮）</td></tr>
+    <tr><td>G8 / G9</td><td>trace_matrix --enforce 绿 / check_edge_matrix --enforce 绿</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① <strong>没有界面级取证</strong>——界面上造 <code>WAIT_HUMAN</code> 需要给某个 Agent 注入恒失败执行体，而演示壳只有两种入口（demo 团队自带注入、<code>/register</code> 无注入），<strong>造不出来</strong>，与 T074 撞的是同一道坎；G10 的 16/16 与 G14 deep 验的是界面没被这一行改坏，<strong>不是新栏在界面上长什么样</strong>。② 这一栏的准确性依赖 <code>tasks.all()</code> 里每个节点的 <code>status</code> 是权威值——若有代码路径改了节点状态却不同步到 <code>tasks</code> 表（历史上没有，但没有门禁守），读数会漂。③ <code>/status</code> 的「在线 N｜离线 N，」片段连续性仍无门禁守（T072 边界②遗留），新增的 <code>waiting_note</code> 也只是<strong>位置</strong>上稳定，不是被门禁锁住的。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

@@ -758,6 +758,20 @@ fn Engine::cmd_status(self : Engine) -> Array[@types.EngineEvent] {
   } else {
     ""
   }
+  // T075：「等待人工」是唯一一种「不看不知道、看了必须动手」的任务状态。
+  // `/status` 只报任务总数，运维得逐条 `/task` 才知道有没有事等着他——
+  // 而这件事的性质是「不处理就一直停在原地」。同样只在 >0 时出现。
+  let mut waiting = 0
+  for node in self.tasks.all() {
+    if node.status is @types.TaskStatus::WAIT_HUMAN {
+      waiting = waiting + 1
+    }
+  }
+  let waiting_note = if waiting > 0 {
+    "｜待人工 " + waiting.to_string()
+  } else {
+    ""
+  }
   [
     @types.EngineEvent::MessageShown(
       @types.MsgRole::System,
@@ -772,7 +786,9 @@ fn Engine::cmd_status(self : Engine) -> Array[@types.EngineEvent] {
       (self.heartbeat_timeout_ms / 1000L).to_string() +
       "s）｜任务 " +
       self.tasks.len().to_string() +
-      " 个｜时钟 " +
+      " 个" +
+      waiting_note +
+      "｜时钟 " +
       self.now_ms.to_string(),
     ),
   ]
