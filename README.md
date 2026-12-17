@@ -171,7 +171,7 @@ bash scripts/quality_gate.sh
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
 | G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过数超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
-| G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物比源码旧、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0） |
+| G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物比源码旧、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0）；T069 起 deep 还会提交一条「评审方案」让**研讨轮次**也进证据（`-CollabProbe`：进过研讨 + 往返 + 计数三重读数） |
 | G15 | `scripts/ci_status.sh --selftest`（纯本地，不联网） | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
 | G16 | `scripts/check_sync_llm_paths.sh`（纯本地静态扫描） | 引擎里新增了一处同步 LLM 调用却没记进 `sync_llm_calls`（读数漏出口），或扫描本身失效（扫不到调用点） |
 
@@ -192,6 +192,7 @@ bash scripts/check_desktop_runtime.sh       # 单跑 G14：起打包产物 → �
 bash scripts/check_desktop_runtime.sh --deep       # 深验：再真提交一次任务，让「编排能跑出来」也进证据（会落一条任务）
 bash scripts/check_desktop_runtime.sh --selftest   # 自测：产物缺失如实缺席、CDP 连不上报错、产物陈旧被抓到、端点连不上≠不放行
 pwsh -NoProfile -File scripts/proton/desktop_smoke.ps1 -Port 9223 -Task 撰写技术方案 -TimeoutProbe  # 单跑「超时之后不进同步通道」（0 成立 / 1 主线程被占 / 3 本轮验不到 / 4 产物比源码旧）
+pwsh -NoProfile -File scripts/proton/desktop_smoke.ps1 -Port 9223 -CollabProbe  # 单跑「研讨轮次也不冻」（会 unload/register a-1、a-2 并落一条任务；0 成立 / 1 主线程被占或计数增加 / 3 没进研讨或没超时 / 4 产物旧）
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）

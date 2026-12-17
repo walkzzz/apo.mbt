@@ -334,12 +334,43 @@ if [ "$DEEP" = "1" ]; then
         ;;
     esac
   fi
+  # ---- 研讨探针（T069）：超时之后的**讨论轮次**会不会再冻一次 ----
+  # 上一条验的是「单 Agent 任务解析」这条路，它压根进不了研讨。T068 修掉的缺陷
+  # 正好长在这条没被覆盖的路上：解析按规则走了，讨论轮次里的收敛判断仍会同步
+  # 调模型，界面再冻一次。判据里必须有「进过研讨」——否则单 Agent 的绿会被
+  # 当成研讨的绿（范围外的绿，正是这个缺陷当初藏身的方式）。
+  COLLAB_OUT="_build/desktop_collab_probe.log"
+  "$PWSH" -NoProfile -File "$SMOKE" -Port "$PORT" -CollabProbe > "$COLLAB_OUT" 2>&1
+  crc=$?
+  if [ "$crc" = "0" ]; then
+    ok "研讨路径：$(grep -m1 '^结论：' "$COLLAB_OUT" | sed 's/^结论：//')"
+    grep -m1 '^COLLAB_PROBE: ok' "$COLLAB_OUT" | sed 's/^/      /'
+  else
+    case "$crc" in
+      3)
+        skip "研讨路径：本轮没进研讨或模型没超时（缺席，不是缺陷；见 ${COLLAB_OUT}）"
+        ;;
+      4)
+        bad "研讨探针拒绝下结论：产物比源码旧（见 ${COLLAB_OUT}）"
+        sed -n '1,20p' "$COLLAB_OUT" | sed 's/^/      /' >&2
+        ;;
+      1)
+        bad "研讨轮次里主线程被占住（协同收敛判断仍在走同步通道；见 ${COLLAB_OUT}）"
+        sed -n '1,20p' "$COLLAB_OUT" | sed 's/^/      /' >&2
+        ;;
+      *)
+        bad "研讨探针返回 ${crc}（见 ${COLLAB_OUT}）"
+        sed -n '1,20p' "$COLLAB_OUT" | sed 's/^/      /' >&2
+        ;;
+    esac
+  fi
 fi
 
 if [ "$STATUS" = "0" ] && [ "$DEEP" = "1" ]; then
   echo "EVIDENCE: cond=verified+deep"
   echo "  ✓ 桌面壳真实启动成立，且提交一次任务能跑出编排"
   echo "  ✓ 超时路径也验过：超时之后不再进同步通道（T065/T066：主线程往返 + 引擎同步调用计数双读数）"
+  echo "  ✓ 研讨路径也验过：讨论轮次的收敛判断不再走同步通道（T069：进过研讨 + 往返 + 计数三重读数）"
 elif [ "$STATUS" = "0" ]; then
   echo "EVIDENCE: cond=verified"
   echo "  ✓ 桌面壳真实启动成立（产物在位 + CDP 就绪 + 首屏/持久层可读）"

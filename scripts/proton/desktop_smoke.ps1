@@ -40,7 +40,8 @@ param(
   [string]$Task = '',
   [int]$TimeoutSec = 180,
   [switch]$Probe,
-  [switch]$TimeoutProbe
+  [switch]$TimeoutProbe,
+  [switch]$CollabProbe
 )
 
 $ErrorActionPreference = 'Stop'
@@ -207,6 +208,7 @@ function Submit-Task {
 # ---- 主流程 ----------------------------------------------------------------
 
 if ($TimeoutProbe) { Assert-FreshArtifact }
+if ($CollabProbe) { Assert-FreshArtifact }
 $page = Get-CdpPage -Port $Port
 Write-Host "[1/4] 已连上页面：$($page.title) — $($page.url)"
 
@@ -219,11 +221,127 @@ try {
   $restored = ($first -split "`n" | Where-Object { $_ -match '已从持久层恢复' } | Select-Object -First 1)
   if ($restored) { Write-Host "      持久层：$restored" }
 
-  if ($Probe -or [string]::IsNullOrWhiteSpace($Task)) {
+  # `-CollabProbe` 自带默认任务文本（「评审方案」），所以「没给 -Task」不能把它
+  # 提前送进只读分支——这条分支的顺序本身就是一次判据：先判「有没有活要干」，
+  # 再判「干哪一条」。
+  if (-not $CollabProbe -and ($Probe -or [string]::IsNullOrWhiteSpace($Task))) {
     $agents = ($first -split "`n" | Where-Object { $_ -match '身份码' })
     Write-Host "[3/4] 已注册 Agent：$($agents.Count) 个"
     foreach ($a in $agents) { Write-Host "      $a" }
     Write-Host '[4/4] 只读探针结束（未提交任务）'
+    exit 0
+  }
+
+  if ($CollabProbe) {
+    # T069 专项：超时之后的**研讨轮次**会不会再把界面冻一次。
+    #
+    # 为什么这条要单开一个探针：`-TimeoutProbe` 提交的是单 Agent 任务，走到解析
+    # 就结束了，压根进不了研讨。T068 修的是「抑制只顶了一次」——解析按规则走了，
+    # 讨论轮次里的收敛判断却还会同步调一次模型。引擎层已经有计数为 0 的用例，
+    # 但「引擎说没调」和「界面真的没卡」是两件事，中间隔着装配层与浏览器。
+    #
+    # 判据里必须有 `sawCollab`：没有它，一个「根本没进研讨」的单 Agent 流程会被
+    # 读成「研讨不冻」——绿得毫无意义（T068 的教训：范围外的绿）。
+    $wsUrlC = $page.webSocketDebuggerUrl
+    $collabTask = if ([string]::IsNullOrWhiteSpace($Task)) { '评审方案' } else { $Task }
+    Write-Host '[3/5] 研讨探针：注入 500ms 预取超时，再注册两个「评审方案」Agent'
+    [void](Invoke-CdpEval $conn "(() => { history.replaceState({}, '', '/?llm_timeout=500'); return location.search; })()" -TimeoutSec 15)
+    # 注册命令是本地同步操作（不经 LLM），两步之间只留一次重渲染的时间。
+    #
+    # 先 `/unload` 再 `/register`：持久层恢复回来的 Agent 会因心跳过期被判离线
+    # （这是对的——页面重启后没人给它发心跳），而 `/register` 对同 id 会报
+    # DuplicateRegistration。于是第二次跑探针时，「能力暂无在线 Agent」会把
+    # 整个研讨流程挡在门外，探针报缺席——缺席的原因跟被测的缺陷毫无关系。
+    # 卸载失败（本来就不存在）不算错，探针不判这两条命令的成败。
+    [void](Submit-Task -WsUrl $wsUrlC -Text '/unload a-1')
+    Start-Sleep -Milliseconds 400
+    [void](Submit-Task -WsUrl $wsUrlC -Text '/unload a-2')
+    Start-Sleep -Milliseconds 400
+    [void](Submit-Task -WsUrl $wsUrlC -Text '/register a-1 评审员A 评审方案')
+    Start-Sleep -Milliseconds 700
+    [void](Submit-Task -WsUrl $wsUrlC -Text '/register a-2 评审员B 评审方案')
+    Start-Sleep -Milliseconds 700
+
+    $lineBaseC = Get-MessageCount $conn
+    $syncBaseC = Get-SyncCount $conn
+    Write-Host "[4/5] 提交「${collabTask}」（预期走 CrossCheck 研讨）；消息基线 ${lineBaseC} 条"
+    [void](Submit-Task -WsUrl $wsUrlC -Text $collabTask)
+
+    $worstC = 0
+    $samplesC = 0
+    $sawSuppress = $false
+    $sawCollab = $false
+    $sawDone = $false
+    $deltaC = ''
+    $deadlineC = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $deadlineC) {
+      $swC = [Diagnostics.Stopwatch]::StartNew()
+      try {
+        $probePageC = Get-CdpPage -Port $Port
+        $pcC = New-CdpSocket -WsUrl $probePageC.webSocketDebuggerUrl -TimeoutSec 10
+        try {
+          [void](Invoke-CdpEval $pcC 'document.querySelectorAll(".apo-line").length' -TimeoutSec 8)
+          $swC.Stop()
+          $samplesC++
+          if ($swC.ElapsedMilliseconds -gt $worstC) { $worstC = [int]$swC.ElapsedMilliseconds }
+          $deltaC = Get-DeltaText -Conn $pcC -Base $lineBaseC
+        } finally {
+          try { $pcC.Socket.Dispose() } catch { }
+        }
+      } catch {
+        # 连不上/超时也是「被占住」的一种形态。
+        $swC.Stop()
+        $samplesC++
+        if ($swC.ElapsedMilliseconds -gt $worstC) { $worstC = [int]$swC.ElapsedMilliseconds }
+      }
+      if ($deltaC -match 'LLM 在限时内没有返回') { $sawSuppress = $true }
+      if ($deltaC -match '协同组已建立') { $sawCollab = $true }
+      if ($deltaC -match '【a-1】' -or $deltaC -match '【a-2】') { $sawCollab = $true }
+      if ($deltaC -match '任务完成') { $sawDone = $true }
+      if ($sawSuppress -and $sawCollab -and $samplesC -ge 3) { break }
+      Start-Sleep -Milliseconds 300
+    }
+
+    # 还原诊断值，别留给下一个人（与超时探针同一处置）。
+    [void](Invoke-CdpEval $conn "(() => { history.replaceState({}, '', '/'); return location.search; })()" -TimeoutSec 15)
+
+    $syncDeltaC = (Get-SyncCount $conn) - $syncBaseC
+    $llmTaggedC = $deltaC -match 'LLM 解析：'
+    $suppressMark = if ($sawSuppress) { '是' } else { '否' }
+    $collabMark = if ($sawCollab) { '是' } else { '否' }
+    $doneMark = if ($sawDone) { '是' } else { '否' }
+    Write-Host "      采样 ${samplesC} 次，最慢往返 ${worstC}ms；抑制文案：${suppressMark}；进过研讨：${collabMark}；任务完成：${doneMark}；同步通道 ${syncDeltaC} 次"
+    if ($sawCollab) {
+      $collabLine = ($deltaC -split "`n" | Where-Object { $_ -match '协同组已建立|【a-[12]】' } | Select-Object -First 1)
+      if ($collabLine) { Write-Host "      研讨痕迹：$($collabLine.Trim())" }
+    }
+
+    # 判据顺序同超时探针：先硬读数（主线程有没有被占住），再缺席判定，最后看文案与计数。
+    if ($worstC -ge 3000) {
+      Write-Host "结论：研讨阶段主线程被占住了 ${worstC}ms——协同轮次仍在走同步通道"
+      exit 1
+    }
+    if (-not $sawSuppress) {
+      Write-Host '结论：没有出现「LLM 在限时内没有返回」——预取没超时，抑制没生效，本轮验不到（缺席）'
+      exit 3
+    }
+    if (-not $sawCollab) {
+      # 这条缺席比上一条更要紧：没进研讨就谈不上「研讨不冻」，
+      # 报绿等于拿单 Agent 的证据替研讨背书。
+      Write-Host '结论：本轮没有进研讨（未见协同组/发言痕迹）——不能拿单 Agent 的读数替研讨背书（缺席）'
+      exit 3
+    }
+    if ($llmTaggedC) {
+      Write-Host '结论：研讨轮次里出现了「LLM 解析：」——超时后仍在走同步通道'
+      exit 1
+    }
+    if ($syncDeltaC -gt 0) {
+      Write-Host "结论：研讨期间引擎仍调了同步通道 ${syncDeltaC} 次（主线程这次没被测到卡，不代表没进去）"
+      exit 1
+    }
+    Write-Host '结论：超时之后研讨轮次也没再进同步通道（主线程全程毫秒级响应）'
+    $doneFlag = if ($sawDone) { '1' } else { '0' }
+    Write-Host "COLLAB_PROBE: ok worst=${worstC}ms samples=${samplesC} sync=${syncDeltaC} collab=yes done=${doneFlag}"
     exit 0
   }
 
