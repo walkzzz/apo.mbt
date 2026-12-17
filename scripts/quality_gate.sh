@@ -314,6 +314,20 @@ bash scripts/ci_status.sh --selftest > _build/gate_ci_classify.log 2>&1 \
   && pass "远端归因分类器自检 $(grep -m1 '^自检：' _build/gate_ci_classify.log | sed 's/^自检：//')（$(grep -c '^  ✓' _build/gate_ci_classify.log) 条）" \
   || fail "远端归因分类器自检不过（见 _build/gate_ci_classify.log）"
 
+# G16（T067）：引擎里每一处同步 LLM 调用都必须记进 sync_llm_calls。
+# 为什么需要它：T066 的判据是「同步调用计数差值必须为 0」，而那个计数当时只记了
+# send 路径一处——execution.mbt 的协同收敛判断是第二处，读数漏了出口却仍报 0。
+# 只盯着一处，等于给「不该发生」开后门。判据挂在 `match self.llm {` 这个必然出现的
+# 形状上（新增调用点的人不会记得改门禁），并要求窗口内是**有效赋值语句**而不是
+# 注释里出现的同一个词（第一版正是被注释骗过去的）。
+step "G16 引擎同步 LLM 调用记账（check_sync_llm_paths.sh：每处 match self.llm 都要记账）"
+bash scripts/check_sync_llm_paths.sh --selftest > _build/gate_sync_llm_selftest.log 2>&1 \
+  && pass "同步调用记账自检 $(grep -c '^  ✓' _build/gate_sync_llm_selftest.log) 条（记账 / 未记账 / 无调用点）" \
+  || fail "同步调用记账自检不过（见 _build/gate_sync_llm_selftest.log）"
+bash scripts/check_sync_llm_paths.sh > _build/gate_sync_llm.log 2>&1 \
+  && pass "$(grep -m1 '^✓ ' _build/gate_sync_llm.log | sed 's/^✓ //')" \
+  || fail "有同步 LLM 调用没记账（见 _build/gate_sync_llm.log）"
+
 echo ""
 echo "============================================"
 echo "  全部质量门禁通过（TESTING.md §3）"

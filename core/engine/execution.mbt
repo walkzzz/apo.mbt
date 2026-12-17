@@ -465,12 +465,18 @@ fn Engine::execute_discussion(
     // 跳过 LLM 裁决走会话自身判定（保守基线语义不变，SC-008 不中断研讨）；
     // LLM 判「未收敛」不阻断——是否继续由会话自身收敛规则决定。
     let llm_verdict : Bool? = match self.llm {
-      Some(adapter) =>
+      Some(adapter) => {
+        // T067：这是引擎里**第二处**同步 LLM 调用（协同收敛判断），此前不在
+        // `sync_llm_calls` 的账上——于是「界面路径 sync=0」只证明了提交任务那条路，
+        // 没证明协同轮次里不会被同步 XHR 拖住。这里补上记账：读数要覆盖所有出口，
+        // 只盯着一处，等于给「不该发生」开了个后门。
+        self.sync_llm_calls = self.sync_llm_calls + 1
         // 先取裁决（更新降级链来源），再读 last_source 判降级
         @orchestration.llm_converged(
           adapter,
           session.history().map(u => u.text),
         )
+      }
       None => None
     }
     let rule : &@llm.LlmAdapter = @llm.RuleAdapter::new()

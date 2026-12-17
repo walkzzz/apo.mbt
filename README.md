@@ -173,6 +173,7 @@ bash scripts/quality_gate.sh
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过数超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
 | G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物比源码旧、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0） |
 | G15 | `scripts/ci_status.sh --selftest`（纯本地，不联网） | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
+| G16 | `scripts/check_sync_llm_paths.sh`（纯本地静态扫描） | 引擎里新增了一处同步 LLM 调用却没记进 `sync_llm_calls`（读数漏出口），或扫描本身失效（扫不到调用点） |
 
 其它可单独跑的脚本：
 
@@ -195,6 +196,8 @@ DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产�
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
 bash scripts/ci_status.sh --selftest        # 单跑 G15：归因分类器自检（整 run 服务端故障 / 真容量 / 局部）
+bash scripts/check_sync_llm_paths.sh        # 单跑 G16：引擎每处 match self.llm 都必须在 6 行内记进 sync_llm_calls
+bash scripts/check_sync_llm_paths.sh --selftest   # 自测：记账通过 / 未记账被抓 / 无调用点报 0（由主流程判红）
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
 bash scripts/ci_test_targets.sh --all-targets  # 全模块四目标一次跑完（等价 G4）
 bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（规则备查；运行已不再需要它）

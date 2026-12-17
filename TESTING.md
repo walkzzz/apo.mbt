@@ -127,6 +127,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 | 远端归因分类器（T064） | G15 `ci_status.sh --selftest`（纯本地 6 条：整 run 服务端故障 / 真容量 / 局部 / 真红优先） | **不进 CI**（它验的是读 CI 的那个分类器本身，不需要网络，也不该依赖 Actions 当时的状态） |
+| 同步 LLM 调用记账（T067） | G16 `check_sync_llm_paths.sh`（纯本地静态扫描：每处 `match self.llm {` 之后 6 行内必须有行首赋值 `self.sync_llm_calls = …`；扫不到任何调用点也判红） | **不进 CI**（判据是源码形状，CI 与本机读同一份源码，但它是「本地读数门禁」，留着单跑即可；真进 CI 也不冲突） |
 
 覆盖率摘要在 CI 中紧邻采集步骤输出，阈值解析逻辑与 G7 一致（默认告警、`COV_ENFORCE=1` 阻断）。
 
@@ -853,6 +854,34 @@ TIMEOUT_PROBE: ok worst=7ms samples=3 sync=0                              # rc=0
 **边界**：① 界面路径上不用同步通道了，但 `SyncTransport` 仍在——非界面入口（删除后重建、协同轮次里的收敛判断）仍可能走到引擎同步解析，**没有逐条排查**。② `sync_llm_calls` 是引擎级累计计数，不区分任务、不记耗时：它只回答「有没有进去」。③ 探针依赖页面 sessionStorage，用户清了它就视为 0。④ 预取失败不再重试，一次抖动就按规则解析（有意取舍：宁可快而诚实）；将来若做异步重试，这条处置要同步改。⑤ 仅覆盖 Windows 桌面壳。
 
 
+
+**6.28 T067：计数器漏了一个出口，等于给了它一道后门**
+
+一句话概括：T066 的边界①说「非界面入口没逐条排查」。排查结果是引擎里**两处**同步 LLM 调用，而 T066 的计数只记了一处——任务解析记了，协同收敛判断（`execute_discussion` 里的 `llm_converged`）没记。
+
+| 编号 | 现象 | 根因 |
+|---|---|---|
+| D81 | `sync_llm_calls` 只记提交任务那条路，于是「界面路径 sync=0」只证明了任务解析没进同步通道 | 读数漏一个出口，等于给「不该发生」开后门：门禁越绿，越没人去查那条没被记的路 |
+| D82 | 为这件事新写的静态门禁，用 `grep -q sync_llm_calls` 判「有没有记账」；把记账行**注释掉**照样通过 | 关键词判据把「被注释掉的代码」也算命中（D67 老病复发）；判据要认**有效语句**，不认「出现过这个词」 |
+
+**修法**：`execution.mbt` 先记账再调用；新增 `scripts/check_sync_llm_paths.sh` 挂成 **G16**——扫 `core/engine/*.mbt`（跳过 `*_test/_wbtest`），每个 `match self.llm {` 之后 6 行内必须出现行首赋值 `self.sync_llm_calls = …`；`total = 0` 判红（「扫不到」不是「没问题」）；`--selftest` 三条（记账通过 / 未记账被抓 / 无调用点报 0）。
+
+判据挂在**必然出现的形状**上而不是函数名：新增调用点的人不会记得改门禁，但他一定会写 `match self.llm`。
+
+**取证**：
+
+```
+$ bash scripts/check_sync_llm_paths.sh
+✓ 引擎里 2 处同步 LLM 调用全部记账（读数不漏出口）                    # rc=0
+
+# 负向：把 execution.mbt 的记账行注释掉
+UNACCOUNTED core/engine/execution.mbt:467
+✗ 1/2 处同步 LLM 调用没有记进 sync_llm_calls                          # rc=1
+```
+
+第一版判据在同一个负向里**放行**了。这条负向是本轮最重要的产物：没有它，G16 会是一道永远绿的假门禁。
+
+**边界**：① 第二处记账只有**静态门禁**保证写法正确，没有运行时用例证明它在真实讨论轮次里真的 `+1`（构造要注册多 Agent 并跑到轮次上限，成本高于本轮收益）。② G16 是**形状判据**：把 `match self.llm` 改写成 `if self.llm is Some(...)` 就会扫不到（`total` 变化会暴露，但需要人看读数）；语义判据要 AST，这个仓库没有工具链支撑。③ 6 行窗口是经验值，写法更啰嗦时会误报，那时改窗口而不是删门禁。④ `sync_llm_calls` 仍是引擎级累计计数：不区分任务、不记耗时、不记「哪一处加的」。
 
 ## 7. 规范漂移迁移说明
 
