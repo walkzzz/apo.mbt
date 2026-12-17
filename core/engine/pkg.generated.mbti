@@ -62,6 +62,7 @@ pub struct Engine {
   mut prefetched_for : String
   mut prefetched_source : String
   mut skip_sync_llm_for : String
+  mut sync_llm_calls : Int32
 }
 pub fn Engine::attach_storage(Self, &@types.StoragePort) -> Unit
 pub fn Engine::bring_agent_online(Self, @types.AgentId) -> Bool
@@ -86,6 +87,7 @@ pub fn Engine::set_runner(Self, @types.AgentId, (String) -> Result[String, @type
 pub fn Engine::skip_sync_llm_for(Self, String) -> Unit
 pub fn Engine::sweep_heartbeats(Self) -> Array[@types.EngineEvent]
 pub fn Engine::sweep_heartbeats_at(Self, Int64) -> Array[@types.EngineEvent]
+pub fn Engine::sync_llm_calls(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub(all) enum EngineCommand {

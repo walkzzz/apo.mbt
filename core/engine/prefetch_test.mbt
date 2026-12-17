@@ -120,3 +120,65 @@ test "skip_sync_llm_is_scoped_to_its_task_text" {
   let _ = engine.execute(@engine.submit("写份技术方案"))
   assert_eq(mock.parse_calls(), 1)
 }
+
+///|
+// T066：同步通道的使用次数。这不是进度计数，是「不该发生的事有没有发生」的读数——
+// 装配层整条界面路径都应该让它停在 0，而一旦绕过预取，它必须真的加上去
+// （否则这条读数就是个永远为 0 的装饰）。
+
+///|
+/// 跳过与预取命中都不该计入同步通道。
+test "sync_llm_calls_stays_zero_when_prefetched_or_skipped" {
+  let engine = @engine.Engine::new(1_000L)
+  let _ = engine.execute(
+    @engine.submit("/register doc-1 文档Agent 撰写技术方案"),
+  )
+  let mock = @llm.MockAdapter::new(
+    "mock",
+    Ok(
+      @llm.TaskParse::make("模型描述", @llm.TopologyHint::Sequential, [
+        "撰写技术方案",
+      ]),
+    ),
+    Ok(true),
+  )
+  engine.set_llm(mock)
+  assert_eq(engine.sync_llm_calls(), 0)
+  // 预取命中：走的是槽位，不是同步适配器
+  engine.prefetch_parse(
+    @llm.TaskParse::make("写份技术方案", @llm.TopologyHint::Sequential, [
+      "撰写技术方案",
+    ]),
+    "写份技术方案",
+    "mock",
+  )
+  let _ = engine.execute(@engine.submit("写份技术方案"))
+  assert_eq(engine.sync_llm_calls(), 0)
+  // 跳过标记：也不该计入
+  engine.skip_sync_llm_for("撰写技术方案")
+  let _ = engine.execute(@engine.submit("撰写技术方案"))
+  assert_eq(engine.sync_llm_calls(), 0)
+  assert_eq(mock.parse_calls(), 0)
+}
+
+///|
+/// 没有任何预取、也没有跳过标记时，计入一次——证明这个读数会动。
+test "sync_llm_calls_counts_the_unprefetched_path" {
+  let engine = @engine.Engine::new(1_000L)
+  let _ = engine.execute(
+    @engine.submit("/register doc-1 文档Agent 撰写技术方案"),
+  )
+  let mock = @llm.MockAdapter::new(
+    "mock",
+    Ok(
+      @llm.TaskParse::make("模型描述", @llm.TopologyHint::Sequential, [
+        "撰写技术方案",
+      ]),
+    ),
+    Ok(true),
+  )
+  engine.set_llm(mock)
+  let _ = engine.execute(@engine.submit("写份技术方案"))
+  assert_eq(engine.sync_llm_calls(), 1)
+  assert_eq(mock.parse_calls(), 1)
+}

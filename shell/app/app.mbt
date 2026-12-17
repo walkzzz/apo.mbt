@@ -205,6 +205,11 @@ fn prefetch_cmd(
         } else {
           // T060：把失败原因如实上屏。此前这里收 `_reason` 就丢掉，页面上只剩
           // 「已自动降级：规则降级适配器」——用户看得见降级，永远看不见为什么。
+          // T066：确定失败（HTTP 4xx/5xx、网络错）也不再让引擎用同步通道重问一遍。
+          // 失败已经说明这个端点在这次请求里不可用；同步再试一次几乎必然同样失败，
+          // 却要占住主线程——而同步 XHR 没有超时可设，赌输一次就是界面卡住。
+          // 直接按规则解析、把原因说清，比赌一次更快也更诚实。
+          engine().skip_sync_llm_for(text)
           scheduler.add(
             emit(
               @ui.UiMsg::LlmDowngrade(
@@ -474,7 +479,13 @@ pub fn update(
   // 注意这里不再经过 apply——「已提交」那行在 Submit 时已写入，重复走会加两遍。
   if msg is @ui.UiMsg::TaskReady(text) {
     @js.prefetch_stat("ready")
+    // T066：同步通道在界面路径上应该**一次都不被用**。这里用前后计数差做事实记账：
+    // 增加了就记一次 `sync`，smoke 探针据此断言（读数比文案可靠——文案是承诺）。
+    let before = engine().sync_llm_calls()
     let events = run_command(text)
+    if engine().sync_llm_calls() > before {
+      @js.prefetch_stat("sync")
+    }
     return (
       model,
       @cmd.batch([

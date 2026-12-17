@@ -339,7 +339,7 @@ fi
 if [ "$STATUS" = "0" ] && [ "$DEEP" = "1" ]; then
   echo "EVIDENCE: cond=verified+deep"
   echo "  ✓ 桌面壳真实启动成立，且提交一次任务能跑出编排"
-  echo "  ✓ 超时路径也验过：预取超时之后不再进同步通道（T065）"
+  echo "  ✓ 超时路径也验过：超时之后不再进同步通道（T065/T066：主线程往返 + 引擎同步调用计数双读数）"
 elif [ "$STATUS" = "0" ]; then
   echo "EVIDENCE: cond=verified"
   echo "  ✓ 桌面壳真实启动成立（产物在位 + CDP 就绪 + 首屏/持久层可读）"

@@ -230,6 +230,11 @@ pub struct Engine {
   // 所以超时之后不是「再等一次」，而是「这一轮按规则走，并如实说没等到」。
   // 仍然按任务文本匹配：连提两个任务时，标记只对触发它的那一条生效。
   mut skip_sync_llm_for : String
+  // T066：同步通道被用过几次。同步 XHR 会占住主线程，装配层的目标状态是
+  // **一次都不要用**（预取成功用它，预取失败也按规则走）。这个计数不是为了
+  // 报进度，是为了让「不该发生的事发生了」变成可断言的读数——它比文案可靠：
+  // 页面上写「没走同步通道」是承诺，计数为 0 才是事实。
+  mut sync_llm_calls : Int32
 }
 
 ///|
@@ -262,6 +267,7 @@ pub fn Engine::new(now_ms : Int64) -> Engine {
     prefetched_for: "",
     prefetched_source: "",
     skip_sync_llm_for: "",
+    sync_llm_calls: 0,
   }
 }
 
@@ -393,6 +399,17 @@ pub fn Engine::has_prefetched_parse(self : Engine) -> Bool {
 /// 不会让后一条莫名其妙地也失去模型解析。
 pub fn Engine::skip_sync_llm_for(self : Engine, task_text : String) -> Unit {
   self.skip_sync_llm_for = task_text
+}
+
+///|
+/// 同步通道被用过几次（T066）。
+///
+/// 「同步通道」指引擎在 `run_task_text` 里直接调 `self.llm`——在桌面壳里那就是同步
+/// XHR，整段时间压在主线程上。装配层把每条任务都先异步预取一遍，所以正常路径上
+/// 这个计数**应该一直是 0**；它不是 0，就说明有一条路绕过了预取（预取失败、
+/// 非界面入口，或者 skip 标记没生效）。
+pub fn Engine::sync_llm_calls(self : Engine) -> Int32 {
+  self.sync_llm_calls
 }
 
 ///|
@@ -773,7 +790,10 @@ fn Engine::run_task_text(
         )
       } else {
         match self.llm {
-          Some(adapter) =>
+          Some(adapter) => {
+            // T066：这里就是「同步通道」。计数放在调用之前——调用抛不抛、返回什么
+            // 都不影响「它被用过一次」这个事实。
+            self.sync_llm_calls = self.sync_llm_calls + 1
             match
               @orchestration.llm_task_breakdown_with_vocab(
                 adapter, text, vocabulary,
@@ -786,6 +806,7 @@ fn Engine::run_task_text(
                   false,
                 )
             }
+          }
           None => (rule_breakdown(text), "", false)
         }
       }

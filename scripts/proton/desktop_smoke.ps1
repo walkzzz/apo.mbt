@@ -128,6 +128,21 @@ function Get-ScreenText {
   return (Invoke-CdpEval $Conn 'document.body.innerText' -TimeoutSec 30)
 }
 
+# 「同步通道被用过几次」（T066）。
+#
+# 页面把每次 `prefetch_stat("sync")` 累加进 sessionStorage 的 apoPrefetchStat，
+# 而装配层只在「引擎真的调了 self.llm」时才记这一笔。所以这个数字是**事实**，
+# 不是文案——页面上写「没走同步通道」是承诺，计数差为 0 才是证据。
+# 用差值而不是绝对值：sessionStorage 在这场会话里是累积的，绝对值会被上一次跑动污染。
+function Get-SyncCount {
+  param($Conn)
+  try {
+    $raw = Invoke-CdpEval $Conn "(() => { try { const s = JSON.parse(sessionStorage.getItem('apoPrefetchStat') || '{}'); return String(s.sync || 0); } catch (e) { return '0'; } })()" -TimeoutSec 10
+    if ("$raw" -match '^\d+$') { return [int]"$raw" }
+  } catch { }
+  return 0
+}
+
 # 只取「提交之后新增」的消息（T060）。
 #
 # 为什么必须切：原来拿整页 innerText 判终态，于是**上一轮留在屏幕上的缺口消息**
@@ -221,6 +236,8 @@ try {
     Write-Host "[3/4] 超时探针：把预取超时改成 500ms（只改数字，判定逻辑不变）"
     [void](Invoke-CdpEval $conn "(() => { history.replaceState({}, '', '/?llm_timeout=500'); return location.search; })()" -TimeoutSec 15)
 
+    # T066：同步通道的基线。差值才是「这一轮用没用过」——绝对值是累积的。
+    $syncBase = Get-SyncCount $conn
     [void](Submit-Task -WsUrl $wsUrl -Text $Task)
     Start-Sleep -Milliseconds 300
 
@@ -253,7 +270,8 @@ try {
 
     $deltaFinal = Get-DeltaText -Conn $conn -Base $lineBaseT
     $llmTagged = $deltaFinal -match 'LLM 解析：'
-    Write-Host ("      采样 $samples 次，最慢往返 ${worst}ms；本轮出现超时专属句：$(if ($sawTimeout) { '是' } else { '否' })")
+    $syncDelta = (Get-SyncCount $conn) - $syncBase
+    Write-Host ("      采样 $samples 次，最慢往返 ${worst}ms；本轮出现超时专属句：$(if ($sawTimeout) { '是' } else { '否' })；同步通道 ${syncDelta} 次")
     if ($deltaFinal -match 'LLM 在限时内没有返回') {
       $hitLine = ($deltaFinal -split "`n" | Where-Object { $_ -match 'LLM 在限时内没有返回' } | Select-Object -First 1)
       Write-Host "      本轮新增：$($hitLine.Trim())"
@@ -277,8 +295,14 @@ try {
       Write-Host '结论：本轮既有超时又有「LLM 解析：」——超时后仍在走同步通道'
       exit 1
     }
+    # T066：就算主线程没被测到卡（500ms 的超时太短、模型可能刚好在别处忙），
+    # 只要引擎真的调了 self.llm，这里就会记上一笔。读数比文案可靠。
+    if ($syncDelta -gt 0) {
+      Write-Host "结论：超时之后引擎仍调了同步通道 ${syncDelta} 次（主线程这次没被测到卡，不代表没进去）"
+      exit 1
+    }
     Write-Host '结论：超时之后没有进同步通道（主线程全程毫秒级响应），本条按规则解析'
-    Write-Host "TIMEOUT_PROBE: ok worst=${worst}ms samples=${samples}"
+    Write-Host "TIMEOUT_PROBE: ok worst=${worst}ms samples=${samples} sync=${syncDelta}"
     exit 0
   }
 
