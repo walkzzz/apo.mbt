@@ -2002,6 +2002,88 @@ Total tests: 87, passed: 87, failed: 0.
     <p><strong>边界</strong>：① 文案写死了「心跳超时即判离线」这句因果——若将来做「恢复时自动上线」，要改的是判定而不是文案。② <code>find_offline_by_capability</code> 只认 <code>Offline</code>、不认 <code>Revoked</code>（吊销是主动处置，不该出现在「接回来」的提示里），这条区分只在注释里、没钉用例。③ <code>missing</code> 里任一能力与某离线 Agent 任一标签相交就算「离线侧有人」，N 的口径是「具备其中任一能力」。④ 这条路径仍无桌面壳级自动化：造出「注册但离线」状态的成本与 <code>-CollabProbe</code> 相当，本轮用人工复现 + 引擎用例代替。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">57</span>第五十五轮：两个方向被自己的证据否掉</h2>
+
+  <p>上一轮结尾留了一句建议：<em>「下一轮可以做恢复时自动上线，它能把这句文案的因果前提真正消掉」</em>。这一轮先去做它，结果<strong>它站不住</strong>；换第二个方向，<strong>也站不住</strong>。本轮的价值不在加了什么，而在两次都拿证据停住了。</p>
+
+  <h3>方向一：恢复时自动上线——被规范否掉</h3>
+
+  <table>
+    <tr><th>证据</th><th>读数</th></tr>
+    <tr><td><code>registry.restore</code> 注释</td><td>「在线状态 / 最后心跳时间原样保留，保证恢复后注册表与持久层 0 差异」——改动即破坏该语义</td></tr>
+    <tr><td><code>heartbeat_test.mbt</code> 既有用例</td><td>「注册 → 阈值 0 → 判离线 + 告警 + 审计」是正式用例：<strong>「心跳 = 在线」是 US-2 AC2 的规范行为，不是缺陷</strong></td></tr>
+    <tr><td><code>sweep_heartbeats_at</code> 判据</td><td><code>!self.runners.contains(agent_id)</code>——只跳过显式注入 runner 的条目；而 <code>/register</code> 的条目由 <code>virtual_runner</code> 代执行，「没心跳 ⇒ 没执行体」这个前提对它们并不成立</td></tr>
+  </table>
+
+  <p>前两条是硬的，第三条只是把问题挪到别处：要么放弃「心跳 = 在线」，要么给 <code>/register</code> 绑 runner 让心跳判定对本地 Agent 永久失效。两条都会推翻既有规范，<strong>不做</strong>。</p>
+
+  <h3>方向二：幂等重注册 = 重挂——写完代码才撞到既有裁决</h3>
+
+  <p>替代方案是「同 id、同名、同能力集的再次 <code>/register</code> 视为重新挂接」，它不碰恢复语义、也不加命令。代码写完、用例跑起来：</p>
+
+  <pre><code>$ moon test core/engine --target native
+[walkzzz/apo] test core/engine/heartbeat_test.mbt:73 ("offline_agent_is_not_revived_by_duplicate_register") failed: :88
+Total tests: 89, passed: 88, failed: 1.</code></pre>
+
+  <p>用例名本身就是答案。回查历史，第十八轮 D19 早已裁决过：</p>
+
+  <pre><code>复活入口在 registry 层（heartbeat），引擎层没有也不该有；
+把「重注册」当成「心跳」是概念混用。</code></pre>
+
+  <p>也就是说，这不仅是一条旧用例，而是<strong>已经写进质量日志的裁决</strong>。这一轮改的不是缺陷，是规范。回退比辩护划算。</p>
+
+  <div class="callout">
+    <p><strong>D90</strong>：上一轮结尾那句建议，是在<strong>没看恢复路径代码</strong>的情况下写的。方向感是对的（文案里的因果需要一个出口），但落点恰好是规范守着的地方。教训很具体：<strong>「上一轮留下的建议」不是待办，是待验证的假设</strong>——它跟别人的需求一样需要取证。</p>
+  </div>
+
+  <h3>真正剩下的问题：话说得不够全</h3>
+
+  <p>两个方向都否掉之后，重复注册这条路仍然是通的（<code>/unload</code> 再 <code>/register</code> 能回来）。但撞上重复注册的那一刻，用户看到的仍是裸输出：</p>
+
+  <pre><code>[告警]注册失败：a-1——重复注册：a-1</code></pre>
+
+  <p>它没说「你这次注册什么也没改变」，也没说「想回来该走哪条路」。D19 的裁决活在一个用例名字里，活不到用户眼前。</p>
+
+  <h3>修法：只补一句，一个字节的语义都没动</h3>
+
+  <p><code>cmd_register</code> 的 <code>Err</code> 分支追加 <code>duplicate_register_hint(e)</code>，只在 <code>DuplicateRegistration</code> 时返回：</p>
+
+  <pre><code>（该 id 已在注册表里；重复注册不会刷新状态、也不会复活离线条目——
+  要重新接入请换一条链路：先 /unload 再 /register）</code></pre>
+
+  <p>其余错误（未找到 / 签名失败）返回空串：给所有失败都挂同一句话，会让人以为它们是同一种问题。</p>
+
+  <h3>取证：一条正向、两条负向，第二条一开始是假的</h3>
+
+  <pre><code>$ moon test core/engine --target native
+Total tests: 89, passed: 89, failed: 0.
+$ moon test --target native
+Total tests: 254, passed: 254, failed: 0.
+
+# 负向一：把提示文案改成 ""（语义不变，只删话）
+("duplicate_register_hint_names_the_way_back") failed  dup_register_test.mbt:30      # rc=2
+
+# 负向二：去掉 is 判断，让所有失败都挂这句话
+("duplicate_register_hint_only_attaches_to_duplicates") failed  dup_register_wbtest.mbt:14  # rc=2</code></pre>
+
+  <p>负向二第一版写错了：黑盒拿 <code>/register</code>（不带参数）去造「非重复失败」，它走的是用法告警、<strong>根本不进 <code>cmd_register</code> 的 <code>Err</code> 分支</strong>，去掉 <code>is</code> 判断也照样全绿——一条永远不会红的用例。改成白盒直连私有 fn 才对得上判据。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>254</strong>、js <strong>277</strong>，失败 0（本轮 +2）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.2%</strong></td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G14 deep</td><td><code>TIMEOUT_PROBE: ok worst=11ms samples=3 sync=0</code> + <code>COLLAB_PROBE: ok worst=4ms samples=3 sync=0 collab=yes done=1</code></td></tr>
+    <tr><td>G16</td><td>2 处同步 LLM 调用全部记账</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 文案把「先 /unload 再 /register」写成唯一的回来路径；若将来真做「恢复时自动上线」，这句要一起改。② 白盒用例守的是「只有重复才挂话」，守不住「这句话是否让人看得懂」。③ 本轮<strong>没有界面级取证</strong>——改的是告警文案，引擎用例已能完整读到那句话，壳里再跑一遍只多一层确认，不增信息。④ 两次方向被否意味着<strong>本轮没有产出功能</strong>：产出的是一条结论（这两个方向都别走）和一句把既有裁决带到用户眼前的话。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

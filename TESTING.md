@@ -966,6 +966,36 @@ Total tests: 87, passed: 87, failed: 0.
 
 **边界**：① 文案写死了「心跳超时即判离线」的因果；若将来做「恢复时自动上线」，要改的是判定而不是文案。② `find_offline_by_capability` 只认 `Offline`、不认 `Revoked`（吊销是主动处置，不该出现在「接回来」的提示里），这条区分只在注释里、没钉用例。③ `missing` 里任一能力与某离线 Agent 任一标签相交就算「离线侧有人」，N 的口径是「具备其中任一能力」。④ 这条路径仍无桌面壳级自动化（造「注册但离线」状态的成本与 `-CollabProbe` 相当），用人工复现 + 引擎用例代替。
 
+**6.32 T071：两个方向被证据否掉，只补了一句该说的话**
+
+一句话概括：上一轮结尾建议「下一轮做恢复时自动上线，把文案里的因果前提消掉」。这一轮先做它，被规范否掉；换第二个方案，被第十八轮已有的裁决否掉。最后只剩一件真事：重复注册的告警一直是 `error_text` 的裸输出。
+
+| 方向 | 证据 | 结论 |
+|---|---|---|
+| 恢复时自动上线 | `registry.restore` 明确「在线状态/最后心跳原样保留，恢复后与持久层 0 差异」；`heartbeat_test.mbt` 已有「注册 → 阈值 0 → 判离线 + 告警 + 审计」的正式用例 | 「心跳 = 在线」是 US-2 AC2 的规范行为，不是缺陷。**不做** |
+| 幂等重注册 = 重挂 | 代码写完后 `offline_agent_is_not_revived_by_duplicate_register` 立刻红；回查发现第十八轮 D19 已裁决「复活入口在 registry 层，引擎层没有也不该有」 | 改的是规范、不是缺陷。**回退** |
+| 补重复注册的文案 | `[告警]注册失败：a-1——重复注册：a-1` 既不说「这次注册什么也没改变」，也不说「想回来走哪条路」 | 只补话，不动一个字节的语义 |
+
+**修法**：`cmd_register` 的 `Err` 分支追加 `duplicate_register_hint(e)`，只在 `DuplicateRegistration` 时返回「（该 id 已在注册表里；重复注册不会刷新状态、也不会复活离线条目——要重新接入请换一条链路：先 /unload 再 /register）」，其余错误返回空串。
+
+**取证**：
+
+```
+$ moon test core/engine --target native
+Total tests: 89, passed: 89, failed: 0.
+$ moon test --target native
+Total tests: 254, passed: 254, failed: 0.
+
+# 负向一：提示文案改成 ""
+("duplicate_register_hint_names_the_way_back") failed  dup_register_test.mbt:30      # rc=2
+# 负向二：去掉 is 判断，让所有失败都挂这句话
+("duplicate_register_hint_only_attaches_to_duplicates") failed  dup_register_wbtest.mbt:14  # rc=2
+```
+
+负向二第一版写错了：黑盒拿 `/register`（不带参数）去造「非重复失败」，它走的是用法告警、**根本不进 `cmd_register` 的 `Err` 分支**，去掉 `is` 判断也照样全绿——一条永远不会红的用例。改成白盒直连私有 fn 才对得上判据。
+
+**边界**：① 文案把「先 /unload 再 /register」写成唯一回来路径；若将来真做「恢复时自动上线」，这句要一起改。② 白盒用例守的是「只有重复才挂话」，守不住「这句话是否让人看得懂」。③ 本轮无界面级取证——改的是告警文案，引擎用例已能完整读到那句话，壳里再跑一遍只多一层确认。④ 两次方向被否意味着本轮没有产出功能，产出的是一条结论和一句把既有裁决带到用户眼前的话。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

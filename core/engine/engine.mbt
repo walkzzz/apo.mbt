@@ -659,12 +659,35 @@ fn Engine::cmd_register(
       ]
     }
     Err(e) =>
+      // T071：把 D19（第十八轮）的裁决直接说给用户听。
+      //
+      // D19 裁决：复活入口在 registry 层（heartbeat），引擎层没有也不该有——
+      // 「重注册」不等于「心跳」，把它当心跳是概念混用。这条裁决此前只活在
+      // 一个用例的名字里，用户撞上来只看到一句 error_text 的裸输出「重复注册」，
+      // 既不知道自己其实在线，也不知道「重新接入」该走哪条路。
       [
         @types.EngineEvent::MessageShown(
           @types.MsgRole::Alert,
-          "注册失败：" + agent_id_text + "——" + error_text(e),
+          "注册失败：" +
+          agent_id_text +
+          "——" +
+          error_text(e) +
+          duplicate_register_hint(e),
         ),
       ]
+  }
+}
+
+///|
+/// 重复注册时的补充说明（T071）：只在 `DuplicateRegistration` 时给出。
+///
+/// 其余错误（未找到/签名失败）原样不加字——给所有失败都挂一句话，
+/// 会让人以为是同一种问题。
+fn duplicate_register_hint(e : Error) -> String {
+  if e is @types.RegistryError::DuplicateRegistration(_) {
+    "（该 id 已在注册表里；重复注册不会刷新状态、也不会复活离线条目——要重新接入请换一条链路：先 /unload 再 /register）"
+  } else {
+    ""
   }
 }
 
