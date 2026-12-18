@@ -1335,6 +1335,35 @@ EVIDENCE: cond=verified+inject
 
 **边界**：① 只验「删一个分区」；② `.apo-panel` + `h3` 是判据/自检/注入共用假设，UI 换结构会报「找不到分区」（工具与界面不一致，非产品缺陷）；③ `--inject` **不进** `quality_gate.sh`，按需跑。
 
+### 6.42 T081 · 同一个状态两个出口叫两个名字（D114）+ 新门禁 G19
+
+**起因**：上一轮挂着的 D106（`AUDIT_PERSIST` 该接线还是该删）需要文案论据，翻出**两套状态文案表**——命令层 `core/engine/commands_query.mbt:9 status_text` 与界面 `shell/ui/ui.mbt:251 task_status_text`，13 态对下来差 5 条（`INIT` 初始化/待接收、`CREATE_GROUP` 建组中/组队中、`ESCALATE_TO_TOP` 逐级上报/上报主编排、`HUMAN_RESOLVED` 人工已决/人工已裁决、`AUDIT_PERSIST` 审计存证/审计落盘）。
+
+**判断**：不要求两套逐字一致——文本出口要短要齐，界面 chip 要像人话。门禁的职责不是替产品定字眼，而是**让分叉被记账**。
+
+**新门禁 G19** `scripts/check_status_wording.sh`：解析两处函数体（anchor 行 → 第一个行首 `}`）→ 双边差 → 与 `spec/apo-orchestrator/status-wording.tsv` 对照；新差异红，登记腐烂也红。
+
+```
+$ bash scripts/check_status_wording.sh --selftest
+  ✓ 一致时不报错
+  ✓ 未登记的差异会红
+  ✓ 差异已登记时不报错
+  ✓ 登记表腐烂（差异已消失）会红
+SELFTEST: wording 4/4
+
+$ bash scripts/check_status_wording.sh
+  ✓ 两套文案表各 13 条（命令层 13 / 界面 13）
+  ✓ 差异与登记表一致（已登记 5 条，没有未登记的分叉）
+```
+
+**端到端负向**（真仓库，不是自检构造串）：把 `ui.mbt` 的 `ABORTED => "已中止"` 临时改 `"已取消"` → `✗ ABORTED 已中止 已取消` rc=1；恢复后文件哈希一致。
+
+**D114**：同一概念两个名字 = 概念自己没收敛。它与 D106（`AUDIT_PERSIST` 从未被写入）、G18 的死状态读数指同一件事：这一态是规范里的意向，不是实现里的功能。
+
+**边界**：① 只覆盖这两个函数，第三个出口（JSON/日志/CLI）不自动纳入；② 只比文本不比语义；③ 那 5 条差异仍需产品拍板，G19 只保证「不会悄悄多一条」。
+
+**门禁**：G19 接进 `quality_gate.sh`（自检 + 正跑两段，pass 文案从日志动态取——D110 的教训）。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

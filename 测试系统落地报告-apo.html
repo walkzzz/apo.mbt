@@ -2799,6 +2799,86 @@ EVIDENCE: cond=verified+inject</code></pre>
     <p>③ <code>--inject</code> <strong>没有</strong>接进 <code>quality_gate.sh</code>：它要多起一次壳、依赖分区标题，收益是「这条判据在真壳上有效」——这类证据按需取，不必每轮取。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">67</span>第六十五轮：同一个状态，两个出口叫两个名字</h2>
+
+  <p>这一轮的起因很远：上一轮挂着的悬置问题——<code>AUDIT_PERSIST</code> 这一态该接线还是该删（D106）。要给它写论据，得先看它在界面上叫什么。翻开状态文案，先撞到的是一件更基础的事：<strong>两套文案表</strong>。</p>
+
+  <pre><code>core/engine/commands_query.mbt:9    fn status_text(...)         → "审计存证"
+shell/ui/ui.mbt:251                 pub fn task_status_text(...) → "审计落盘"</code></pre>
+
+  <p>同一个十三态枚举，两处各写一份文案。逐条对下来，差异恰好五条：</p>
+
+  <table>
+    <tr><th>状态</th><th>命令层 <code>status_text</code></th><th>界面 <code>task_status_text</code></th></tr>
+    <tr><td><code>INIT</code></td><td>初始化</td><td>待接收</td></tr>
+    <tr><td><code>CREATE_GROUP</code></td><td>建组中</td><td>组队中</td></tr>
+    <tr><td><code>ESCALATE_TO_TOP</code></td><td>逐级上报</td><td>上报主编排</td></tr>
+    <tr><td><code>HUMAN_RESOLVED</code></td><td>人工已决</td><td>人工已裁决</td></tr>
+    <tr><td><code>AUDIT_PERSIST</code></td><td>审计存证</td><td>审计落盘</td></tr>
+  </table>
+
+  <h3>没有要求两套逐字一致</h3>
+
+  <p>这是一个<strong>有意的</strong>判断，而不是偷懒。一个是 <code>/task</code> 之类的文本出口，列表里要短、要对齐；另一个是面板上的状态 chip，要像人话——「待接收」确实比「初始化」更像在跟人说话。硬凑一致，等于把<strong>产品文案的决定权塞进门禁</strong>，而门禁最不该干的就是替人拍字眼。</p>
+
+  <div class="callout">
+    <p><strong>D114：同一个概念在两个出口叫两个名字，说明这个概念自己还没收敛。</strong></p>
+    <p>这正好是 D106 的旁证：<code>AUDIT_PERSIST</code> 命名没收敛（存证 / 落盘）、行为没接线（全仓 <code>advance_push</code> 没有一处写它）、设计里却有它。三件事指同一个判断——这一态目前是<strong>规范里的意向</strong>，不是实现里的功能。本轮只把这个事实钉进证据，<strong>不动行为</strong>。</p>
+  </div>
+
+  <p>于是判据收成一句可执行的话：<strong>差异必须被记账</strong>。新出现的分叉没人知道 → 红；登记了但差异已经消失 → 也红。后一条同样重要：这张表若久不校验，就会腐烂成一句过期的谎话。</p>
+
+  <h3>新门禁 G19：让分叉被记账，而不是被抹平</h3>
+
+  <pre><code>extract_wording &lt;file&gt; &lt;anchor&gt;   # 从 anchor 行起，到第一个行首 "}" 为止，抽 "    STATE =&gt; "文案""
+diff_rows  &lt;cmd.tsv&gt; &lt;ui.tsv&gt;     # LC_ALL=C join 后取两列不等的行
+audit_pair &lt;cmd&gt; &lt;ui&gt; &lt;allow&gt;     # comm -23 求新差异、comm -13 求腐烂，任一非空即 rc=1</code></pre>
+
+  <p>常态先断言「两套各 13 条」，这一步不是多余：解析锚点一旦失效，两边都会抽出空集，空集与空集相比当然「一致」——<strong>空读数最像合格</strong>，这是 G14/T079 踩过的同一个坑（D111：一个合法的读数会让假绿隐身）。</p>
+
+  <h3>自检四条，两个方向都要带电</h3>
+
+  <pre><code>$ bash scripts/check_status_wording.sh --selftest
+  ✓ 一致时不报错
+  ✓ 未登记的差异会红
+  ✓ 差异已登记时不报错
+  ✓ 登记表腐烂（差异已消失）会红
+SELFTEST: wording 4/4</code></pre>
+
+  <h3>端到端负向：在真仓库上改一个字</h3>
+
+  <p>自检喂的是构造 TSV，只能说「这条判据对该字符串有效」。所以再在真源码上动手：把 <code>ui.mbt</code> 的 <code>ABORTED =&gt; "已中止"</code> 临时改成 <code>"已取消"</code>。</p>
+
+  <pre><code>  ✓ 两套文案表各 13 条（命令层 13 / 界面 13）
+  ✗ 状态文案分叉与登记表不一致（见下）
+    未登记的差异（新出现的文案分叉）：
+      ABORTED   已中止   已取消
+NEG_RC=1
+RESTORED=True</code></pre>
+
+  <p>改一个字，门禁就精确指到那一行、那一个字；恢复后文件哈希与备份一致。正跑读数：</p>
+
+  <pre><code>  ✓ 两套文案表各 13 条（命令层 13 / 界面 13）
+  ✓ 差异与登记表一致（已登记 5 条，没有未登记的分叉）</code></pre>
+
+  <h3>门禁</h3>
+
+  <table>
+    <tr><th>项</th><th>读数</th></tr>
+    <tr><td>G19 自检</td><td><code>SELFTEST: wording 4/4</code></td></tr>
+    <tr><td>G19 正跑</td><td>两表各 13 条；差异与登记表一致（5 条）</td></tr>
+    <tr><td>G19 端到端负向</td><td>改一处 → <code>ABORTED 已中止 已取消</code>，rc=1；恢复后哈希一致</td></tr>
+    <tr><td>接入</td><td>已在 <code>quality_gate.sh</code> 里作 G19（自检 + 正跑两段，文案从日志动态取）</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 只覆盖这两个函数。将来出现第三个出口（JSON 导出、日志、CLI 的 <code>--json</code>），门禁不会自动纳入——它比的是<strong>两张表</strong>，不是「全仓所有文案」。</p>
+    <p>② 只比文本，不比语义。两处都写「审计存证」而实际含义已经漂移，这条门禁看不出来——那是 D106 那类问题，得靠行为证据。</p>
+    <p>③ 登记表里那五条差异<strong>仍需要产品拍板</strong>要不要统一。G19 保证的是「不会再悄悄多一条」，不是「文案已经定稿」。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

@@ -12,6 +12,7 @@
 #   / G15 远端归因分类器自检（纯本地：整 run 服务端故障 vs 真容量）
 #   / G17 文档读数与代码常量对齐（16 条命令 / 默认 60s / 轮次上限 10）
 #   / G18 形式化模型与代码对表 + Lean 证明编译（13 态出边 / lake build）
+#   / G19 状态文案对照（13 态 × 命令层/界面两套出口，差异必须登记）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -358,6 +359,17 @@ bash scripts/check_proof.sh --selftest > _build/gate_proof_selftest.log 2>&1 \
 APO_PROOF_BUILD_LOG=_build/gate_proof_build.log bash scripts/check_proof.sh > _build/gate_proof.log 2>&1 \
   && pass "$(grep -m1 '^✓ ' _build/gate_proof.log | sed 's/^✓ //')" \
   || fail "形式化模型与代码脱节，或证明编不过（见 _build/gate_proof.log）"
+
+# G19（T081）：同一个状态在两个出口叫两个名字，得有人记账。
+# 不要求两套文案一致（文本出口与界面出口风格本就允许不同），只要求**差异被登记**：
+# 新差异没人知道 → 红；登记了但差异消失 → 也红（allowlist 不许腐烂）。
+step "G19 状态文案对照（check_status_wording.sh：13 态 × 命令层/界面）"
+bash scripts/check_status_wording.sh --selftest > _build/gate_wording_selftest.log 2>&1 \
+  && pass "文案对照自检 $(grep -m1 '^SELFTEST:' _build/gate_wording_selftest.log | sed 's/^SELFTEST: wording //;s/$/ 条/')（一致 / 未登记差异 / 已登记不报 / 登记表腐烂）" \
+  || fail "文案对照自检不过（见 _build/gate_wording_selftest.log）"
+bash scripts/check_status_wording.sh > _build/gate_wording.log 2>&1 \
+  && pass "$(grep -m1 '差异与登记表一致' _build/gate_wording.log | sed 's/^ *✓ //')" \
+  || fail "状态文案分叉与登记表不一致（见 _build/gate_wording.log）"
 
 echo ""
 echo "============================================"
