@@ -2930,6 +2930,8 @@ pass "证明对表自检 $(grep -c '^  ✓' _build/gate_proof_selftest.log) 条�
 
 **远端（6701e5e）**：`pages-deploy.yml #77` 38s、`stable_check.yml #77` 1m 31s、`ui_gate.yml #70` 1m 45s——三个 workflow 均 success，`ci_status.sh --expect-sha 6701e5e` 退出码 0。首读时三者都还 queued（退出码 2，证据不足），等了约 4 分钟后才读到结论。
 
+**远端（补记 88de01b）**：`pages-deploy.yml #78` 53s、`stable_check.yml #78` 1m 35s、`ui_gate.yml #71` 1m 44s——同样三绿。首读时该 sha 还没出现在记录里（脚本明确报「没有出现」，不据此判绿），约 2 分钟后再读才拿到结论。
+
 ---
 
 ## 逃逸缺陷回写通道（L4 外环）
