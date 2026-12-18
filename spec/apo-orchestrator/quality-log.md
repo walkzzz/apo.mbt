@@ -3150,7 +3150,31 @@ RESTORED=True
 
 同一次全量：G18 自检 8 条 + 13 态 / 33 条定理一致、G10 16/16、G7 覆盖率 93.3%（≥90%）、四目标 264/264（js 292），全量 rc=0（`_build/gate_t081.log`）。本轮**不改 MoonBit 代码**，用例数与覆盖率因此不变——这不是「顺手跑的」，而是「确认新门禁没把既有链路带坏」。
 
-**远端**：本轮提交后按 `bash scripts/ci_status.sh --limit 1 --expect-sha <sha>` 复查，读数见本轮提交说明；读不到就如实记「此刻读不到」，不写成绿。
+**远端（06aab93）**：`stable_check.yml #84` **success 1m 49s**、`ui_gate.yml #77` **success 1m 48s**；`pages-deploy.yml` 三次都读不到（`ConnectionResetError` / `TimeoutError` / `URLError`），按规矩记**证据不足**，不写成绿。
+
+复查时顺手把悬了两轮的账结清：上一轮结束时 `stable_check #82`（`4a99c85`）只读到 queued，T079 补记的 `#81`（`8f9c6f3`）同样没结论。这次读到了 job 页——
+
+```
+⚠ stable_check.yml #82（4a99c85）：平台侧 · 服务端故障（整 run：6/6 个 job 都报 Internal server error）
+    时长 903s，同一 workflow 成功 run 的中位数 108s（8.4×；旁证，不作判据）
+    escape-rate / requirement-trace / coverage / check (macos) / check (windows) / check (ubuntu)：internal-server-error
+⚠ stable_check.yml #81（8f9c6f3）：同上（6/6，906s）
+```
+
+两次都是**平台侧整 run 故障**（含 4 个 ubuntu job 一起挂），按既有分类退 3 —— 不构成门禁结论。所以 T079/T080 当时记的「证据不足」在事实层面站得住；现在它可以升级成「平台侧红」，而不是继续挂着「不知道」。
+
+**D115：把「已知红」写成「没有结论」（当轮修）。** 上面这两次复查，第一次读 job 页时网络失败，脚本落进旧分支：
+
+```
+? stable_check.yml 最近一次 #82（4a99c85）不是 success，且job 页读不到：URLError
+判定：1 个 workflow 的证据不足，不能判红也不能判绿（退出码 2）
+```
+
+问题不在退出码 2（归因读不到，确实无法区分门禁红与平台侧），而在**这句话说的是错的**：GitHub 已经把结论给了，`failure` 是事实，读不到的只是「红在哪一步」。旧代码把这类塞进 `unknown`——那是给「还在排队、没有结论」用的容器——于是两类完全不同的东西共用了一句「不能判红也不能判绿」。读起来都像「不确定」，而下一步动作正好相反：没结论就等它跑完，已知红要么改代码、要么重跑。
+
+修法三条：① 独立容器 `attribution_unknown`，与 `unknown`（没结论）分开；② 判定文案抽成 `attribution_verdict()`，写明「红是结论不是猜测，缺的只是红在哪一步」；③ 自检加第 7 条，直接断言这句话里**含**「结论为 failure」且**不含**「不能判红也不能判绿」——`ci_status.sh --selftest` 7/7 通过。
+
+诚实标注一条：这次修**没有**把 #82 判成红。修完再读，#82 的 job 页读到了，是平台侧 6/6。所以本轮并没有「救回一次误判的门禁红」——救回的是**一句话的口径**：下次真读不到时，它不会再假装自己没有结论。
 
 **逃逸登记**：无逃逸缺陷。D114 属 L1（规范缺失：两套文案从没有对照表），本轮补齐并加了会自爆的门禁。
 

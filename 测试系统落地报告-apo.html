@@ -2870,7 +2870,26 @@ RESTORED=True</code></pre>
     <tr><td>G19 正跑</td><td>两表各 13 条；差异与登记表一致（5 条）</td></tr>
     <tr><td>G19 端到端负向</td><td>改一处 → <code>ABORTED 已中止 已取消</code>，rc=1；恢复后哈希一致</td></tr>
     <tr><td>接入</td><td>已在 <code>quality_gate.sh</code> 里作 G19（自检 + 正跑两段，文案从日志动态取）</td></tr>
+    <tr><td>远端（06aab93）</td><td><code>stable_check #84</code> success 1m49s、<code>ui_gate #77</code> success 1m48s、<code>pages-deploy</code> 三次读不到（记证据不足）</td></tr>
   </table>
+
+  <h3>顺手把悬了两轮的账结清，撞出一条文案错误（D115）</h3>
+
+  <p>上一轮结束时，<code>stable_check #82</code>（4a99c85）只读到 queued；再往前一轮的 <code>#81</code>（8f9c6f3）同样没结论。这次 job 页读到了：</p>
+
+  <pre><code>⚠ stable_check.yml #82（4a99c85）：平台侧 · 服务端故障（整 run：6/6 个 job 都报 Internal server error）
+    时长 903s，同一 workflow 成功 run 的中位数 108s（8.4×；旁证，不作判据）
+    escape-rate / requirement-trace / coverage / check (macos) / check (windows) / check (ubuntu)：internal-server-error
+⚠ stable_check.yml #81（8f9c6f3）：同上（6/6，906s）</code></pre>
+
+  <p>两次都是<strong>平台侧整 run 故障</strong>——连四个 ubuntu job 一起挂，退 3，不构成门禁结论。所以前两轮记的「证据不足」在事实层面站得住，现在可以升级成「平台侧红」，不必继续挂着「不知道」。</p>
+
+  <div class="callout">
+    <p><strong>D115：把「已知红」写成「没有结论」。</strong></p>
+    <p>第一次读 job 页时网络失败，旧代码给出的是：<code>? #82 不是 success，且 job 页读不到 … 证据不足，不能判红也不能判绿</code>。退出码 2 没错（归因读不到，分不清门禁红与平台侧），但这句话说错了——GitHub 已经把结论给了，<code>failure</code> 是事实，读不到的只是「红在哪一步」。两类东西共用一个 <code>unknown</code> 容器，也就共用了一句「不能判红也不能判绿」。而下一步动作正好相反：没结论就等它跑完，已知红要么改代码、要么重跑。</p>
+    <p>修法：独立容器 <code>attribution_unknown</code>；文案抽成 <code>attribution_verdict()</code>（「红是结论不是猜测，缺的只是红在哪一步」）；自检加第 7 条，断言这句话<strong>含</strong>「结论为 failure」且<strong>不含</strong>「不能判红也不能判绿」，7/7 通过。</p>
+    <p>诚实标注：这次修<strong>没有</strong>把 #82 判成红——修完再读，它是平台侧 6/6。救回的不是一次误判，是一句话的口径：下次真读不到时，它不会再假装自己没有结论。</p>
+  </div>
 
   <div class="callout">
     <p><strong>边界（三条）</strong></p>

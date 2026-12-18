@@ -1364,6 +1364,10 @@ $ bash scripts/check_status_wording.sh
 
 **门禁**：G19 接进 `quality_gate.sh`（自检 + 正跑两段，pass 文案从日志动态取——D110 的教训）。
 
+**远端（06aab93）**：`stable_check #84` success 1m49s、`ui_gate #77` success 1m48s、`pages-deploy` 三次读不到（记证据不足）。复查把悬账结清：`#81`（8f9c6f3）与 `#82`（4a99c85）都是 **6/6 job 全报 Internal server error**、903s/906s（成功中位数 108s），平台侧整 run 故障，退 3，不构成门禁结论。
+
+**D115**（当轮修）：读 job 页失败时，旧代码把「结论已是 failure、只是归因读不到」塞进 `unknown`（那是给「还在排队没结论」的容器），最终说成「不能判红也不能判绿」——**已知红被写成了没有结论**。改成独立容器 `attribution_unknown` + 文案函数 `attribution_verdict()`（「红是结论不是猜测，缺的只是红在哪一步」），自检加第 7 条断言这句话含「结论为 failure」且不含「不能判红也不能判绿」，7/7 通过。诚实标注：这次**没有**把 #82 判成红——修完再读是平台侧 6/6；救回的是口径，不是判据。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

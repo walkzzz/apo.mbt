@@ -257,6 +257,18 @@ INFRA_NEXT = {
     "server-part": "重跑那些 job；若同一 job 反复复现再查是否与机器有关",
 }
 
+def attribution_verdict(rows):
+    """「结论已是 failure、但归因读不到」这一类的判定文案（D115）。
+
+    为什么单独抽成函数：这一段最容易把**已知红**写成**没有结论**。旧文案是
+    「不是 success，且 job 页读不到 … 不能判红也不能判绿」——可 GitHub 已经把结论
+    给出来了，红是事实，缺的只是「红在哪一步」。两句话读起来都像「不确定」，
+    于是维护者既不会去改代码，也不会去重跑，只是把这次红记成「网络不好」。
+    抽出来是为了让自检能钉住口径：必须说「结论为 failure」，不许说「不能判红」。
+    """
+    return (f"判定：{len(rows)} 个 workflow 结论为 failure，但归因读不到——"
+            "红是结论不是猜测，缺的只是「红在哪一步」（退出码 2）")
+
 if os.environ.get("SELFTEST", "0") == "1":
     # 三条正例 + 两条反例。反例比正例重要：这两条错了不会报错，只会把维护者带偏。
     cases = [
@@ -284,6 +296,11 @@ if os.environ.get("SELFTEST", "0") == "1":
     ok = any(d[1] for d in detail)
     bad += 0 if ok else 1
     print(f"  {'✓' if ok else '✗'} 有 step 级失败 → 真红优先，不进平台侧分支")
+    # 再钉一条口径（D115）：结论已是 failure、只是归因读不到，不许说成「不能判红也不能判绿」。
+    txt = attribution_verdict([("stable_check.yml", {"n": 82}, "URLError")])
+    ok = ("结论为 failure" in txt) and ("不能判红也不能判绿" not in txt) and ("退出码 2" in txt)
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 结论红但归因读不到 → 说「已知红」，不说「没有结论」 —— {txt}")
     print("自检：" + ("全部通过" if bad == 0 else f"{bad} 条不通过"))
     sys.exit(0 if bad == 0 else 1)
 
@@ -293,6 +310,10 @@ print("")
 # 分类容器必须在主循环之前建好：循环里就要往里 append（「未跑完」与「读不到」
 # 都发生在读到 run 的那一刻，不是事后归纳出来的）。
 real_bad, infra_bad, unknown, pending = [], [], [], []
+# 与 unknown 分开放（D115）：unknown 是「没有结论」（还在排队/没跑完），
+# attribution_unknown 是「结论是红、但读不到红在哪一步」。混在一起会让后者的文案
+# 顺手抄成「没有结论」，而这两件事的下一步动作完全相反。
+attribution_unknown = []
 bad, unreadable, seen = [], [], []
 for wf in wfs:
     try:
@@ -351,10 +372,12 @@ if bad:
         try:
             detail = failed_steps(r["id"])
         except Exception as e:  # noqa: BLE001
-            # 归因读不到 ≠ 门禁红：网络抖动一次就把「不可读」判成红，是最容易犯的错。
-            # 它进 unknown，最后统一按「证据不足」处理（退出码 2）。
-            unknown.append((wf, r, f"job 页读不到：{type(e).__name__}"))
-            print(f"  ? {wf}: job 页读不到（{type(e).__name__}），证据不足")
+            # 归因读不到 ≠ 没有结论（D115）。这个 run 的结论 GitHub 已经给了（failure），
+            # 读不到的是「红在哪一步」。旧写法把它塞进 unknown，最终那句「不能判红也不能判绿」
+            # 就把一次真实的红抹成了网络问题——实测 #82（4a99c85，15m 3s）就是这样被读淡的。
+            attribution_unknown.append((wf, r, f"{type(e).__name__}: {e}"))
+            print(f"  ✗ {wf} #{r['n']}（{r['sha']}）结论已是 {r['concl']}，"
+                  f"读不到的是红在哪一步（{type(e).__name__}）")
             continue
         any_step_fail = any(d[1] for d in detail)
         notes = [(d[0], d[3]) for d in detail if d[3]]
@@ -404,6 +427,13 @@ if real_bad:
         print(f"✗ {wf} 最近一次 #{r['n']}（{r['sha']}）结论 {r['concl'] or r['st']}")
     print(f"判定：{len(real_bad)} 个 workflow 最近一次是门禁失败（退出码 1）")
     sys.exit(1)
+if attribution_unknown:
+    # 先于 unknown 判：这里的红是**已知**的，只是原因不明；退 2 是因为归因读不到
+    # （无法区分门禁红与平台侧），文案必须把「已知红」说清，不能与「还在跑」共用一个口径。
+    for wf, r, why in attribution_unknown:
+        print(f"✗ {wf} 最近一次 #{r['n']}（{r['sha']}）结论 {r['concl']}")
+    print(attribution_verdict(attribution_unknown))
+    sys.exit(2)
 if unknown:
     for wf, r, why in unknown:
         print(f"? {wf} 最近一次 #{r['n']}（{r['sha']}）不是 success，且{why}")
