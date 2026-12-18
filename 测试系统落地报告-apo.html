@@ -2643,6 +2643,79 @@ N4 COMPLETED 移出终态（修好一半）    → StatusTheorems.lean:38（comp
     <p>③ 模型与实现的一致性仍是 A3（人）。这一轮只是把其中一个可机器化的角落（终态集合、出边集合、死状态）搬进了门禁，不代表语义已被对齐。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">65</span>第六十三轮：白屏会被读成「0 个 Agent」</h2>
+
+  <p>上一轮结尾留了一条没修的：只读探针不判首屏是否成立。当时的理由是「加判据要同时定义什么算正常首屏」——这一轮把那个定义做掉，并且<strong>先取证、后动手</strong>。</p>
+
+  <h3>先证这个洞真的存在</h3>
+
+  <p>把桌面壳的页面导航到 <code>about:blank</code>（真白屏），再跑 <strong>HEAD 版</strong>探针（<code>git show HEAD:</code> 导出到 <code>_build/smoke_before_t079.ps1</code>，测的是提交里那份，不是刚改的）：</p>
+
+  <pre><code>[1/4] 已连上页面：about:blank — about:blank
+[2/4] 首屏：
+[3/4] 已注册 Agent：0 个
+[4/4] 只读探针结束（未提交任务）
+rc=0</code></pre>
+
+  <div class="callout">
+    <p><strong>D111：一个合法的读数会让假绿隐身。</strong></p>
+    <p>「0 个 Agent」本来就是一个正常读数——新 profile 打开就是这个样子。所以它<strong>不会响</strong>，而白屏和空配置给出的结论<strong>一模一样</strong>。判据必须先于读数：任何「界面上的数字」，都以「界面渲染了」为前提。</p>
+  </div>
+
+  <h3>判据定得窄，才不至于脆</h3>
+
+  <p>只问骨架在不在，不数内容多少：</p>
+
+  <table>
+    <tr><th>#</th><th>判什么</th><th>为什么是这条</th></tr>
+    <tr><td>1</td><td>非空（纯空白也算空）</td><td>白屏 / 半渲染的第一道</td></tr>
+    <tr><td>2</td><td>顶栏标识「APO 编排台」</td><td>页面是自己的，不是别人的错误页</td></tr>
+    <tr><td>3</td><td>顶栏计数「任务 N」</td><td>引擎状态栏渲染了</td></tr>
+    <tr><td>4</td><td>顶栏计数「消息 N」</td><td>消息区渲染了</td></tr>
+    <tr><td>5</td><td>四个分区标题齐全</td><td>骨架完整，不是只画了个头</td></tr>
+  </table>
+
+  <p><strong>故意不判</strong>「Agent 有几个、任务几条、审计多少条」——那是<strong>被测状态</strong>，不是「界面是否渲染」。把它们写进判据，判据就会因为一次正常的空配置而红，然后又变成「偶发红，重跑吧」。</p>
+
+  <h3>同一场景，两份脚本，两个结论</h3>
+
+  <pre><code>修前（HEAD 版）：[3/4] 已注册 Agent：0 个          [4/4] 只读探针结束        rc=0
+修后（本版）    ：[3/4] 首屏判据不成立：首屏为空（页面交出了 body，但一个字也没有）
+                  [4/4] 判红：首屏不像编排台，因此不做任何「读数」            rc=1</code></pre>
+
+  <h3>判据自己也要能红</h3>
+
+  <p><code>desktop_smoke.ps1 -Selftest</code> 六条，<strong>不需要壳</strong>，所以它比 CDP 探针更早、更便宜：</p>
+
+  <pre><code>✓ 正样本：真实首屏骨架通过
+✓ 负向①空串判红          ✓ 负向②只有空白判红
+✓ 负向③只剩标题判红      ✓ 负向④缺「审计日志」分区判红
+✓ 负向⑤HTML 源码片段（未渲染）判红
+SELFTEST: firstscreen 6/6</code></pre>
+
+  <p>正样本不是编的：它是这一轮用 CDP 从真壳里抓下来的首屏骨架（<code>_build/firstscreen.txt</code>，2698 字 / 67 行）。接进 G14 常态段，位置在<strong>产物检查之前</strong>——CI 上没有产物，但「这条判据会不会红」在那里一样能验。产物缺席分支的 <code>exit 0</code> 也改成 <code>exit "$STATUS"</code>：产物不在，不等于前面的自检可以忽略。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>264</strong>、js <strong>292</strong>，失败 0（本轮不改 MoonBit 代码）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.3%</strong>（≥90%）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong></td></tr>
+    <tr><td>G12 多字节</td><td>0 处</td></tr>
+    <tr><td><strong>G14</strong></td><td><strong>首屏判据自检 6 / 6</strong> + 窗口能开 + 持久层可恢复 + 深验三个探针 <code>sync=0</code></td></tr>
+    <tr><td>G16 / G17</td><td>2 处同步调用全部记账 / 命令 16 条·心跳 60s·轮次上限 10</td></tr>
+    <tr><td>G18</td><td>13 态一致 + 33 条定理 + 自检 8 条</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 判据是<strong>形状判据</strong>，不证明内容正确。它挡住「没渲染」，挡不住「渲染了但数字算错」——后者归 G10 与 G4。</p>
+    <p>② 端到端负向只验了「全空（about:blank）」；「只渲染一半」仅由纯文本自检（负向④）覆盖，没有在真壳上做。要在真壳上删掉一个分区，得先约定那块 DOM 的结构，那是另一件事。</p>
+    <p>③ 六条自检里五条负向都是<strong>构造的样本</strong>，不是历史事故的实录。它们的价值是「判据会红」，不是「这些形状真的发生过」。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

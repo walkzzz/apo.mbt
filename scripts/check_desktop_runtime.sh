@@ -133,11 +133,24 @@ if [ "$SELFTEST" = "1" ]; then
   exit "$STATUS"
 fi
 # ---- 常态 ----
+
+# 首屏判据自检（D111）：不需要壳，先证明「这条判据会红」。
+# 放在产物检查**之前**：CI 上产物永远不在位，但判据本身对不对、该不该信，
+# 在那里一样能验——一条恒真的判据在哪都是零信息。
+if [ -n "$PWSH" ] && [ -f "$SMOKE" ]; then
+  if "$PWSH" -NoProfile -File "$SMOKE" -Selftest > _build/desktop_firstscreen_selftest.log 2>&1; then
+    ok "首屏判据自检 $(grep -oE 'firstscreen [0-9]+/[0-9]+' _build/desktop_firstscreen_selftest.log | tail -1 | sed 's/firstscreen //') 条（正样本 / 空串 / 纯空白 / 只剩标题 / 缺分区 / 未渲染源码）"
+  else
+    bad "首屏判据自检不过（见 _build/desktop_firstscreen_selftest.log）"
+  fi
+fi
+
 if [ ! -f "$EXE" ]; then
   skip "打包产物不在位（${EXE}）——本条如实缺席，不当通过"
   echo "  hints: bash scripts/proton/package.sh --build"
   echo "EVIDENCE: cond=expected-absent"
-  exit 0
+  # 产物缺席不等于「前面所有自检都可以忽略」（D111）：自检红在这里照旧要红。
+  exit "$STATUS"
 fi
 
 # 产物落后于源码 → 这一条验的是旧产物（T060）。

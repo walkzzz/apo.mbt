@@ -41,7 +41,8 @@ param(
   [int]$TimeoutSec = 180,
   [switch]$Probe,
   [switch]$TimeoutProbe,
-  [switch]$CollabProbe
+  [switch]$CollabProbe,
+  [switch]$Selftest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -150,6 +151,79 @@ function Wait-DomReady {
   throw "页面 ${TimeoutSec} 秒内没交出 body / 一直停在 loading（真白屏，不是竞态）"
 }
 
+# 首屏判据（D111）：只读探针原本只数「身份码」行，一个白屏会被读成「0 个 Agent」并**正常退出 0**。
+#
+# 「0 个 Agent」本来就是一个合理读数（新 profile 就是这样），所以它不会响——
+# 这正是假绿最爱的形状：结论和真结论长得一模一样。
+#
+# 判据只问「骨架在不在」，不数内容多少：
+#   1) 非空（全是空白也算空）
+#   2) 顶栏标识「APO 编排台」
+#   3) 顶栏计数「任务 N」
+#   4) 顶栏计数「消息 N」
+#   5) 四个分区标题齐全（Agent 列表 / 任务树 · 状态 / 协同组 / 审计日志）
+# 故意**不**判「Agent 有几个、审计几条、任务几条」——那是被测状态，不是界面有没有渲染。
+# 通过返回 $null，否则返回第一处不成立的原因（一句话）。
+function Test-FirstScreen {
+  param([string]$Text)
+  if ([string]::IsNullOrWhiteSpace($Text)) { return '首屏为空（页面交出了 body，但一个字也没有）' }
+  $lines = $Text -split "`n"
+  if (-not ($lines | Where-Object { $_ -match 'APO\s*编排台' })) { return '缺顶栏标识「APO 编排台」' }
+  if (-not ($lines | Where-Object { $_ -match '^任务\s+\d+' })) { return '缺顶栏计数「任务 N」' }
+  if (-not ($lines | Where-Object { $_ -match '^消息\s+\d+' })) { return '缺顶栏计数「消息 N」' }
+  $sections = @('Agent\s*列表', '任务树\s*/\s*状态', '协同组', '审计日志')
+  foreach ($re in $sections) {
+    if (-not ($lines | Where-Object { $_ -match $re })) { return "缺分区（匹配 /$re/）" }
+  }
+  return $null
+}
+
+# 首屏判据的自检（`-Selftest`）：正样本取自真实首屏（T079 用 CDP 抓的全文骨架），
+# 负样本是五种「看着像页面、其实没渲染」的形状。**不需要壳**，所以它比 CDP 探针更早、
+# 更便宜地证明「这条判据会红」——一条永远不会红的判据，加了等于没加。
+if ($Selftest) {
+  $full = @(
+    'APO 编排台'
+    '任务 0'
+    '消息 3'
+    '[系统]APO 编排台就绪。输入任务文本开始协同，或以 / 开头执行管理命令（/help 查看命令表）。'
+    '提交'
+    'Agent 列表（在线状态）'
+    '已注册 Agent（4）：'
+    'doc-agent（文档Agent）能力 [撰写技术方案,撰写评审文档] 身份码 G185-AG-836a'
+    '任务树 / 状态'
+    '任务列表（12 个根任务）：'
+    '「撰写技术方案」（task-1）[已完成]'
+    '协同组'
+    '当前无进行中的协同组（研讨拓扑任务执行时建立协同组）'
+    '审计日志'
+    '审计链校验：通过（共 215 条，显示最近 20 条）'
+  ) -join "`n"
+  $noAudit = ($full -split "`n" | Where-Object { $_ -notmatch '审计' }) -join "`n"
+  $cases = @(
+    @{ name = '正样本：真实首屏骨架通过'; text = $full; pass = $true }
+    @{ name = '负向①空串判红'; text = ''; pass = $false }
+    @{ name = '负向②只有空白判红'; text = "`n   `n`t`n"; pass = $false }
+    @{ name = '负向③只剩标题判红'; text = 'APO 编排台'; pass = $false }
+    @{ name = '负向④缺「审计日志」分区判红'; text = $noAudit; pass = $false }
+    @{ name = '负向⑤HTML 源码片段（未渲染）判红'; text = '<div id="app"></div>'; pass = $false }
+  )
+  $pass = 0
+  foreach ($c in $cases) {
+    $why = Test-FirstScreen $c.text
+    $gotPass = ($null -eq $why)
+    if ($gotPass -eq $c.pass) {
+      $pass++
+      Write-Host "  ✓ $($c.name)"
+    } else {
+      $detail = if ($null -eq $why) { '通过了' } else { "判红：$why" }
+      Write-Host "  ✗ $($c.name)——期望 $(if ($c.pass) { '通过' } else { '判红' })，实际${detail}"
+    }
+  }
+  Write-Host "SELFTEST: firstscreen ${pass}/$($cases.Count)"
+  if ($pass -eq $cases.Count) { exit 0 } else { exit 1 }
+}
+
 # 「同步通道被用过几次」（T066）。
 #
 # 页面把每次 `prefetch_stat("sync")` 累加进 sessionStorage 的 apoPrefetchStat，
@@ -240,6 +314,15 @@ try {
   $first = Get-ScreenText $conn
   $head = ($first -split "`n" | Select-Object -First 3) -join ' | '
   Write-Host "[2/4] 首屏：$head"
+
+  # D111：读到了字，不等于界面渲染了。判据不过就判红、不往下走——
+  # 否则「Agent 0 个」「持久层没读到」会被当成正常读数（白屏的读数与空配置一模一样）。
+  $why = Test-FirstScreen $first
+  if ($why) {
+    Write-Host "[3/4] 首屏判据不成立：$why"
+    Write-Host '[4/4] 判红：首屏不像编排台，因此不做任何「读数」'
+    exit 1
+  }
 
   $restored = ($first -split "`n" | Where-Object { $_ -match '已从持久层恢复' } | Select-Object -First 1)
   if ($restored) { Write-Host "      持久层：$restored" }
