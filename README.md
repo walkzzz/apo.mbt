@@ -311,9 +311,34 @@ shell/js/        宿主胶水：IndexedDB、同步 XHR、样式注入
 cmd/main/        入口：idb_open → mount("app")
 desktop/app/     Proton native 入口（仅窗口 + 资源加载）
 spec/            规范真值源：spec.md（FR/SC/Edge）/ plan.md / tasks.md / quality-log.md
+proof/           Lean 4 形式化证明（十三态状态机 + 审计哈希链；证的是模型，见 proof/README.md）
 scripts/         构建、门禁、桌面打包与验收脚本
 TESTING.md       测试与质量规范（门禁定义、Edge 矩阵、缺陷闭环）
 ```
+
+---
+
+## 7.1 形式化证明（`proof/`）
+
+`proof/` 是一个独立的 Lake 工程，只依赖 Lean 4 core（不引 mathlib，编一遍 1–2 秒）：
+
+```bash
+cd proof && lake build
+bash scripts/check_proof.sh            # 顺带比对代码与模型的十三态出边
+```
+
+它证的是**两条不变式**：任务状态机的性质（终态无出边、非终态必有出边即无死锁、
+离开 `WAIT_HUMAN` 只有两条路、`COMPLETED` 唯一出口是落审计、十三态全可达），
+以及审计哈希链的篡改可见性（改内容不重算 hash 必被发现；重算了必在下一环断）。
+
+三件必须说清的事：
+
+1. **证明的是模型，不是 MoonBit 二进制。** 模型与实现的一致由 `proof/README.md`
+   的逐条对照表加人负责，这是显式公理 A3。
+2. **「篡改必被发现」等价于「SHA-256 碰撞自由」这条假设**（公理 A2，至今无人证明）。
+   假设被攻破时定理仍成立，但解读要变——证明不失效，是保证的内容变了。
+3. **签名、重放、时间窗、并发都没进模型**；`Reachable` 是「存在路径」，
+   不是「调度器一定会走」。运行时行为仍由用例套件与全量门禁管（见 `TESTING.md`）。
 
 ---
 

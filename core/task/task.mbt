@@ -10,6 +10,9 @@
 ///           （本地解决 → 回 WORKING；不可解 → ESCALATE_TO_TOP → WAIT_HUMAN
 ///             → HUMAN_RESOLVED（回 WORKING/AGGREGATE/COMPLETED）或 ABORTED）。
 /// 任意活跃态可 → ABORTED（终态）；ABORTED / AUDIT_PERSIST 无出边。
+/// 例外：COMPLETED 不是终态却也不能中止——它只有 AUDIT_PERSIST 一条出边
+/// （T077 形式化时发现原注释「任意活跃态」比表宽，见 proof/Apo/StatusTheorems.lean
+/// 的 completed_cannot_abort）。
 pub fn legal_transitions(from : @types.TaskStatus) -> Array[@types.TaskStatus] {
   match from {
     INIT => [@types.TaskStatus::PLANNING, @types.TaskStatus::ABORTED]

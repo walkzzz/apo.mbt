@@ -2760,6 +2760,60 @@ reload    → banner=<none>；恢复摘要「…1 条标记为可重试中断态
 
 ---
 
+## 第六十一轮（T077）：用 Lean 证「公理」——先分清哪些是假设
+
+**入口是一句话**：「请你 lean 进行证明 公理」。没有范围，也没有交付形态。所以第一步不是写证明，而是回答「这个系统里，什么才算公理」。
+
+**取证（先看有没有现成清单）**：`spec/apo-orchestrator/*.md` 里搜「公理 / 不变式 / invariant / axiom」**零命中**——规范里没有一份公理表。于是公理只能从代码里读出来。真正撑得住「不变式」三个字的有两处：任务状态机的十三态迁移表（`core/task/task.mbt:13`）与审计哈希链（`core/audit/audit.mbt`）。协同、LLM 降级、准入链这些，要么没有可陈述的全局性质，要么性质里裹着时间与并发——那是另一个量级的工作。本轮只做前两处，并把「没做哪些」写进 README。
+
+**做出来的东西**：`proof/` 一个独立 Lake 工程（`leanprover/lean4:v4.36.0`，**不引 mathlib**），32 条定理，**零 `sorry`**。
+
+- `Apo/Status.lean`：十三态 inductive + `next` 表，逐条抄 `legal_transitions`（出边集合逐项对得上）
+- `Apo/StatusTheorems.lean`：终态无出边 / 终态不可迁移 / 非终态必有出边（无死锁）/ 终态集合恰好两个 / 离开 WAIT_HUMAN 只有两条路 / COMPLETED 唯一出口是落审计 / COMPLETED 不能中止 / 十三态全可达 / 无边指回 INIT
+- `Apo/Digest.lean` + `Apo/Audit.lean`：`ChainOk`（`verify` 的模型）+ 三条篡改定理（改内容不重算 hash 必被发现 / 改了还重算必在下一环断 / 连线被强制）
+- `Apo/Axioms.lean`：三条公理集中一页——A1 摘要函数、A2 碰撞自由、A3 模型与实现一致
+
+**本轮最值钱的产出不是定理，是公理的边界**：A2（`digest_injective`）是唯一撑起「篡改必被发现」的假设，而 SHA-256 碰撞自由至今无人证明。若它某天被攻破，`tamper_body_detected` **依然是定理**，但它保证的就不再是「篡改会被发现」，而是「能找到碰撞的人可以让篡改不被发现」。**证明不会因为世界变了而失效，是解读要跟着变**——这句写进了 `proof/README.md` 与 `Apo/Axioms.lean` 的正文，而不是藏在脚注里。
+
+**负向取证（三条，要求红在目标定理自己的行号上）**。第一版只看 rc：三条都红了，但红在语法崩——那只能证明「文件被改坏了」，证明不了定理在盯东西。收紧判定后（解析 `error: 文件:行:列`，要求落在目标定理的行区间内）：
+
+```
+N1 把 next COMPLETED 改成 [AUDIT_PERSIST, ABORTED]
+   StatusTheorems.lean:44-53 区间 命中 48（completed_only_goes_to_persist 的 exact h）
+                              与 50（completed_cannot_abort 的 rfl）双红
+N2 把公理 digest_injective 改名（假设没了）
+   Audit.lean:50-65 区间 命中 60  Unknown identifier `digest_injective`
+N3 把 ChainOk 的「hash = digest body」换成恒真
+   Audit.lean:43-49 区间 命中 44（wellformed_head_hash）
+恢复后 rc=0
+```
+
+N2 是这组里最有意义的一条：它证明篡改定理**真的依赖**那条公理。一条不依赖任何假设就能证的「篡改必被发现」，只可能是在说废话。
+
+**门禁 G18**（`scripts/check_proof.sh`，已接进 `quality_gate.sh`）：两件事——逐项比对两张状态表的出边集合；把证明编一遍。第一版只比「每态有几条出边」，写自检时自己撞见了盲区（`WORKING => [CONVERGED,…]` 改成 `[AGGREGATE,…]`，条数一样、语义全变，门禁会绿），于是改成**比对集合**并补上第五条自检「同数异向必须红」。这也是 D105 的由来：**只数个数是在给「改坏了但数字对得上」留后门**，与 D93（凑巧对上的读数比错的更危险）是同一族。
+
+**读数**：`bash scripts/check_proof.sh` → 13 态出边逐条一致 / 模型侧定理 32 条 / `lake build` 通过，rc=0；`--selftest` 5/5 绿；负向 3/3 精确红。全量门禁见下。
+
+**D103（本轮最该记住的一条）：代码注释说得比表宽。** `core/task/task.mbt:12` 写着「任意活跃态可 → ABORTED」，而 COMPLETED 既不是终态（它还有 AUDIT_PERSIST 一步）也没有 ABORTED 出边。写 `completed_cannot_abort` 时才撞上。表是对的，注释含糊。处理：定理把表的话钉住，注释同步收紧为「例外：COMPLETED 不是终态却也不能中止」——这是形式化反过来修了代码文档的一例，且是唯一一处本轮动到生产代码的地方（只动注释，不动行为）。
+
+**D104（观察，未处理）：模型与实现的组织方式不同。** `is_terminal` 在 MoonBit 侧位于 `core/engine/commands_query.mbt:68`，离 `TaskStatus` 定义很远；Lean 侧 `isTerminal` 与 `Status` 同文件。这不是缺陷，但意味着「改状态机」的人未必会打开 `commands_query.mbt`——G18 只守 `legal_transitions` 这一张表，`is_terminal` 的集合一致性仍靠人（`terminal_iff` 只在模型内部自证）。
+
+**D105（已修，见上）：只比条数的门禁会放过「同数异向」。** 自检第五条专守这个形状，且这条自检本身就是先写门禁、再被门禁自己的盲区打回来才加的。
+
+**诚实边界**：
+
+① 证明的是**模型**，不是 MoonBit 二进制。模型与实现一致是显式公理 A3，靠 `proof/README.md` 的逐条对照表加人；机器只能比对出边集合，比对不了语义。
+② **签名、重放、时间窗、并发全部没进模型**。`verify` 只被建模到「prev 指针 + 摘要」这一层，`AuditRecord.signature` 与套件校验一个字都没写。
+③ `Reachable` 是「存在一条路径」，不是「调度器一定会走」。形式化证明规则自洽，证明不了规则被正确执行——后者仍归 264 条测试与二十道门禁管。
+④ 本机有 Lean 4.36.0，**CI 上没有**。G18 在无 lake 的环境打印 `SKIP lake build` 而不红（`--strict` 才强制）。这是如实标注而非掩盖：**CI 绿不等于证明编过了**。
+⑤ 第一版负向取证的红是语法崩，属「假红」；收紧判定后才算取证。这条写在这里，是因为它下次还会犯。
+
+**门禁（全量 rc=0）**：四目标 264/264（js 292）失败 0、覆盖率 93.3%、G10 **16/16**（Ollama 在线）、G12 **0 处**、G13/G14/G15/G16/G17 全绿，**G18 自检 5/5 + 正跑「13 态 / 32 条定理」**。两处反常值得记：① G12 抓到了本轮新写的两处 `$EXPECT）`（全角括号紧邻变量，macOS bash 3.2 会 unbound）——**新门禁先咬了写它的人，这正是它该做的事**；② 第一版 G18 的 pass 文案只列了 4 条自检而实际跑 5 条，属「读数与实物不符」，同轮改正并重跑，没有让日志里的 5 与文案里的 4 并存。
+
+**逃逸登记**：无逃逸缺陷。D103 属注释粒度（L1 规范面，当轮修）、D104 观察、D105 当轮修掉。
+
+---
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

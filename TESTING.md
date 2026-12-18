@@ -1159,6 +1159,71 @@ DBG1 还纠正了一个我自己的错判：一次提交跑出的是 **3** 个�
 
 **边界**：① 只在 Windows 桌面壳（CEF）取证，Pages 版未单独验；② 刷新后不能保留等待态；③ 用「高风险」路径造 `WAIT_HUMAN`（不需失败执行体），真实失败上报在同一会话内一致、恢复后同样转中断。
 
+### 6.38 T077 · 形式化证明：证模型，不证二进制，公理必须显式（G18）
+
+**要解决的问题**：`proof/` 里的 Lean 证明一旦存在，最容易被读成「整个系统已被形式化验证」。而它证的是**模型**——模型是 `core/task/task.mbt` 那张十三态表的抄本。抄本会漂：改了一边、另一边一动不动，`lake build` 依旧全绿，「已证明」就成了假话。所以证明与对表必须同时在，且对表要能被门禁跑。
+
+**工程**：`proof/` 独立 Lake 工程，`leanprover/lean4:v4.36.0`，**不引 mathlib**（只要 core，克隆下来就能编，1–2 秒）。32 条定理，零 `sorry`。
+
+```
+Apo/Status.lean          十三态 + next（legal_transitions 逐条抄本）/ canTransition / isTerminal
+Apo/StatusTheorems.lean  终态无出边 / 不可迁移 / 非终态必有出边 / 终态恰好两个 /
+                         离 WAIT_HUMAN 仅两条路 / COMPLETED 唯一出口 / COMPLETED 不能中止 /
+                         十三态全可达 / 无边指回 INIT
+Apo/Digest.lean          Body / digest（公理 A1）/ digest_injective（公理 A2）
+Apo/Audit.lean           Record / ChainOk（verify 的模型）/ 三条篡改定理
+Apo/Axioms.lean          A1 A2 A3 集中一页
+```
+
+**三条篡改定理**（依赖 A2）：
+
+| 定理 | 内容 |
+| --- | --- |
+| `tamper_body_detected` | 改 body 不重算 hash → 链不良构（必被发现） |
+| `rehash_breaks_next` | 改 body 且重算本环 hash → 下一环 prev 对不上（断在下一环） |
+| `chain_link_is_forced` | 良构链里下一环 prev 必等于本环 hash（关系不可只改一头） |
+
+**公理边界（本轮最值钱的产出）**：A2 = SHA-256 碰撞自由，至今无人证明。若它被攻破，`tamper_body_detected` 依然是定理，但保证的内容从「篡改会被发现」变成「能找到碰撞的人可以让篡改不被发现」。**证明不失效，解读要变**。A3 = 模型与实现一致，不是 Lean 里的 `axiom`，而是 `proof/README.md` 的人工对照表——MoonBit 与 Lean 之间没有语义桥，任何「自动对齐」都是把翻译层的问题往后推一格。
+
+**门禁 G18**（`scripts/check_proof.sh`，接进 `quality_gate.sh` 末位）：
+
+```
+bash scripts/check_proof.sh             # 出边集合对表 + lake build
+bash scripts/check_proof.sh --selftest  # 5 条自检
+bash scripts/check_proof.sh --strict    # 没有 lake 也算失败（CI 用）
+```
+
+对表**比集合，不比条数**：第一版数「每态几条出边」，`WORKING => [CONVERGED,…]` 改成 `[AGGREGATE,…]` 条数不变、语义全变，门禁会绿（D105）。现在输出 `STATE:T1,T2` 逐行 diff，自检第五条专守「同数异向」。
+
+```
+$ bash scripts/check_proof.sh
+  ✓ 13 态出边逐条一致（含指向，不只是条数）
+  ✓ 模型侧定理 32 条
+  ✓ lake build 通过（lake，proof/ 一次编完）
+✓ 模型与代码对表一致（13 态 / 32 条定理）
+```
+
+自检 5/5：一致不报错 / 代码侧多一条出边红 / 模型侧多一条红 / 模型侧少一态红 / 同数异向红。
+
+**负向取证（要求红在目标定理自己的行号上）**：第一版只看 rc，三条都红在语法崩——那只能证明文件被改坏，证明不了定理在盯东西。收紧后：
+
+```
+N1 next COMPLETED 加 ABORTED   → StatusTheorems.lean:48 与 :50 双红（区间 44-53）
+N2 公理 digest_injective 改名  → Audit.lean:60 Unknown identifier（区间 50-65）
+N3 ChainOk 的 hash 项换恒真    → Audit.lean:44（区间 43-49）
+恢复 rc=0，PRECISE_ALL=True
+```
+
+N2 最有意义：它证明篡改定理**真的依赖**那条公理，不是空转。
+
+**D103（形式化反过来修了代码文档）**：`core/task/task.mbt:12` 原注释「任意活跃态可 → ABORTED」比表宽——COMPLETED 不是终态也不能中止。写 `completed_cannot_abort` 时撞上，注释已收紧，并指向该定理。**D104**：`is_terminal` 在 MoonBit 侧位于 `commands_query.mbt`，离类型定义远；G18 只守 `legal_transitions`，`is_terminal` 的集合一致性靠人。**D105**：已修（见上）。
+
+**边界**：
+① 证的是模型，不是 MoonBit 二进制；一致性 = A3 = 人的责任。
+② **签名、重放、时间窗、并发全部未建模**。`AuditRecord.signature` 与套件校验一个字没写。
+③ `Reachable` 是「存在路径」，不是「调度器会走」；证明规则自洽，证明不了规则被执行。
+④ 本机有 Lean，**CI 没有**：G18 在 CI 打 `SKIP lake build` 不红（`--strict` 才强制）。**CI 绿 ≠ 证明编过了。**
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

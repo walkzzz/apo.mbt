@@ -11,6 +11,7 @@
 #   / G14 桌面壳真实启动（默认含 --deep 真跑一次编排；DESKTOP_DEEP=0 退回只读）
 #   / G15 远端归因分类器自检（纯本地：整 run 服务端故障 vs 真容量）
 #   / G17 文档读数与代码常量对齐（16 条命令 / 默认 60s / 轮次上限 10）
+#   / G18 形式化模型与代码对表 + Lean 证明编译（13 态出边 / lake build）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -340,6 +341,20 @@ bash scripts/check_doc_constants.sh --selftest > _build/gate_doc_constants_selft
 bash scripts/check_doc_constants.sh > _build/gate_doc_constants.log 2>&1 \
   && pass "$(grep -m1 '^✓ ' _build/gate_doc_constants.log | sed 's/^✓ //')" \
   || fail "文档里有数字与代码常量不一致（见 _build/gate_doc_constants.log）"
+
+# G18（T077）：形式化模型与代码对表 + 证明必须能编过。
+# 为什么需要它：proof/ 里那套 Lean 证明是对**模型**的证明，而模型是 core/task/task.mbt
+# 那张十三态表的抄本。抄本会漂：有人加了一个状态、改了某条出边，Lean 那边一动不动，
+# lake build 依旧全绿——于是「已形式化证明」这句话就变成了假话。门禁只做机器能做的
+# 两件事：逐条比对出边数、把证明编一遍。它做不到的事写在 proof/README.md 的对照表里：
+# 「Lean 模型 ≡ MoonBit 语义」这一条是显式公理 A3，靠人在同一个提交里改两边。
+step "G18 形式化模型与代码对表 + Lean 证明编译（check_proof.sh：13 态出边 / lake build）"
+bash scripts/check_proof.sh --selftest > _build/gate_proof_selftest.log 2>&1 \
+  && pass "证明对表自检 $(grep -c '^  ✓' _build/gate_proof_selftest.log) 条（一致 / 代码侧漂 / 模型侧漂 / 少一态 / 同数异向）" \
+  || fail "证明对表自检不过（见 _build/gate_proof_selftest.log）"
+APO_PROOF_BUILD_LOG=_build/gate_proof_build.log bash scripts/check_proof.sh > _build/gate_proof.log 2>&1 \
+  && pass "$(grep -m1 '^✓ ' _build/gate_proof.log | sed 's/^✓ //')" \
+  || fail "形式化模型与代码脱节，或证明编不过（见 _build/gate_proof.log）"
 
 echo ""
 echo "============================================"

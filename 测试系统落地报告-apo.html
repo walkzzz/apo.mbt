@@ -2435,6 +2435,106 @@ reload    → banner=&lt;none&gt;；恢复摘要「…1 条标记为可重试中
     <p><strong>边界</strong>：① 界面取证只在 Windows 桌面壳（CEF）上做，浏览器 Pages 版没单独验——同一份 <code>main.js</code>，但 IndexedDB 与 reload 时序不同。② 刷新后仍不能保留等待态（D100）。③ 我用「高风险」路径造 <code>WAIT_HUMAN</code>（受理即挂起，不需要失败执行体）；真实「流水线失败上报」的等待在同一会话内行为一致，恢复后同样转中断。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">63</span>第六十一轮：用 Lean 证「公理」——先分清哪些是假设</h2>
+
+  <p>入口是一句话：<strong>「请你 lean 进行证明 公理」</strong>。没有范围，也没有交付形态。所以第一步不是写证明，而是回答一个问题——<strong>这个系统里，什么才算公理</strong>。</p>
+
+  <h3>取证：规范里没有公理表</h3>
+
+  <p>先在 <code>spec/apo-orchestrator/*.md</code> 里搜「公理 / 不变式 / invariant / axiom」，<strong>零命中</strong>。也就是说没有一份现成的清单可以「照着证」。公理只能从代码里读出来。</p>
+
+  <p>读完的结论：真正撑得住「不变式」三个字的只有两处——<strong>任务状态机的十三态迁移表</strong>（<code>core/task/task.mbt:13</code>）与<strong>审计哈希链</strong>（<code>core/audit/audit.mbt</code>）。协同、LLM 降级、准入链这些，要么没有可陈述的全局性质，要么性质里裹着时间与并发——那是另一个量级的工作。本轮只做前两处，并把「没做哪些」写进 README，而不是留白。</p>
+
+  <h3>做出来的东西：一个独立 Lake 工程，32 条定理，零 <code>sorry</code></h3>
+
+  <table>
+    <tr><th>文件</th><th>内容</th></tr>
+    <tr><td><code>proof/Apo/Status.lean</code></td><td>十三态 <code>inductive</code> + <code>next</code> 表（<code>legal_transitions</code> 的逐条抄本）+ <code>canTransition</code> / <code>isTerminal</code></td></tr>
+    <tr><td><code>proof/Apo/StatusTheorems.lean</code></td><td>终态无出边 / 终态不可迁移 / 非终态必有出边（无死锁）/ 终态恰好两个 / 离开 <code>WAIT_HUMAN</code> 只有两条路 / <code>COMPLETED</code> 唯一出口是落审计 / <code>COMPLETED</code> 不能中止 / 十三态全可达 / 无边指回 <code>INIT</code></td></tr>
+    <tr><td><code>proof/Apo/Digest.lean</code></td><td><code>Body</code> + <code>digest</code>（公理 A1）+ <code>digest_injective</code>（公理 A2）</td></tr>
+    <tr><td><code>proof/Apo/Audit.lean</code></td><td><code>Record</code> + <code>ChainOk</code>（<code>verify</code> 的模型）+ 三条篡改定理</td></tr>
+    <tr><td><code>proof/Apo/Axioms.lean</code></td><td>A1 / A2 / A3 集中一页，每条注明「为什么只能假设」</td></tr>
+  </table>
+
+  <p>不引 mathlib 是刻意的：这个工程要的是「clone 下来就能编、编得快（1–2 秒）、别人能自己验」，而不是一条引理从 mathlib 里白拿。</p>
+
+  <h3>审计链证的三条（这是本轮真正想要的结论）</h3>
+
+  <table>
+    <tr><th>定理</th><th>内容</th></tr>
+    <tr><td><code>tamper_body_detected</code></td><td>改内容不重算 hash → 链不再良构，<strong>必被发现</strong></td></tr>
+    <tr><td><code>rehash_breaks_next</code></td><td>改了内容还重算了本环 hash → 下一环的 prev 对不上，<strong>断在下一环</strong></td></tr>
+    <tr><td><code>chain_link_is_forced</code></td><td>良构链里下一环 prev 必等于本环 hash——<strong>关系不可只改一头</strong></td></tr>
+  </table>
+
+  <p>合起来就是一句话：篡改要么当场露馅，要么必须把改动一路重写到链尾，而重写链尾会让整条链的指纹全变。这正是「不可否认」的机器表述。</p>
+
+  <div class="callout">
+    <p><strong>本轮最值钱的产出不是定理，是公理的边界。</strong>A2（<code>digest_injective</code>，即 SHA-256 碰撞自由）是唯一撑起「篡改必被发现」的假设，而它至今无人证明。<strong>若它某天被攻破，<code>tamper_body_detected</code> 依然是定理</strong>，但它保证的内容就从「篡改会被发现」变成「能找到碰撞的人可以让篡改不被发现」。证明不会因为世界变了而失效，<strong>是解读要跟着变</strong>。</p>
+    <p>这句话写进了 <code>proof/README.md</code> 与 <code>Apo/Axioms.lean</code> 的正文，不藏在脚注里。把公理摆在最前面，比多证十条定理有用。</p>
+  </div>
+
+  <h3>门禁 G18：比集合，不比条数</h3>
+
+  <p>证明存在之后，最危险的一句话是「已形式化证明」。它证的是<strong>模型</strong>，模型是那张状态表的抄本；抄本会漂——改了一边、另一边一动不动，<code>lake build</code> 依旧全绿。所以 G18 同时做两件事：<strong>逐项比对两张状态表的出边集合</strong>，以及<strong>把证明编一遍</strong>。</p>
+
+  <pre><code>$ bash scripts/check_proof.sh
+  ✓ 13 态出边逐条一致（含指向，不只是条数）
+  ✓ 模型侧定理 32 条
+  ✓ lake build 通过（lake，proof/ 一次编完）
+✓ 模型与代码对表一致（13 态 / 32 条定理）</code></pre>
+
+  <p>第一版只比「每态有几条出边」，写自检时自己撞见了盲区：把 <code>WORKING =&gt; [CONVERGED, …]</code> 改成 <code>[AGGREGATE, …]</code>，<strong>条数一模一样、语义全变</strong>，门禁会一路绿灯。于是改成比对集合，并补上第五条自检专守这个形状。这条缺陷登记为 D105，它与 D93（凑巧对上的读数比错的更危险）是同一族：<strong>只数个数，是在给「改坏了但数字对得上」留后门</strong>。</p>
+
+  <h3>负向取证：第一版是假红</h3>
+
+  <p>第一版负向只看 <code>rc</code>：三条都红，但红在语法崩——那只能证明「文件被改坏了」，证明不了定理在盯东西。收紧判定（解析 <code>error: 文件:行:列</code>，要求落在目标定理自己的行区间内）之后：</p>
+
+  <pre><code>N1 给 next COMPLETED 加 ABORTED
+   StatusTheorems.lean:44-53 区间 命中 48（completed_only_goes_to_persist 的 exact h）
+                                  与 50（completed_cannot_abort 的 rfl）双红
+N2 把公理 digest_injective 改名（假设没了）
+   Audit.lean:50-65 区间 命中 60  Unknown identifier `digest_injective`
+N3 把 ChainOk 的「hash = digest body」换成恒真
+   Audit.lean:43-49 区间 命中 44（wellformed_head_hash）
+恢复后 rc=0</code></pre>
+
+  <p>N2 是这组里最有意义的一条：它证明篡改定理<strong>真的依赖</strong>那条公理。一条不依赖任何假设就能证的「篡改必被发现」，只可能是在说废话。</p>
+
+  <h3>D103：形式化反过来修了代码注释</h3>
+
+  <p><code>core/task/task.mbt:12</code> 原注释写「任意活跃态可 → ABORTED」。写 <code>completed_cannot_abort</code> 时撞上了：<code>COMPLETED</code> 既不是终态（它还有 <code>AUDIT_PERSIST</code> 一步），也<strong>没有</strong> ABORTED 出边。<strong>表是对的，注释是含糊的。</strong></p>
+
+  <p>处理：定理把表的话钉住，注释同步收紧为「例外：<code>COMPLETED</code> 不是终态却也不能中止」。这是本轮唯一动到生产代码的地方，而且只动注释——形式化最先把散话变成了可反驳的句子。</p>
+
+  <h3>D104 / D105</h3>
+
+  <p><strong>D104</strong>（观察，未处理）：<code>is_terminal</code> 在 MoonBit 侧位于 <code>core/engine/commands_query.mbt:68</code>，离 <code>TaskStatus</code> 定义很远；Lean 侧 <code>isTerminal</code> 与 <code>Status</code> 同文件。不是缺陷，但意味着「改状态机」的人未必会打开 <code>commands_query.mbt</code>——G18 只守 <code>legal_transitions</code> 这一张表，<code>is_terminal</code> 的集合一致性仍靠人。</p>
+
+  <p><strong>D105</strong>（当轮修掉）：只比条数的门禁会放过「同数异向」，见上。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>264</strong>、js <strong>292</strong>，失败 0（本轮不动行为，只动一处注释）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.3%</strong>（≥90%）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong>（Ollama 在线）</td></tr>
+    <tr><td>G12 多字节</td><td>0 处（<strong>它抓到了我自己新写的两处 <code>$EXPECT）</code>，已改 <code>${EXPECT}）</code></strong>——门禁先咬了自己人）</td></tr>
+    <tr><td>G14 deep</td><td>超时路径与研讨路径两个探针 <code>sync=0</code></td></tr>
+    <tr><td>G16 / G17</td><td>2 处同步调用全部记账 / 文档读数一致（16 条命令 / 60s / 10 轮）</td></tr>
+    <tr><td><strong>G18</strong>（本轮新增）</td><td><strong>13 态出边逐条一致 / 定理 32 条 / lake build 通过</strong>；自检 <strong>5 / 5</strong></td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界（四条，缺一条就成了假绿）</strong></p>
+    <p>① 证明的是<strong>模型</strong>，不是 MoonBit 二进制。模型与实现一致是显式公理 A3，靠 <code>proof/README.md</code> 的逐条对照表加人；机器只能比对出边集合，比对不了语义。</p>
+    <p>② <strong>签名、重放、时间窗、并发全部没进模型</strong>。<code>AuditRecord.signature</code> 与套件校验一个字都没写，<code>verify</code> 只被建模到「prev 指针 + 摘要」这一层。</p>
+    <p>③ <code>Reachable</code> 是「存在一条路径」，不是「调度器一定会走」。形式化证明规则自洽，证明不了规则被正确执行。</p>
+    <p>④ 本机有 Lean 4.36.0，<strong>CI 上没有</strong>。G18 在无 lake 的环境打印 <code>SKIP lake build</code> 而不红（<code>--strict</code> 才强制）。这是如实标注而非掩盖：<strong>CI 绿不等于证明编过了</strong>。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
