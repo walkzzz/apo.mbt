@@ -2748,6 +2748,8 @@ reload    → banner=<none>；恢复摘要「…1 条标记为可重试中断态
 
 **D102（观察）：`AwaitingSynced` 与 `EngineEventReceived` 同批发出。** 同步执行下横幅只会按正确值渲染；若将来任务改成异步推进，这个顺序会变成真实竞态（先渲染一帧旧横幅再纠正）。登记，等异步化时一起处理。
 
+**远端（`83b7170`）**：`pages-deploy` #73 success 59s、`stable_check` #73 success 1m45s、`ui_gate` #66 success 1m51s，三条全绿（前两次读时 `ConnectionResetError`/`URLError` 属网络抖动，未据此判红也未据此判绿）。
+
 **诚实边界**：
 
 ① 界面取证只在 Windows 桌面壳（CEF）上做，浏览器 Pages 版没单独验——同一份 `main.js`，但 IndexedDB 与 reload 时序不同。
