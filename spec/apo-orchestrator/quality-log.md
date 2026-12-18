@@ -3067,6 +3067,8 @@ return @{ Socket = $ws; Token = $cts.Token }
 
 **门禁**：G14 常态/深验全绿（`EVIDENCE: cond=verified+deep`，三探针 `sync=0`），`--inject` 单独跑 `cond=verified+inject`；全量门禁见本轮读数段。
 
+**远端（4a99c85）**：第一次读取时 `ui_gate.yml #75` 1m 48s success、`pages-deploy.yml` 同为 success（结论行 `success / queued / success`，pages 那行编号被输出窗口截掉）、`stable_check.yml #82` 仍 **queued**。随后两次重读全部失败（`TimeoutError` / `ConnectionResetError` / `URLError`）——**`stable_check` 没拿到结论，不判绿**，如实记为证据不足。下一轮开头可复查该 sha。
+
 **逃逸登记**：无逃逸缺陷。D112 是上一轮自留边界的补齐（L1：证据范围不足）、D113 是脚本自身的返回值污染（当轮修）。
 
 ## 逃逸缺陷回写通道（L4 外环）
