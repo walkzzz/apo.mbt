@@ -2356,6 +2356,85 @@ let waiting_note = if waiting &gt; 0 { "｜待人工 " + waiting.to_string() } e
     <p><strong>边界</strong>：① <strong>没有界面级取证</strong>——界面上造 <code>WAIT_HUMAN</code> 需要给某个 Agent 注入恒失败执行体，而演示壳只有两种入口（demo 团队自带注入、<code>/register</code> 无注入），<strong>造不出来</strong>，与 T074 撞的是同一道坎；G10 的 16/16 与 G14 deep 验的是界面没被这一行改坏，<strong>不是新栏在界面上长什么样</strong>。② 这一栏的准确性依赖 <code>tasks.all()</code> 里每个节点的 <code>status</code> 是权威值——若有代码路径改了节点状态却不同步到 <code>tasks</code> 表（历史上没有，但没有门禁守），读数会漂。③ <code>/status</code> 的「在线 N｜离线 N，」片段连续性仍无门禁守（T072 边界②遗留），新增的 <code>waiting_note</code> 也只是<strong>位置</strong>上稳定，不是被门禁锁住的。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">62</span>第六十轮：横幅是记忆，不是事实</h2>
+
+  <p>上一轮结尾写「下一轮该先回答『谁在盯』」。先取证这句话到底指什么，结果发现<strong>「后台」并不缺</strong>：<code>shell/app/app.mbt:75</code> 每秒把 <code>HeartbeatTick</code> 接到 <code>sweep_heartbeats</code>；界面上也有红色横幅 <code>awaiting</code>（<code>view.mbt:28</code>），失败上报那一刻就亮。</p>
+
+  <p>真正缺的不是「有没有东西在跑」，而是<strong>横幅说的是不是事实</strong>。</p>
+
+  <h3>界面取证：两个动作就够了（旧产物 + CDP）</h3>
+
+  <pre><code># ① 提交「高风险：撰写技术方案三」→ 横幅亮起
+banner=⚠ 等待人工裁决：任务 task-201 高风险：需人工裁决（能力缺口：…）
+# ② 只敲一条无关命令 /list
+banner=&lt;none&gt;        ← 但 task-201 仍在等（/status 里「｜待人工 1」）</code></pre>
+
+  <pre><code># ③ 刷新页面（location.reload）
+banner=&lt;none&gt;、chip=&lt;none&gt;
+/status    → 系统状态：Agent 4 个（…）｜任务 204 个｜时钟 …     ← 没有「待人工」
+恢复摘要    → 「已从持久层恢复：…任务 204 条（其中 1 条标记为可重试中断态）…」</code></pre>
+
+  <div class="callout">
+    <p>两条是同一个病：<code>awaiting</code> 是<strong>事件流的记忆</strong>——<code>TaskStatus::WAIT_HUMAN</code> 置位、<code>Submit</code> 清空，它从不去问引擎「现在还有谁在等」。于是敲任何命令都会把横幅摸掉（哪怕 <code>/list</code>），刷新之后更是彻底没有。</p>
+    <p>②的根因在界面层；③的根因在恢复层（FR-025：协同组不重建，批准后没有组可以继续跑，所以恢复把未完成一概标 <code>ABORTED</code>）。</p>
+  </div>
+
+  <h3>修法：三层，都是「让说法跟着事实走」</h3>
+
+  <table>
+    <tr><th>层</th><th>改动</th><th>为什么</th></tr>
+    <tr><td>引擎</td><td><code>Engine::waiting_human_ids()</code> 作为唯一真值出口；<code>/status</code> 的计数改用它</td><td>同一条事实两个算法，迟早对不上（上一轮 <code>/status</code> 自己遍历一遍）</td></tr>
+    <tr><td>界面</td><td>新增 <code>UiMsg::AwaitingSynced(String?)</code>，装配层在首屏与每轮命令后灌入引擎现状；<code>Submit</code> 不再清横幅</td><td>横幅是镜子，不是档案</td></tr>
+    <tr><td>恢复</td><td>摘要补一句：中断的那几条里有几条原本是「在等你裁决」</td><td>刷新不替人批准，但至少要说清被改写的是什么</td></tr>
+  </table>
+
+  <h3>改造后读数（同一台壳、同一串动作）</h3>
+
+  <pre><code>提交高风险 → banner=⚠ 等待人工裁决：任务 task-204 等待人工裁决（可执行 /approve …）
+/list     → banner=（同一条，仍在）
+/status   → banner=（同一条）；该行内含「｜待人工 1」
+/approve  → banner=&lt;none&gt;    ← 事实变了（任务已中止），横幅才跟着走
+reload    → banner=&lt;none&gt;；恢复摘要「…1 条标记为可重试中断态；含 1 条原本在等你裁决：
+             刷新不会替你批准，/task 查看后 /retry 重跑」</code></pre>
+
+  <h3>负向三条，都在要点上</h3>
+
+  <pre><code>① 拆掉 awaiting_note 的空列表守卫
+   ("awaiting_note_is_none_when_nothing_waits") failed   越界（ids[0]）
+② AwaitingSynced 改成不生效
+   ("awaiting_synced_overrides_event_memory") failed   :213  Some("任务 task-1 协同失败") != None
+   ("submit_keeps_awaiting_banner") failed             :230  None != Some("任务 task-1 等待人工裁决")
+③ 恢复摘要的 waiting_note 恒空
+   ("interrupted_task_marked_retryable_after_restore") failed  persist_test.mbt:157</code></pre>
+
+  <h3>D100：刷新把「等你裁决」改写成「等你重跑」</h3>
+
+  <p>恢复后横幅消失、<code>/status</code> 不报待人工，这是<strong>对的</strong>——那一刻引擎里确实没人等。变的是<strong>性质</strong>：从「等你决定」变成「等你重跑」。</p>
+
+  <p>没把它修成「保留等待态」的理由很硬：<code>/approve</code> 复执要协同组，而 FR-025 明确不重建组；保留 <code>WAIT_HUMAN</code> 会造出「批准了却跑不动」的死路。要修必须连带处理「组恢复 / 重跑语义」，属规范变更。所以本轮把这件事<strong>说出来</strong>，没有假装它还等着。</p>
+
+  <h3>D101 / D102</h3>
+
+  <p><strong>D101</strong>：横幅文案变短了。事件原文带完整原因（「高风险：需人工裁决（能力缺口：…）」），派生文案只有「任务 task-204 等待人工裁决」。一行读数不该复述整段原因——消息流里两条告警都在——但代价是横幅不再自带「为什么」。</p>
+
+  <p><strong>D102</strong>：<code>AwaitingSynced</code> 与 <code>EngineEventReceived</code> 同批发出。同步执行下横幅只按正确值渲染；若将来任务改成异步推进，这个顺序会变成真实竞态（先渲染一帧旧横幅再纠正）。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>264</strong>、js <strong>292</strong>，失败 0（本轮 +3 引擎 / +2 ui / +3 app）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.3%</strong>（≥90%）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong>（首轮 14/16：本地模型未在线，2 条按规则跳过、不算红；起 Ollama 后重跑）</td></tr>
+    <tr><td>G14 deep</td><td>超时路径 <code>worst=7ms</code>、研讨路径 <code>worst=5ms</code>，两个探针均 <code>sync=0</code></td></tr>
+    <tr><td>G16 / G17</td><td>2 处同步调用全部记账 / 文档读数一致（16 条命令 / 60s / 10 轮）</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界</strong>：① 界面取证只在 Windows 桌面壳（CEF）上做，浏览器 Pages 版没单独验——同一份 <code>main.js</code>，但 IndexedDB 与 reload 时序不同。② 刷新后仍不能保留等待态（D100）。③ 我用「高风险」路径造 <code>WAIT_HUMAN</code>（受理即挂起，不需要失败执行体）；真实「流水线失败上报」的等待在同一会话内行为一致，恢复后同样转中断。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

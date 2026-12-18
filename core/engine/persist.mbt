@@ -261,11 +261,19 @@ pub fn Engine::restore(self : Engine) -> Array[@types.EngineEvent] {
   }
   // 任务历史 0 丢失重建 + 未完成任务标记可重试中断态（Edge"页面关闭"）
   let mut interrupted = 0
+  // 其中「原本在等你裁决」的那几条，要单独说出来（T076）。
+  // 恢复把 WAIT_HUMAN 与 WORKING 一并标成 ABORTED——这是规范（FR-025：协同组不重建，
+  // 批准后没有组可以继续跑）。但两者对人是两件事：一个是「你还没决定」，
+  // 一个是「它跑了一半被打断」。摘要里只报总数，等于把「有件事等你」这句话吞掉了。
+  let mut interrupted_waiting = 0
   match persisted_tasks {
     Some(snapshot) => {
       self.tasks.restore(snapshot.nodes)
       for node in snapshot.nodes {
         if !is_terminal(node.status) {
+          if node.status is @types.TaskStatus::WAIT_HUMAN {
+            interrupted_waiting = interrupted_waiting + 1
+          }
           let scratch : Array[@types.EngineEvent] = []
           ignore(
             self.advance_push(scratch, node.task_id, @types.TaskStatus::ABORTED),
@@ -305,13 +313,22 @@ pub fn Engine::restore(self : Engine) -> Array[@types.EngineEvent] {
   let registry_count = self.registry.summaries().length()
   let task_count = self.tasks.len()
   let audit_count = self.audit.len()
+  let waiting_note = if interrupted_waiting > 0 {
+    "；含 " +
+    interrupted_waiting.to_string() +
+    " 条原本在等你裁决：刷新不会替你批准，/task 查看后 /retry 重跑"
+  } else {
+    ""
+  }
   let summary = "注册表 " +
     registry_count.to_string() +
     " 项｜任务 " +
     task_count.to_string() +
     " 条（其中 " +
     interrupted.to_string() +
-    " 条标记为可重试中断态）｜审计链 " +
+    " 条标记为可重试中断态" +
+    waiting_note +
+    "）｜审计链 " +
     audit_count.to_string() +
     " 条｜人工操作留痕 " +
     human_ops_count.to_string() +

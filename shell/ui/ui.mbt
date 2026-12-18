@@ -67,6 +67,14 @@ pub(all) enum UiMsg {
   /// 后台心跳（定时器到点）：本包不做事，由装配层借这个信号去扫注册表。
   /// 放在消息里而不是让 UI 自己持有引擎，是为了守住「本包不持有引擎」的边界。
   HeartbeatTick
+  /// 待人工横幅的**事实同步**（T076）。
+  ///
+  /// 此前横幅由事件累积出来：`TaskStatus::WAIT_HUMAN` → 置位，`Submit` → 清空。
+  /// 两个后果都是同一个病——把「事件流的记忆」当成了「引擎的事实」：
+  /// ① 刷新页面模型重建，事件流里没有那条 WAIT_HUMAN，横幅凭空消失，而任务还在等；
+  /// ② `/approve` 把任务推进完了，事件流里没有「等待解除」这条，横幅继续挂着。
+  /// 所以改由装配层在每次命令后把引擎的真实状态灌进来，横幅只是这面镜子。
+  AwaitingSynced(String?)
 }
 
 ///|
@@ -174,10 +182,13 @@ pub fn UiModel::apply(self : UiModel, msg : UiMsg) -> (UiModel, Array[String]) {
         None => "▶ 已提交：" + text
       }
       let lines = self.lines + [{ role: @types.MsgRole::Human, text, }]
-      let next = { ..self, lines, input: "", awaiting: None, notice: plan, }
+      // T076：提交不再清空 awaiting——它现在是引擎事实的投影，由装配层在命令
+      // 执行后重灌。清空会让红条闪一下，而那一瞬间正好是「有没有处理完」最容易看错的时候。
+      let next = { ..self, lines, input: "", notice: plan, }
       (next, [text])
     }
     EngineEventReceived(events) => (self.absorb_events(events), [])
+    AwaitingSynced(reason) => ({ ..self, awaiting: reason, }, [])
     PanelsRefreshed(panels) => ({ ..self, panels, }, [])
     // 时钟到点不改变模型：判离线的事在装配层做，产出的事件仍走 EngineEventReceived。
     HeartbeatTick => (self, [])

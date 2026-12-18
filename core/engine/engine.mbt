@@ -758,15 +758,13 @@ fn Engine::cmd_status(self : Engine) -> Array[@types.EngineEvent] {
   } else {
     ""
   }
-  // T075：「等待人工」是唯一一种「不看不知道、看了必须动手」的任务状态。
+  // T075/T076：「等待人工」是唯一一种「不看不知道、看了必须动手」的任务状态。
   // `/status` 只报任务总数，运维得逐条 `/task` 才知道有没有事等着他——
   // 而这件事的性质是「不处理就一直停在原地」。同样只在 >0 时出现。
-  let mut waiting = 0
-  for node in self.tasks.all() {
-    if node.status is @types.TaskStatus::WAIT_HUMAN {
-      waiting = waiting + 1
-    }
-  }
+  //
+  // T076：真值出口收敛到 `waiting_human_ids` 一处——界面横幅、`/status` 计数
+  // 都从它派生。两处各写一遍遍历，迟早会出现「读数说 1、横幅说没有」。
+  let waiting = self.waiting_human_ids().length()
   let waiting_note = if waiting > 0 {
     "｜待人工 " + waiting.to_string()
   } else {
@@ -792,6 +790,21 @@ fn Engine::cmd_status(self : Engine) -> Array[@types.EngineEvent] {
       self.now_ms.to_string(),
     ),
   ]
+}
+
+///|
+/// 当前正在等人工裁决的任务号（按任务表顺序）。
+///
+/// T076：这是「有没有事在等人」的唯一真值出口——`/status` 的计数、界面红色横幅
+/// 都从这里派生。让同一条事实有两个算法，是让它们迟早对不上的最省事办法。
+pub fn Engine::waiting_human_ids(self : Engine) -> Array[String] {
+  let ids : Array[String] = []
+  for node in self.tasks.all() {
+    if node.status is @types.TaskStatus::WAIT_HUMAN {
+      ids.push(node.task_id.text())
+    }
+  }
+  ids
 }
 
 ///|

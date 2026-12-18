@@ -89,6 +89,7 @@ pub fn Engine::skip_sync_llm_for(Self, String) -> Unit
 pub fn Engine::sweep_heartbeats(Self) -> Array[@types.EngineEvent]
 pub fn Engine::sweep_heartbeats_at(Self, Int64) -> Array[@types.EngineEvent]
 pub fn Engine::sync_llm_calls(Self) -> Int32
+pub fn Engine::waiting_human_ids(Self) -> Array[String]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum EngineCommand {

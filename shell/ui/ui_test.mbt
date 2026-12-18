@@ -195,3 +195,37 @@ test "view_builds_without_dom" {
     ).0
   ignore(@ui.view(waiting, emit))
 }
+
+///|
+/// T076：横幅是引擎事实的投影，不是事件记忆。
+test "awaiting_synced_overrides_event_memory" {
+  let model = @ui.UiModel::new().apply(
+      @ui.UiMsg::EngineEventReceived([
+        @types.EngineEvent::AwaitHuman(
+          @types.TaskId("task-1"),
+          "任务 task-1 协同失败",
+        ),
+      ]),
+    ).0
+  assert_eq(model.awaiting, Some("任务 task-1 协同失败"))
+  // 引擎里已经没人等了（例如刚 /approve 完）：横幅必须自己消失
+  let cleared = model.apply(@ui.UiMsg::AwaitingSynced(None)).0
+  assert_eq(cleared.awaiting, None)
+  // 刷新页面后引擎里还有人在等：横幅必须回来
+  let restored = @ui.UiModel::new().apply(
+      @ui.UiMsg::AwaitingSynced(Some("任务 task-2 等待人工裁决")),
+    ).0
+  assert_eq(restored.awaiting, Some("任务 task-2 等待人工裁决"))
+}
+
+///|
+/// T076：提交不清空横幅——它现在是引擎事实，不是「本次会话的残留」。
+test "submit_keeps_awaiting_banner" {
+  let model = @ui.UiModel::new().apply(
+      @ui.UiMsg::AwaitingSynced(Some("任务 task-1 等待人工裁决")),
+    ).0
+  let typed = model.apply(@ui.UiMsg::InputChanged("高风险：再写一份")).0
+  let (next, commands) = typed.apply(@ui.UiMsg::Submit)
+  assert_eq(commands.length(), 1)
+  assert_eq(next.awaiting, Some("任务 task-1 等待人工裁决"))
+}

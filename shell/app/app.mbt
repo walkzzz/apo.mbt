@@ -344,6 +344,29 @@ pub fn sidebar_snapshot() -> @ui.UiPanels {
 }
 
 ///|
+/// 待人工横幅文案（T076）：**由引擎当前状态派生**，不是事件记忆。
+///
+/// 为什么放在装配层而不是 UI：文案要读引擎，而 `@ui` 守住「不持有引擎」的边界；
+/// 判据（有哪些任务在等）也只能是引擎说了算。
+pub fn awaiting_note(ids : Array[String]) -> String? {
+  if ids.is_empty() {
+    return None
+  }
+  let head = "任务 " + ids[0] + " 等待人工裁决"
+  if ids.length() == 1 {
+    Some(head)
+  } else {
+    Some(head + "（另有 " + (ids.length() - 1).to_string() + " 件在等）")
+  }
+}
+
+///|
+/// 读当前横幅文案：引擎里正在等人工的任务 → 一句话（没有就 None）。
+pub fn awaiting_now() -> String? {
+  awaiting_note(engine().waiting_human_ids())
+}
+
+///|
 /// 未配置时写入默认本地 Ollama 配置；返回是否本次写入（供提示文案使用）。
 pub fn seed_llm_config_if_empty() -> Bool {
   let config = engine().load_llm_config()
@@ -491,6 +514,7 @@ pub fn update(
       @cmd.batch([
         emit(@ui.UiMsg::EngineEventReceived(events)),
         emit(@ui.UiMsg::PanelsRefreshed(sidebar_snapshot())),
+        emit(@ui.UiMsg::AwaitingSynced(awaiting_now())),
       ]),
     )
   }
@@ -515,6 +539,9 @@ pub fn update(
     cmds.push(emit(@ui.UiMsg::EngineEventReceived(events)))
   }
   cmds.push(emit(@ui.UiMsg::PanelsRefreshed(sidebar_snapshot())))
+  // T076：每轮命令之后把「还在等谁」按引擎现状重灌一次——`/approve` 推进完任务
+  // 之后横幅会自己消失，而不再等下一次提交把它顺手抹掉。
+  cmds.push(emit(@ui.UiMsg::AwaitingSynced(awaiting_now())))
   (next, @cmd.batch(cmds))
 }
 
@@ -525,7 +552,14 @@ pub fn mount(app_id : String) -> Unit {
   let engine = @engine.Engine::new(@js.now_ms())
   engine.attach_storage(@js.IdbStorage::new())
   let starting = @ui.UiModel::new().absorb_events(bootstrap(engine))
-  let model0 = { ..starting, panels: sidebar_snapshot(), }
+  // T076：恢复出来的任务可能正卡在「等待人工」上，而事件流里没有那条 WAIT_HUMAN
+  // （它发生在上一进程、上一个页面）。首屏就把横幅按引擎现状灌进去，
+  // 否则「刷新一下，等着你的事就消失了」。
+  let model0 = {
+    ..starting,
+    panels: sidebar_snapshot(),
+    awaiting: awaiting_now(),
+  }
   let app = @rabbita.elmish(
     model=model0,
     view=@ui.view,

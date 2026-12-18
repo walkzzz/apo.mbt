@@ -152,6 +152,15 @@ test "interrupted_task_marked_retryable_after_restore" {
       "其中 1 条标记为可重试中断态",
     ),
   )
+  // T076：光说「1 条中断」不够——这条原本是「在等你裁决」的。
+  // 刷新不会替人批准，摘要得把这句话说出来，否则「有件事等你」在刷新后被吞掉。
+  assert_true(
+    has_shown(
+      restored,
+      @types.MsgRole::System,
+      "含 1 条原本在等你裁决",
+    ),
+  )
   let tree2 = engine2.execute(@engine.submit("/task"))
   assert_true(
     has_shown(
