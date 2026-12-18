@@ -2870,7 +2870,7 @@ RESTORED=True</code></pre>
     <tr><td>G19 正跑</td><td>两表各 13 条；差异与登记表一致（5 条）</td></tr>
     <tr><td>G19 端到端负向</td><td>改一处 → <code>ABORTED 已中止 已取消</code>，rc=1；恢复后哈希一致</td></tr>
     <tr><td>接入</td><td>已在 <code>quality_gate.sh</code> 里作 G19（自检 + 正跑两段，文案从日志动态取）</td></tr>
-    <tr><td>远端（06aab93）</td><td><code>stable_check #84</code> success 1m49s、<code>ui_gate #77</code> success 1m48s、<code>pages-deploy</code> 三次读不到（记证据不足）</td></tr>
+    <tr><td>远端（401085c）</td><td><code>stable_check #85</code> success 6m15s、<code>pages-deploy #85</code> success 40s、<code>ui_gate #78</code> success 1m48s —— 三绿，退出码 0（订正：<code>pages-deploy</code> 对 06aab93 是读不到，后来读到 <code>#84 success 1m8s</code>）</td></tr>
   </table>
 
   <h3>顺手把悬了两轮的账结清，撞出一条文案错误（D115）</h3>
