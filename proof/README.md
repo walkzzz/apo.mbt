@@ -34,21 +34,26 @@ bash scripts/check_proof.sh --parity-only
 
 | 定理 | 说的是什么 | 为什么值得证 |
 | --- | --- | --- |
-| `terminal_has_no_exit` | 终态没有任何出边 | 「结束就是结束了」，不会从 ABORTED 里爬出来 |
-| `terminal_cannot_transition` | 终态对任何目标都非法 | 与上一条互为表里：迁移函数自己就拒绝 |
-| `terminal_iff` | 终态集合恰好是 {ABORTED, AUDIT_PERSIST} | 终态只有两个，不多不少 |
+| `sink_has_no_exit` | **sink**（表意义上的终点）没有任何出边 | 「结束就是结束了」，不会从 ABORTED 里爬出来 |
+| `sink_cannot_transition` | sink 对任何目标都非法 | 与上一条互为表里：迁移函数自己就拒绝 |
+| `terminal_iff` | 终态集合恰好是 {COMPLETED, ABORTED, AUDIT_PERSIST} | 三态，逐字对齐实现的 `is_terminal` |
+| `completed_is_terminal_but_has_exit` | COMPLETED 是终态，却还有一条出边 | **D106 的机器表述**：矛盾写进定理，谁修好一半它就编译失败 |
 | `non_terminal_has_exit` | 非终态必有至少一条出边 | **无死锁**：不存在「卡住但没结束」的状态 |
 | `wait_human_leaves_only_by_human` | 离开 WAIT_HUMAN 只有 HUMAN_RESOLVED 或 ABORTED | `/approve`、`/escalate`、`/abort` 之外没有第三条路 |
 | `completed_only_goes_to_persist` | COMPLETED 的唯一出边是 AUDIT_PERSIST | 「完成」不能跳过落审计 |
-| `every_status_reachable` | 十三态都从 INIT 可达 | 表里没有一条永远走不到的边（写了却无效比写错更隐蔽） |
+| `every_status_reachable` | 十三态都从 INIT 可达 | 表里没有一条永远走不到的边（**注意：这是表上可达，不是运行时会走**，见 D106） |
 | `no_edge_into_init` | 没有任何边指回 INIT | 状态不会「重新开始」 |
-| `completed_cannot_abort` | COMPLETED 不能中止 | 代码注释说「任意活跃态可 → ABORTED」，而 COMPLETED 不是终态却也不能中止——**注释比表宽**（D103），这条把表的话钉住 |
+| `completed_cannot_abort` | COMPLETED 不能中止 | 代码注释说「任意活跃态可 → ABORTED」，而 COMPLETED 不是 sink 却也不能中止——**注释比表宽**（D103），这条把表的话钉住 |
 
 `every_status_reachable` 是真做过功的一条：它逼着把十二个中间态的构造路径逐个写出来
 （`reachable_planning` … `reachable_aborted`），而不是拍一句「显然都可达」。
 
-两条模型合起来共 32 条定理（`grep -h '^theorem' Apo/*.lean | wc -l`），全部零 `sorry`、
-零 `axiom` 之外的花招。`sorry` 一条都没有：真要留洞，宁可让 `lake build` 红。
+**但它说过了头，一轮之后被自己的模型撞上**（D106）：`AUDIT_PERSIST` 在表上可达，
+在生产代码里却**从来没人写进去**——全仓 `advance_push(` 的实参没有一处指向它。
+「存在路径」和「引擎会走」是两件事，这一轮把前者固化成定理，把后者的缺口固化成门禁读数（见下）。
+
+两条模型合起来共 33 条定理（`grep -h '^theorem' Apo/*.lean | wc -l`），全部零 `sorry`。
+`sorry` 一条都没有：真要留洞，宁可让 `lake build` 红。
 
 写证明时第一件撞上的事，是**代码注释说得比表宽**：`core/task/task.mbt:12` 写着
 「任意活跃态可 → ABORTED」，而 COMPLETED 既不是终态（它还有 AUDIT_PERSIST 一步）、
@@ -89,18 +94,42 @@ A2 的边界值得说清：若 SHA-256 被攻破，`tamper_body_detected` 依然
 
 ## 模型与实现对照表（A3 的实体）
 
-改任何一边，都要在同一个提交里改另一边；G18 会自动比对出边数，但比对不了语义。
+改任何一边，都要在同一个提交里改另一边。G18 自动比对三样东西：出边集合、终态集合、死状态。
 
 | Lean | MoonBit | 说明 |
 | --- | --- | --- |
-| `Apo/Status.lean:13` `inductive Status`（13 个构造子） | `core/types` 的 `TaskStatus`（13 态） | 名字逐字相同 |
-| `Apo/Status.lean:32` `def next` | `core/task/task.mbt:13` `legal_transitions` | 出边表逐条对应，顺序也一致 |
-| `Apo/Status.lean:49` `canTransition` | `core/task/task.mbt:56` `can_transition` | 都是「在表里就算合法」 |
-| `Apo/Status.lean:52` `isTerminal` | `core/engine/commands_query.mbt:68` `is_terminal` | 都是 {ABORTED, AUDIT_PERSIST} |
-| `Apo/Status.lean:58` `isWaitingHuman` | `core/engine/engine.mbt` `waiting_human_ids`（T076） | 「谁在等」的唯一真值口径 |
-| `Apo/Digest.lean:12` `structure Body` | `core/audit/audit.mbt:44` `record_body` | Lean 只留 prev 指针与内容摘要，其余字段并进 eventType/subject |
-| `Apo/Digest.lean:21` `digest` | `core/audit/audit.mbt:72` `sha256(content)` 与 `:76` `sha256(body)` | 两处都用同一个摘要函数，模型里不加区分 |
-| `Apo/Audit.lean:31` `ChainOk` | `core/audit/audit.mbt` `verify` | 模型只查「指针 + 摘要」，**不查签名**（见下） |
+| `Apo/Status.lean` `inductive Status`（13 个构造子） | `core/types` 的 `TaskStatus`（13 态） | 名字逐字相同 |
+| `Apo/Status.lean` `def next` | `core/task/task.mbt:13` `legal_transitions` | 出边表逐条对应，顺序也一致 |
+| `Apo/Status.lean` `canTransition` | `core/task/task.mbt:56` `can_transition` | 都是「在表里就算合法」 |
+| `Apo/Status.lean` `isTerminal` | `core/engine/commands_query.mbt:68` `is_terminal` | 都是**三态** {COMPLETED, ABORTED, AUDIT_PERSIST}（T078 修正：上一轮抄成两态，D107） |
+| `Apo/Status.lean` `isSink` | 无对应 | 表意义上的无出边 = {ABORTED, AUDIT_PERSIST}；实现里没有这个谓词，它是模型的区分（D108） |
+| `Apo/Status.lean` `isWaitingHuman` | `core/engine/engine.mbt` `waiting_human_ids`（T076） | 「谁在等」的唯一真值口径 |
+| `Apo/Digest.lean` `structure Body` | `core/audit/audit.mbt:44` `record_body` | Lean 只留 prev 指针与内容摘要，其余字段并进 eventType/subject |
+| `Apo/Digest.lean` `digest` | `core/audit/audit.mbt:72` `sha256(content)` 与 `:76` `sha256(body)` | 两处都用同一个摘要函数，模型里不加区分 |
+| `Apo/Audit.lean` `ChainOk` | `core/audit/audit.mbt` `verify` | 模型只查「指针 + 摘要」，**不查签名**（见下） |
+
+## D106：一个没接线的状态
+
+这条不是定理，是模型撞出来的事实，必须写在这里，否则「十三态全可达」会被读成「十三态都会出现」。
+
+```
+core/engine/commands_query.mbt:68   is_terminal = {COMPLETED, ABORTED, AUDIT_PERSIST}   ← 说 COMPLETED 不能再变
+core/task/task.mbt:51               legal_transitions: COMPLETED => [AUDIT_PERSIST]      ← 说 COMPLETED 还能走一步
+全仓 advance_push( 的实参            没有任何一处是 AUDIT_PERSIST                          ← 这一步从来没走过
+```
+
+三者合起来：**`AUDIT_PERSIST` 是设计里存在、实现里没接线的状态**；`COMPLETED` 则是「代码意义上已结束、
+表意义上还有一步」。两个谓词共用一个名字「终态」，是这条歧义的来源。
+
+本轮的处理是**不动行为、把矛盾固定下来**：
+
+- 模型对齐实现（`isTerminal` 三态），另立 `isSink` 表「无出边」——两个概念分开（D108）。
+- `completed_is_terminal_but_has_exit` 把矛盾写成一条可证的定理：**谁哪天修好一半，它就编译失败**。
+- G18 加死状态扫描，把「AUDIT_PERSIST 从未被写入」变成每次跑门禁都能看到的读数，而不是口头知识。
+
+不改行为的理由很硬：把 COMPLETED 移出 `is_terminal`，`core/engine/persist.mbt:273` 的
+`!is_terminal(node)` 会在刷新恢复时把已完成任务标成 `ABORTED`——那是灾难；删掉
+`COMPLETED → AUDIT_PERSIST` 则要改 FR-013 的十三态。该接还是该删，是规范问题，不是证明问题。
 
 ## 没证明的部分（别读成「已全部验证」）
 
@@ -112,14 +141,15 @@ A2 的边界值得说清：若 SHA-256 被攻破，`tamper_body_detected` 依然
    有先后关系（D102 记的就是这类时序风险），Lean 这边一个字都没说。
 4. **范围外的一切**。协同组、LLM 降级、准入链、持久化恢复，全部不在本工程里。
 5. **`Reachable` 是「存在一条路径」**，不是「运行时一定会走到」。它证的是「表里没有
-   死条目」，不是「调度器会公平地走每条边」。
+   死条目」，不是「调度器会公平地走每条边」——**D106 就是这条边界的实证**：
+   `AUDIT_PERSIST` 在表上可达，在代码里从未被写入。
 
 最后一条尤其重要：形式化能证明「规则自洽」，证明不了「规则被正确执行」。
 后者仍然由那套用例与全量门禁管——那才是这个仓库里真正在盯运行时的东西。
 
 ## 负向取证（证明不是空转）
 
-三条，每条改一处、要求**红在目标定理自己的行号上**（不是「文件改坏了所以编译失败」）：
+四条，每条改一处、要求**红在目标定理自己的行号上**（不是「文件改坏了所以编译失败」）：
 
 ```bash
 pwsh -NoProfile -File _build/proof_negative.ps1
@@ -130,6 +160,10 @@ pwsh -NoProfile -File _build/proof_negative.ps1
 | N1 | `next COMPLETED => [AUDIT_PERSIST, ABORTED]` | `StatusTheorems.lean` 的 `completed_only_goes_to_persist` |
 | N2 | 把公理 `digest_injective` 改名（假设没了） | `Audit.lean` 的 `tamper_body_detected` |
 | N3 | `ChainOk` 里「hash = digest body」换成恒真 | `Audit.lean` 的 `wellformed_head_hash` |
+| N4 | 把 COMPLETED 移出终态（模拟「修好 D106 的一半」） | `StatusTheorems.lean` 的 `completed_is_terminal_but_has_exit` |
 
 N2 是这一组里最有意义的一条：它证明 `tamper_body_detected` 真的**依赖**那条公理，
 而不是碰巧能编过。一个不依赖任何假设就能证的篡改定理，只可能是在说废话。
+
+N4 证明的是另一件事：那条「提醒」真的会爆。有人只修了一半（改 `isTerminal` 而不动状态表），
+`lake build` 会红在他脸上，而不是安静地放过。

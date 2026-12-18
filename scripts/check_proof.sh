@@ -94,10 +94,50 @@ lean_counts() {
   ' "$1"
 }
 
+# ---- 解析：终态集合（T078。D106 就出在这里：两边集合不同） ----
+moonbit_terminal() {
+  awk '
+    /^fn is_terminal/ { inb = 1; next }
+    inb && /=> true/ {
+      line = $0
+      sub(/=>.*/, "", line)
+      n = split(line, a, "|")
+      for (i = 1; i <= n; i++) {
+        s = a[i]; gsub(/[[:space:]]/, "", s)
+        if (s != "") print s
+      }
+      next
+    }
+    inb && /^}/ { inb = 0 }
+  ' "$1"
+}
+
+lean_terminal() {
+  awk '
+    /^def isTerminal / { inb = 1; next }
+    inb && /^[[:space:]]*\| [A-Z_]+ => true/ {
+      match($0, /\| [A-Z_]+/)
+      print substr($0, RSTART + 2, RLENGTH - 2)
+      next
+    }
+    inb && $0 !~ /^[[:space:]]*\| / && NF > 0 { inb = 0 }
+  ' "$1"
+}
+
+# ---- 死状态：状态表里有、但生产代码里没人写入的状态 ----
+# 「写入」= 出现在 advance_push( / transition( 的实参里。状态表给了边，没人走那条边，
+# 这个状态在运行时就是死的；模型那边的 `Reachable` 却会说它可达（T077 边界③的实证）。
+dead_states() {
+  universe=$(moonbit_counts "$1" | cut -d: -f1 | grep -v '^INIT$' | sort -u)
+  written=$(grep -rhA3 --include='*.mbt' --exclude='*_test.mbt' -e 'advance_push(' \
+    "$2" 2>/dev/null | grep -oE 'TaskStatus::[A-Z_]+' | sed 's/.*:://' | sort -u)
+  comm -23 <(printf '%s\n' "$universe") <(printf '%s\n' "$written")
+}
+
 if [[ "$MODE" == "selftest" ]]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  mkdir -p "$tmp/core/task" "$tmp/proof/Apo"
+  mkdir -p "$tmp/core/task" "$tmp/core/engine" "$tmp/proof/Apo"
   cat > "$tmp/core/task/task.mbt" <<'MB'
 pub fn legal_transitions(from : @types.TaskStatus) -> Array[@types.TaskStatus] {
   match from {
@@ -108,14 +148,39 @@ pub fn legal_transitions(from : @types.TaskStatus) -> Array[@types.TaskStatus] {
   }
 }
 MB
+  cat > "$tmp/core/engine/commands_query.mbt" <<'QB'
+fn is_terminal(status : @types.TaskStatus) -> Bool {
+  match status {
+    COMPLETED | ABORTED | AUDIT_PERSIST => true
+    _ => false
+  }
+}
+QB
+  cat > "$tmp/core/engine/execution.mbt" <<'EX'
+fn demo(self : Engine) -> Unit {
+  self.advance_push(events, id, @types.TaskStatus::COMPLETED)
+  self.advance_push(events, id, @types.TaskStatus::ABORTED)
+  self.advance_push(events, id, @types.TaskStatus::AUDIT_PERSIST)
+}
+EX
   cat > "$tmp/proof/Apo/Status.lean" <<'LN'
 def next : Status → List Status
   | INIT => [PLANNING, ABORTED]
   | COMPLETED => [AUDIT_PERSIST]
   | ABORTED => []
   | AUDIT_PERSIST => []
+
+def isTerminal : Status → Bool
+  | COMPLETED => true
+  | ABORTED => true
+  | AUDIT_PERSIST => true
+  | _ => false
 LN
-  probe() { APO_PROOF_ROOT="$tmp" APO_PROOF_EXPECT=4 bash "$0" --parity-only > /dev/null 2>&1; }
+  # 自检里白名单置空：临时树只有 4 态，写全了就不该有死状态
+  probe() {
+    APO_PROOF_ROOT="$tmp" APO_PROOF_EXPECT=4 APO_PROOF_KNOWN_DEAD="" \
+      bash "$0" --parity-only > /dev/null 2>&1
+  }
 
   # 一：两边一致 → 不报错
   if probe; then echo "  ✓ 一致时不报错"; else echo "  ✗ 一致时报错"; exit 1; fi
@@ -140,12 +205,30 @@ LN
   # 五：出边条数不变、指向变了 → 必须红（只数条数的门禁会在这里放行）
   sed -i 's/| COMPLETED => \[AUDIT_PERSIST\]/| COMPLETED => [ABORTED]/' "$tmp/proof/Apo/Status.lean"
   if probe; then echo "  ✗ 同数异向却通过（只比条数的门禁会在这里放行）"; exit 1; else echo "  ✓ 同数异向会红"; fi
+  sed -i 's/| COMPLETED => \[ABORTED\]/| COMPLETED => [AUDIT_PERSIST]/' "$tmp/proof/Apo/Status.lean"
+
+  # 六：模型侧终态集合少一项 → 必须红（T078 新增：D106 就是「两边终态集合不同」）
+  sed -i 's/^  | COMPLETED => true$/  | COMPLETED => false/' "$tmp/proof/Apo/Status.lean"
+  if probe; then echo "  ✗ 模型侧终态集合漂了却通过"; exit 1; else echo "  ✓ 模型侧终态集合漂移会红"; fi
+  sed -i 's/^  | COMPLETED => false$/  | COMPLETED => true/' "$tmp/proof/Apo/Status.lean"
+
+  # 七：代码侧终态集合少一项 → 必须红
+  sed -i 's/^    COMPLETED | ABORTED | AUDIT_PERSIST => true$/    COMPLETED | ABORTED => true/' \
+    "$tmp/core/engine/commands_query.mbt"
+  if probe; then echo "  ✗ 代码侧终态集合漂了却通过"; exit 1; else echo "  ✓ 代码侧终态集合漂移会红"; fi
+  sed -i 's/^    COMPLETED | ABORTED => true$/    COMPLETED | ABORTED | AUDIT_PERSIST => true/' \
+    "$tmp/core/engine/commands_query.mbt"
+
+  # 八：某个状态不再被任何 advance_push 写入（死状态）→ 必须红
+  sed -i 's/@types.TaskStatus::AUDIT_PERSIST)$/@types.TaskStatus::ABORTED)/' "$tmp/core/engine/execution.mbt"
+  if probe; then echo "  ✗ 出现没人写入的死状态却通过"; exit 1; else echo "  ✓ 新出现的死状态会红"; fi
   exit 0
 fi
 
 MOON="$ROOT/core/task/task.mbt"
 LEAN="$ROOT/proof/Apo/Status.lean"
-for f in "$MOON" "$LEAN"; do
+QUERY="$ROOT/core/engine/commands_query.mbt"
+for f in "$MOON" "$LEAN" "$QUERY"; do
   if [[ ! -f "$f" ]]; then
     echo "✗ 缺少文件：$f"
     exit 1
@@ -176,6 +259,43 @@ if [[ -z "$diffout" ]]; then
 else
   bad "状态出边不一致（< 代码 / > 模型）："
   printf '%s\n' "$diffout" | sed 's/^/      /'
+fi
+
+# ---- 终态集合对表（T078）----
+# 为什么单独一组：D106 就是从这儿冒出来的——`is_terminal` 说 COMPLETED 是终态，
+# 状态表说它还有一条出边。上一轮 G18 只守状态表，这一条完全看不见。
+mb_t=$(moonbit_terminal "$QUERY" | sort)
+ln_t=$(lean_terminal "$LEAN" | sort)
+if [[ -z "$mb_t" ]]; then
+  bad "解析不到代码侧的 is_terminal（commands_query.mbt 结构变了？）"
+elif [[ -z "$ln_t" ]]; then
+  bad "解析不到模型侧的 isTerminal（proof/Apo/Status.lean）"
+else
+  tdiff=$(diff <(printf '%s\n' "$mb_t") <(printf '%s\n' "$ln_t") || true)
+  if [[ -z "$tdiff" ]]; then
+    ok "终态集合一致：$(printf '%s' "$mb_t" | tr '\n' ' ')"
+  else
+    bad "终态集合不一致（< 代码 / > 模型）："
+    printf '%s\n' "$tdiff" | sed 's/^/      /'
+  fi
+fi
+
+# ---- 死状态：表里有、代码里没人写入 ----
+# 白名单用 `-`（不是 `:-`）：允许显式设成空，自检就靠这一点。
+KNOWN_DEAD=${APO_PROOF_KNOWN_DEAD-AUDIT_PERSIST}
+dead=$(dead_states "$MOON" "$ROOT/core" | grep . || true)
+if [[ -z "$dead" ]]; then
+  ok "死状态扫描：每个状态都有写入点"
+else
+  new_dead=$(comm -23 <(printf '%s\n' "$dead" | sort) \
+    <(printf '%s\n' "$KNOWN_DEAD" | tr ',' '\n' | grep . | sort) || true)
+  if [[ -z "$new_dead" ]]; then
+    dead_list=$(printf '%s\n' "$dead" | paste -sd, -)
+    ok "死状态扫描：$dead_list 从未被写入（已登记，见 D106）"
+  else
+    bad "出现未登记的死状态（表里给了边，代码里没人走）："
+    printf '%s\n' "$new_dead" | sed 's/^/      /'
+  fi
 fi
 
 # 定理条数只作读数，不设阈值：定几条是写证明的人的事，门禁不该替他定。

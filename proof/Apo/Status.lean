@@ -48,8 +48,18 @@ def next : Status → List Status
     （参数不叫 `from`：那是 Lean 关键字。） -/
 def canTransition (src dst : Status) : Bool := (next src).contains dst
 
-/-- 终态：无出边（与 `commands_query.mbt:68` 的 `is_terminal` 同集合）。 -/
+/-- 终态判定：对齐 `core/engine/commands_query.mbt:68` 的 `is_terminal`——**三态**。
+    注意：COMPLETED 在这里是终态，可它在状态表里还有一条出边。这不是抄错，
+    是代码本身如此（D106）：`is_terminal` 管「还能不能变」，状态表管「允许往哪走」，
+    两者对 COMPLETED 给了不同答案。见 `StatusTheorems.completed_is_terminal_but_has_exit`。 -/
 def isTerminal : Status → Bool
+  | COMPLETED => true
+  | ABORTED => true
+  | AUDIT_PERSIST => true
+  | _ => false
+
+/-- 真正「无出边」的状态（表意义上的终点），与 `isTerminal` 不是同一个集合。 -/
+def isSink : Status → Bool
   | ABORTED => true
   | AUDIT_PERSIST => true
   | _ => false

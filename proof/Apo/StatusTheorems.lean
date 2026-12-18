@@ -16,16 +16,26 @@ theorem aborted_has_no_exit : next ABORTED = [] := rfl
 
 theorem audit_persist_has_no_exit : next AUDIT_PERSIST = [] := rfl
 
-/-- 任何终态都无出边：`isTerminal s → next s = []`。 -/
-theorem terminal_has_no_exit : ∀ s, isTerminal s = true → next s = [] := by
+/-- **真正的终点**（表意义上的 sink）没有出边。
+    注意这条不再写成「凡是 `isTerminal` 就没出边」——COMPLETED 是反例（D106）。 -/
+theorem sink_has_no_exit : ∀ s, isSink s = true → next s = [] := by
   intro s h
-  cases s <;> simp [isTerminal] at h ⊢ <;> rfl
+  cases s <;> simp [isSink] at h ⊢ <;> rfl
 
-/-- 终态不可再迁移：对任意目标都非法。 -/
-theorem terminal_cannot_transition :
-    ∀ s t, isTerminal s = true → canTransition s t = false := by
+/-- sink 不可再迁移：对任意目标都非法。 -/
+theorem sink_cannot_transition :
+    ∀ s t, isSink s = true → canTransition s t = false := by
   intro s t h
-  cases s <;> simp [isTerminal] at h ⊢ <;> simp [canTransition, next]
+  cases s <;> simp [isSink] at h ⊢ <;> simp [canTransition, next]
+
+/-- **D106 的机器表述**：COMPLETED 在代码里是终态（`is_terminal` 为真），
+    在状态表里却还有一条出边（→ AUDIT_PERSIST）。两件事同时成立，所以这条能证。
+
+    它的用处不是「说明系统正确」，而是**一枚会自己爆掉的提醒**：一旦有人修好
+    （把 COMPLETED 移出 `is_terminal`，或删掉那条出边），这条定理就编译失败，
+    逼他回来把 D106 的结论改掉。 -/
+theorem completed_is_terminal_but_has_exit :
+    isTerminal COMPLETED = true ∧ next COMPLETED = [AUDIT_PERSIST] := ⟨rfl, rfl⟩
 
 /-- 非终态必有出边：没有「卡住但没结束」的状态（无死锁）。 -/
 theorem non_terminal_has_exit : ∀ s, isTerminal s = false → (next s).length > 0 := by
@@ -49,13 +59,13 @@ theorem completed_only_goes_to_persist :
 
 /-- 已经完成的任务不能中止（D103）。
     `core/task/task.mbt:12` 的注释写「任意活跃态可 → ABORTED」，而 COMPLETED
-    既不是终态（它还有 AUDIT_PERSIST 一步）也没有 ABORTED 出边——注释比表宽。
+    既不是 sink（它还有 AUDIT_PERSIST 一步）也没有 ABORTED 出边——注释比表宽。
     这条定理把表的话钉住，注释要改也只能改成「除 COMPLETED 外」。 -/
 theorem completed_cannot_abort : canTransition COMPLETED ABORTED = false := rfl
 
-/-- 终态集合恰好是 {ABORTED, AUDIT_PERSIST}。 -/
+/-- 终态集合恰好是 {COMPLETED, ABORTED, AUDIT_PERSIST}（三态，对齐实现）。 -/
 theorem terminal_iff :
-    ∀ s, isTerminal s = true ↔ s = ABORTED ∨ s = AUDIT_PERSIST := by
+    ∀ s, isTerminal s = true ↔ s = COMPLETED ∨ s = ABORTED ∨ s = AUDIT_PERSIST := by
   intro s
   cases s <;> simp [isTerminal]
 

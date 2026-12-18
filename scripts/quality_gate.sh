@@ -348,9 +348,12 @@ bash scripts/check_doc_constants.sh > _build/gate_doc_constants.log 2>&1 \
 # lake build 依旧全绿——于是「已形式化证明」这句话就变成了假话。门禁只做机器能做的
 # 两件事：逐条比对出边数、把证明编一遍。它做不到的事写在 proof/README.md 的对照表里：
 # 「Lean 模型 ≡ MoonBit 语义」这一条是显式公理 A3，靠人在同一个提交里改两边。
-step "G18 形式化模型与代码对表 + Lean 证明编译（check_proof.sh：13 态出边 / lake build）"
+step "G18 形式化模型与代码对表 + Lean 证明编译（check_proof.sh：13 态出边 / 终态集合 / 死状态 / lake build）"
+# 自检条目的名字**从日志里取**，不写死在文案里（D110）：上一轮把 5 条写成文案、
+# 这一轮加到 8 条，文案却没人改——于是门禁在「8 条全绿」时对外宣称「5 项」。
+# 读数与文案不符正是 G17/G18 各自想治的病，门禁自己更不该犯。
 bash scripts/check_proof.sh --selftest > _build/gate_proof_selftest.log 2>&1 \
-  && pass "证明对表自检 $(grep -c '^  ✓' _build/gate_proof_selftest.log) 条（一致 / 代码侧漂 / 模型侧漂 / 少一态 / 同数异向）" \
+  && pass "证明对表自检 $(grep -c '^  ✓' _build/gate_proof_selftest.log) 条（$(grep '^  ✓' _build/gate_proof_selftest.log | sed -e 's/^  ✓ //' -e 's/会红$//' | paste -sd'/' -)）" \
   || fail "证明对表自检不过（见 _build/gate_proof_selftest.log）"
 APO_PROOF_BUILD_LOG=_build/gate_proof_build.log bash scripts/check_proof.sh > _build/gate_proof.log 2>&1 \
   && pass "$(grep -m1 '^✓ ' _build/gate_proof.log | sed 's/^✓ //')" \

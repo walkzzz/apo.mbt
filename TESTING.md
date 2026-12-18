@@ -1224,6 +1224,69 @@ N2 最有意义：它证明篡改定理**真的依赖**那条公理，不是空�
 ③ `Reachable` 是「存在路径」，不是「调度器会走」；证明规则自洽，证明不了规则被执行。
 ④ 本机有 Lean，**CI 没有**：G18 在 CI 打 `SKIP lake build` 不红（`--strict` 才强制）。**CI 绿 ≠ 证明编过了。**
 
+### 6.39 T078 · 模型自己对表，撞出一个真实缺口（D106/D107/D108）
+
+**起因**是 D104：上一轮 G18 只守 `legal_transitions`，`is_terminal` 的集合一致性靠人。补这组对表时撞出三份互相打架的证据：
+
+```
+① commands_query.mbt:68  is_terminal = {COMPLETED, ABORTED, AUDIT_PERSIST}   三个
+② proof/Apo/Status.lean   isTerminal  = {ABORTED, AUDIT_PERSIST}             两个（上一轮抄错）
+③ 全仓 advance_push( 的实参  没有任何一处是 AUDIT_PERSIST
+```
+
+**D106**：`is_terminal` 管「还能不能变」，`legal_transitions` 管「允许往哪走」——两个谓词共用一个名字「终态」。合起来的事实是：**`AUDIT_PERSIST` 是设计里存在、实现里没接线的状态**。
+
+**为什么不改行为**：把 COMPLETED 移出 `is_terminal`，`persist.mbt:273` 的 `!is_terminal(node)` 会把刷新后的已完成任务标成 ABORTED（灾难）；删掉 `COMPLETED → AUDIT_PERSIST` 要改 FR-013 十三态（规范变更）。所以本轮只做三件事：
+
+1. 模型对齐实现：`isTerminal` 三态；另引入 `isSink`（表意义上的无出边）把两个概念分开（D108）。
+2. 矛盾显式成定理，一枚会自爆的提醒：
+
+```lean
+theorem completed_is_terminal_but_has_exit :
+    isTerminal COMPLETED = true ∧ next COMPLETED = [AUDIT_PERSIST] := ⟨rfl, rfl⟩
+```
+
+3. G18 加两组检查：**终态集合对表** + **死状态扫描**（表里有、`advance_push` 没人写）。
+
+```
+$ bash scripts/check_proof.sh
+  ✓ 13 态出边逐条一致（含指向，不只是条数）
+  ✓ 终态集合一致：ABORTED AUDIT_PERSIST COMPLETED
+  ✓ 死状态扫描：AUDIT_PERSIST 从未被写入（已登记，见 D106）
+  ✓ 模型侧定理 33 条
+  ✓ lake build 通过（lake，proof/ 一次编完）
+✓ 模型与代码对表一致（13 态 / 33 条定理）
+```
+
+**D107：定理全绿、结论全错，是形式化最丢人的失败方式。** 上一轮 `isTerminal` 抄成两态，`terminal_iff` 就一直「证明」一个实现里不成立的结论。A3（模型≡实现）挡不住这个——它本来就说靠人。所以能机器化的部分必须机器化：现在自检第 6/7 条分别守模型侧与代码侧的终态漂移。
+
+**负向 4/4**（新增 N4，模拟「有人修好一半」）：
+
+```
+N4 把 COMPLETED 移出终态 → StatusTheorems.lean:38（completed_is_terminal_but_has_exit）红
+N1/N2/N3 与上一轮同位置
+```
+
+**G18 自检 8/8**：一致 / 代码侧多边 / 模型侧多边 / 模型侧少一态 / 同数异向 / 模型侧终态漂 / 代码侧终态漂 / 新死状态。
+
+**边界**：① 死状态扫描只认 `advance_push(` 的实参（覆盖引擎 40 处推进），绕过它直接 `transition` 会漏；② 「AUDIT_PERSIST 从未被写入」是当前代码事实，不是设计意图——该接还是该删要规范回答（D106 挂着）；③ 模型≡实现仍是 A3，本轮只是把可机器化的三个角落搬进门禁。
+
+#### 附：全量门禁第一遍红在 G14（D109）
+
+第一遍全量 **rc=1**，红在 G14 只读探针：`TypeError: Cannot read properties of null (reading 'innerText')`。本轮没改任何 UI 代码——「红的理由与本轮改动无关」是第一个信号。同一份产物单独重跑 deep → rc=0。
+
+这是竞态：CDP `/json/list` 已列出 page（CEF 建帧），但 DOM 还没提交，`document.body` 为 null。
+
+**D109：会偶发红的门禁比没有门禁更坏**——它训练人「红了就重跑」，下一次真红也会被当偶发吞掉。
+
+修法：`desktop_smoke.ps1` 新增 `Wait-DomReady`，首屏前轮询 `document.body ? readyState + childElementCount : "null"`，等 body 出现且离开 `loading`（15 s 上限，200 ms 一次）；**等不到照样抛错判红**，真白屏不放过。
+
+负向取证：把该闸默认超时临时改 0 → G14 rc=1，错误精确落在闸自己的 `desktop_smoke.ps1:150`；恢复后哈希一致（`RESTORED=True`），再跑 deep rc=0。**能证的**：闸会红；**不能证的**：复现了那次竞态（一次性，未复现）——所以只能说「加闸后连跑两次都绿」，不能说「竞态已消除」。
+
+**顺带查出的更坏形状**：只读分支原本没有「首屏为空就判红」的判据，只数 `身份码` 行。那次竞态若读到**空串**而不是抛错，探针会**绿**。本条只登记，未加判据（要同时定义「什么算正常首屏」，放下一个增量）。
+
+**D110（门禁文案与读数不符）**：G18 自检从 5 条加到 8 条，`quality_gate.sh` 的 pass 文案仍写着那 5 项名字——「8 条全绿」的同时对外宣称 5 项。这正是 G17/G18 各自要治的病，门禁自己犯了。修法：条目名改成从本轮日志里取（`grep '^  ✓' … | sed … | paste -sd'/'`），以后加检查项不必改这句；读数现在是「8 条（一致时不报错/代码侧多一条出边/…/新出现的死状态）」。**边界**：动态文案只保证「条数与名字」与实测一致，不保证「每条真在验它名字所说的东西」——名字仍靠人写。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

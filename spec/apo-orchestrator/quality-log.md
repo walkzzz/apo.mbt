@@ -2816,6 +2816,118 @@ N2 是这组里最有意义的一条：它证明篡改定理**真的依赖**那�
 
 ---
 
+## 第六十二轮（T078）：模型自己对表，撞出一个真实缺口
+
+**入口**：上一轮结尾留了 D104——「`is_terminal` 与 `TaskStatus` 分居两文件，G18 只守 `legal_transitions`，集合一致性靠人」。这一轮就去把这条补上：给 G18 加一组「终态集合对表」。补的过程比补完更值钱。
+
+**取证（三份证据，互相打架）**：
+
+```
+① core/engine/commands_query.mbt:68   is_terminal = {COMPLETED, ABORTED, AUDIT_PERSIST}   三个
+② proof/Apo/Status.lean（上一轮）      isTerminal  = {ABORTED, AUDIT_PERSIST}              两个
+③ 全仓 grep 'advance_push(' 的目标    没有任何一处是 AUDIT_PERSIST                       ——
+```
+
+三条合起来说明：**上一轮的模型抄错了**（②少一个），而且**状态表里 `COMPLETED → AUDIT_PERSIST` 这条边从来没有被走过**（③）。第三份证据是这一轮才去看的——上一轮的 `every_status_reachable` 说 AUDIT_PERSIST 可达，那只是**表上可达**：`Reachable` 是「存在一条路径」，不是「引擎会走」。这正是上一轮自己写下的边界③，一轮之后被自己的模型撞上了。
+
+**D106（本轮最该记住的一条）：两个真值源对 COMPLETED 给了不同答案。**
+
+`is_terminal` 管的是「还能不能变」，它说 COMPLETED 不能再变；`legal_transitions` 管的是「允许往哪走」，它说 COMPLETED 还能走一步。两者不是同一个谓词，却被同一个名字叫「终态」。
+
+**为什么不直接改一边**：把 COMPLETED 移出 `is_terminal`（改成两态）看起来最干净，但 `persist.mbt:273` 用 `!is_terminal(node)` 决定「恢复时要不要把这条任务标成中断并置 ABORTED」——已完成的任务会在刷新后变成「中止」。那不是修，是制造更大的错。反过来删掉 `COMPLETED → AUDIT_PERSIST` 要改 FR-013 的十三态与「审计存证」语义，属规范变更。
+
+所以本轮**不动行为**，做三件事：
+
+1. **模型对齐实现**：`isTerminal` 改成三态，并按实现逐字对齐；另引入 `isSink` 表示「表意义上的终点（无出边）」，把两个概念分开（D108）。
+2. **把矛盾变成一条会自爆的定理**：
+
+```
+theorem completed_is_terminal_but_has_exit :
+    isTerminal COMPLETED = true ∧ next COMPLETED = [AUDIT_PERSIST] := ⟨rfl, rfl⟩
+```
+
+它现在能证，因为两件事都成立。它的用处不是「说明系统正确」，而是**一枚会自己爆掉的提醒**：谁哪天修好了一半，这条就编译失败，逼他回来改结论。负向 N4 就是模拟「修好一半」，红在 `StatusTheorems.lean:38`，正是这条定理。
+
+3. **G18 加两组检查**：终态集合对表（③的教训）＋ **死状态扫描**（表里有、`advance_push` 里没人写的状态）。第二组直接把这轮的发现固化成读数：
+
+```
+✓ 13 态出边逐条一致（含指向，不只是条数）
+✓ 终态集合一致：ABORTED AUDIT_PERSIST COMPLETED
+✓ 死状态扫描：AUDIT_PERSIST 从未被写入（已登记，见 D106）
+✓ 模型侧定理 33 条
+✓ lake build 通过
+```
+
+**D107：模型抄错了一次，而 A3 挡不住。** 上一轮 `isTerminal` 写成两态，与实现的三态不符；如果没人去对，A3（模型≡实现）就是空话，而 `terminal_iff` 会一直「证明」一个实现里不成立的结论——**定理全绿、结论全错**，这是形式化最丢人的失败方式。现在 G18 对表终态集合，自检第 6/7 条分别守两侧漂移。
+
+**D108：`isSink` 与 `isTerminal` 必须分开。** 表意义上的终点只有 {ABORTED, AUDIT_PERSIST}，代码意义上的终态有三个。把两者混成一个谓词，正是 D106 的来源。现在 `sink_has_no_exit` / `sink_cannot_transition` 对 sink 说，`terminal_iff` 对 `isTerminal` 说，谁也不替谁背书。
+
+**负向 4/4 精确红**（新增 N4）：
+
+```
+N1 next COMPLETED 加 ABORTED        → StatusTheorems.lean:58 / :60（区间 54-63）
+N2 公理 digest_injective 改名       → Audit.lean:60
+N3 ChainOk 的 hash 项换恒真         → Audit.lean:44
+N4 COMPLETED 移出终态（修好一半）    → StatusTheorems.lean:38（completed_is_terminal_but_has_exit）
+```
+
+**门禁 G18 自检 8/8**：一致不报错 / 代码侧多一条出边 / 模型侧多一条 / 模型侧少一态 / 同数异向 / 模型侧终态漂 / 代码侧终态漂 / 新出现死状态。
+
+**诚实边界**：
+
+① 死状态扫描只认 `advance_push(` 的实参。若有人绕过它直接 `transition` 改状态，扫描会漏——本轮只做这一种形状，因为它覆盖了引擎里全部 40 处推进。
+② 「AUDIT_PERSIST 从未被写入」是**当前代码**的事实，不是设计意图；它到底是「未接线的功能」还是「该删的状态」，要规范层面回答，本轮只登记。
+③ 模型与实现的一致性仍是 A3（人），这一轮只是把其中一个可机器化的角落（终态集合、出边集合、死状态）搬进了门禁。
+
+**D109（门禁自己的偶发红）：一个会偶发红的门禁，比没有门禁更坏。**
+
+本轮全量门禁第一遍 **rc=1**，红在 G14：
+
+```
+✗ 只读探针返回 1
+  [1/4] 已连上页面： — https://proton.localhost/index.html
+  TypeError: Cannot read properties of null (reading 'innerText')   at <anonymous>:1:15
+```
+
+这一轮**没有改任何 UI 代码**——「红的理由与本轮改动无关」本身就是第一个信号。同一份产物单独重跑 `check_desktop_runtime.sh --deep` → rc=0，全绿。
+
+定性：竞态。CDP `/json/list` 已能列出 page 目标（CEF 建帧了），但那一帧的 DOM 还没提交，此时 `document.body` 是 null，`document.body.innerText` 抛 TypeError，探针判红。**这不是证据，是时序。**
+
+为什么必须当缺陷修：偶发红会训练人「红了就重跑」，而下一次**真红**也会被当成偶发吞掉——门禁的可信度就是这么一点点没的。
+
+修法（`scripts/proton/desktop_smoke.ps1` 新增 `Wait-DomReady`）：首屏之前轮询 `document.body ? readyState + childElementCount : "null"`，等 body 出现且离开 `loading`（上限 15 s，200 ms 一次）；**等不到照样抛错判红**——真白屏不能被这个闸放过。
+
+负向取证（证明闸不是恒绿）：把 `Wait-DomReady` 的默认超时临时改 0 → G14 rc=1，错误精确落在那道闸自己的抛错点：
+
+```
+Exception: scripts\proton\desktop_smoke.ps1:150
+  throw "页面 ${TimeoutSec} 秒内没交出 body / 一直停在 loading（真白屏，不是竞态）"
+```
+
+恢复后 `RESTORED=True`（哈希与备份一致），再跑 deep rc=0。
+
+**顺带查出一个更坏的形状**：只读分支原本**没有**「首屏为空就判红」的判据——它只数 `身份码` 行。也就是说，那次竞态如果读到的是**空串**而不是抛错，探针会**绿**。抛错至少会响，空串会安静地过。这一条本轮只登记，未加判据（加「首屏非空」要同时决定「什么样的非空算正常」，属下一个增量）。
+
+**这条负向能证与不能证**：它证明「闸会红」，**没有**证明「复现了那次竞态」——竞态是一次性的，没被复现。所以本轮只能说「加闸后连跑两次 G14 deep 都绿」，不能说「竞态已消除」。
+
+**D110（门禁文案与读数不符）：门禁自己犯了它想治的病。**
+
+G18 的自检条目这一轮从 5 条加到 8 条，但 `quality_gate.sh` 里那句 pass 文案还写着「（一致 / 代码侧漂 / 模型侧漂 / 少一态 / 同数异向）」——门禁在「8 条全绿」的同时对外**宣称 5 项**。读数与文案不符，正是 G17（文档常量对齐）与 G18（模型对表）各自要治的病。
+
+修法：不再是人工维护的文本——条目名从这一轮的日志里取：
+
+```bash
+pass "证明对表自检 $(grep -c '^  ✓' _build/gate_proof_selftest.log) 条（$(grep '^  ✓' ... | sed -e 's/^  ✓ //' -e 's/会红$//' | paste -sd'/' -)）"
+```
+
+现在的读数：`证明对表自检 8 条（一致时不报错/代码侧多一条出边/模型侧多一条出边/模型侧少一个状态/同数异向/模型侧终态集合漂移/代码侧终态集合漂移/新出现的死状态）`。以后再加检查项，这句不用改。
+
+**边界**：动态文案只保证「说了几条、叫什么」与实测一致，**不保证**「每一条真的在验它名字所说的东西」——名字仍是人手写的。名字撒谎这一层，只有读 `check_proof.sh` 才管。顺带把 G18 的 step 标题也补全为「13 态出边 / 终态集合 / 死状态 / lake build」。
+
+**逃逸登记**：无逃逸缺陷。D106 属规范与实现的分歧（L1，已登记待规范决定）、D107 是上一轮自己的模型错误（当轮修）、D108 是概念分离（当轮修）、D109 是门禁自身的偶发红（当轮修 + 负向取证）、D110 是门禁文案写死（当轮修成动态取日志）。
+
+---
+
 ## 逃逸缺陷回写通道（L4 外环）
 
 定义：**逃逸缺陷** = 已通过全部门禁、但在真实使用/上线后暴露的缺陷。

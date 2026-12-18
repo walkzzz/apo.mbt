@@ -129,6 +129,27 @@ function Get-ScreenText {
   return (Invoke-CdpEval $Conn 'document.body.innerText' -TimeoutSec 30)
 }
 
+# DOM 就绪闸（D109）：「CDP 已经列出页面」不等于「页面已经把 DOM 交出来」。
+#
+# 踩过的坑：`/json/list` 里 page 目标已经在列（CEF 已建帧），此时
+# `Runtime.evaluate 'document.body.innerText'` 抛
+# `TypeError: Cannot read properties of null (reading 'innerText')`，
+# 探针判红、退出码 1——**这不是证据，是竞态**。同一条命令立刻重跑就绿。
+#
+# 偶发红比没有门禁更坏：它训练人「红了就重跑」，而下一次真红也会被当偶发。
+# 所以先等 body 出现、readyState 离开 loading，再看内容。
+# 反过来，等不到就**照样判红**——真白屏不能被这个闸放过。
+function Wait-DomReady {
+  param($Conn, [int]$TimeoutSec = 15)
+  $deadline = (Get-Date).AddSeconds($TimeoutSec)
+  while ((Get-Date) -lt $deadline) {
+    $st = Invoke-CdpEval $Conn 'document.body ? (document.readyState + ":" + document.body.childElementCount) : "null"' -TimeoutSec 10
+    if ($st -and $st -ne 'null' -and -not "$st".StartsWith('loading:')) { return $st }
+    Start-Sleep -Milliseconds 200
+  }
+  throw "页面 ${TimeoutSec} 秒内没交出 body / 一直停在 loading（真白屏，不是竞态）"
+}
+
 # 「同步通道被用过几次」（T066）。
 #
 # 页面把每次 `prefetch_stat("sync")` 累加进 sessionStorage 的 apoPrefetchStat，
@@ -214,6 +235,8 @@ Write-Host "[1/4] 已连上页面：$($page.title) — $($page.url)"
 
 $conn = New-CdpSocket -WsUrl $page.webSocketDebuggerUrl -TimeoutSec 60
 try {
+  $domState = Wait-DomReady $conn
+  if ($domState -notmatch '^complete:') { Write-Host "      页面状态：$domState（已交出 body，未到 complete，继续）" }
   $first = Get-ScreenText $conn
   $head = ($first -split "`n" | Select-Object -First 3) -join ' | '
   Write-Host "[2/4] 首屏：$head"

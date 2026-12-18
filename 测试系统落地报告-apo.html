@@ -2535,6 +2535,114 @@ N3 把 ChainOk 的「hash = digest body」换成恒真
     <p>④ 本机有 Lean 4.36.0，<strong>CI 上没有</strong>。G18 在无 lake 的环境打印 <code>SKIP lake build</code> 而不红（<code>--strict</code> 才强制）。这是如实标注而非掩盖：<strong>CI 绿不等于证明编过了</strong>。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">64</span>第六十二轮：模型自己对表，撞出一个真实缺口</h2>
+
+  <p>上一轮结尾留了个尾巴——<strong>D104</strong>：「<code>is_terminal</code> 与 <code>TaskStatus</code> 分居两文件，G18 只守 <code>legal_transitions</code>，集合一致性靠人」。这一轮就去把这条补上：给 G18 加一组「终态集合对表」。<strong>补的过程比补完更值钱。</strong></p>
+
+  <h3>三份证据，互相打架</h3>
+
+  <pre><code>① core/engine/commands_query.mbt:68   is_terminal = {COMPLETED, ABORTED, AUDIT_PERSIST}   三个
+② proof/Apo/Status.lean（上一轮）      isTerminal  = {ABORTED, AUDIT_PERSIST}              两个
+③ 全仓 grep 'advance_push(' 的实参     没有任何一处是 AUDIT_PERSIST                      ——</code></pre>
+
+  <p>三条合起来说明两件事：<strong>上一轮的模型抄错了</strong>（②少一个），而且<strong>状态表里 <code>COMPLETED → AUDIT_PERSIST</code> 这条边从来没被走过</strong>（③）。</p>
+
+  <p>第三份证据是这一轮才去看的。上一轮的 <code>every_status_reachable</code> 说 AUDIT_PERSIST 可达——那只是<strong>表上可达</strong>。<code>Reachable</code> 是「存在一条路径」，不是「引擎会走」。上一轮自己写下的边界③，一轮之后被自己的模型撞上了。</p>
+
+  <div class="callout">
+    <p><strong>D106（本轮最该记住的一条）：两个真值源对 COMPLETED 给了不同答案。</strong></p>
+    <p><code>is_terminal</code> 管的是「还能不能变」，它说 COMPLETED 不能再变；<code>legal_transitions</code> 管的是「允许往哪走」，它说 COMPLETED 还能走一步。<strong>两者不是同一个谓词，却被同一个名字叫「终态」。</strong></p>
+  </div>
+
+  <h3>为什么不直接改一边</h3>
+
+  <p>把 COMPLETED 移出 <code>is_terminal</code>（改成两态）看起来最干净，但 <code>persist.mbt:273</code> 用 <code>!is_terminal(node)</code> 决定「恢复时要不要把这条任务标成中断并置 ABORTED」——<strong>已完成的任务会在刷新后变成「中止」</strong>。那不是修，是制造更大的错。</p>
+
+  <p>反过来删掉 <code>COMPLETED → AUDIT_PERSIST</code> 要改 FR-013 的十三态与「审计存证」语义，属规范变更。所以这一轮<strong>不动行为</strong>。</p>
+
+  <h3>做三件事，都不是改行为</h3>
+
+  <table>
+    <tr><th>做</th><th>内容</th></tr>
+    <tr><td>① 模型对齐实现</td><td><code>isTerminal</code> 三态，逐字对齐实现；另引入 <code>isSink</code> 表示「表意义上的终点（无出边）」，把两个概念分开（D108）</td></tr>
+    <tr><td>② 矛盾写成定理</td><td><code>completed_is_terminal_but_has_exit : isTerminal COMPLETED = true ∧ next COMPLETED = [AUDIT_PERSIST]</code></td></tr>
+    <tr><td>③ G18 加两组检查</td><td>终态集合对表 + <strong>死状态扫描</strong>（表里有、<code>advance_push</code> 里没人写）</td></tr>
+  </table>
+
+  <p>②那条定理现在能证，因为两件事都成立。它的用处<strong>不是</strong>「说明系统正确」，而是<strong>一枚会自己爆掉的提醒</strong>：谁哪天修好了一半，它就编译失败，逼他回来改结论。负向 N4 就是模拟「修好一半」，红在 <code>StatusTheorems.lean:38</code>，正是这条定理。</p>
+
+  <h3>G18 现在的读数</h3>
+
+  <pre><code>$ bash scripts/check_proof.sh
+  ✓ 13 态出边逐条一致（含指向，不只是条数）
+  ✓ 终态集合一致：ABORTED AUDIT_PERSIST COMPLETED
+  ✓ 死状态扫描：AUDIT_PERSIST 从未被写入（已登记，见 D106）
+  ✓ 模型侧定理 33 条
+  ✓ lake build 通过（lake，proof/ 一次编完）
+✓ 模型与代码对表一致（13 态 / 33 条定理）</code></pre>
+
+  <p>自检从 5 条加到 <strong>8 条</strong>：一致 / 代码侧多边 / 模型侧多边 / 模型侧少一态 / 同数异向 / <strong>模型侧终态漂</strong> / <strong>代码侧终态漂</strong> / <strong>新死状态</strong>。</p>
+
+  <h3>D107：定理全绿、结论全错</h3>
+
+  <p>上一轮 <code>isTerminal</code> 抄成两态，与实现的三态不符。如果没人去对，A3（模型≡实现）就是一句空话，而 <code>terminal_iff</code> 会一直「证明」一个实现里不成立的结论——<strong>定理全绿、结论全错，这是形式化最丢人的失败方式</strong>。</p>
+
+  <p>这也说明上一轮那句「A3 靠人」不是免责声明，而是<strong>待办</strong>：能机器化的角落必须机器化。现在自检第 6/7 条分别守模型侧与代码侧的终态漂移。</p>
+
+  <h3>负向 4/4（新增 N4）</h3>
+
+  <pre><code>N1 next COMPLETED 加 ABORTED        → StatusTheorems.lean:58 / :60（区间 54-63）
+N2 公理 digest_injective 改名       → Audit.lean:60  Unknown identifier
+N3 ChainOk 的 hash 项换恒真         → Audit.lean:44  Type mismatch
+N4 COMPLETED 移出终态（修好一半）    → StatusTheorems.lean:38（completed_is_terminal_but_has_exit）
+恢复后 rc=0，PRECISE_ALL=True</code></pre>
+
+  <h3>门禁自己红了：D109</h3>
+
+  <p>第一遍全量 <strong>rc=1</strong>，红在 G14 只读探针：<code>TypeError: Cannot read properties of null (reading 'innerText')</code>。而这一轮<strong>没改任何 UI 代码</strong>——「红的理由跟本轮改动无关」，这本身就是第一个信号。同一份产物单独重跑 deep，rc=0。</p>
+
+  <p>这是竞态：CDP 的 <code>/json/list</code> 已经列出页面（CEF 建帧了），但那一帧的 DOM 还没提交，<code>document.body</code> 是 null。</p>
+
+  <div class="callout">
+    <p><strong>D109：会偶发红的门禁，比没有门禁更坏。</strong></p>
+    <p>它训练人「红了就重跑」，而下一次真红也会被当成偶发吞掉——门禁的可信度就是这么一点点没的。</p>
+  </div>
+
+  <p>修法：首屏之前先等 DOM 交出 body（15 秒上限、200 毫秒一次，直到 <code>readyState</code> 离开 <code>loading</code>）；<strong>等不到仍然判红</strong>，真白屏不能被这道闸放过。负向取证：把闸的超时改成 0，G14 立刻红在闸自己的抛错行，恢复后哈希一致、再跑 deep 绿。</p>
+
+  <p>顺带查出一个更坏的形状：只读分支原本<strong>没有</strong>「首屏为空就判红」的判据（它只数「身份码」行）。那次竞态如果读到的是<strong>空串</strong>而不是抛错，探针会<strong>绿</strong>——抛错至少会响，空串会安静地过。</p>
+
+  <h3>还有一条：门禁的文案自己在撒谎（D110）</h3>
+
+  <p>G18 的自检条目这一轮从 5 条加到 8 条，可 <code>quality_gate.sh</code> 里那句 pass 文案还写着原来那 5 项名字——门禁在「8 条全绿」的同时<strong>对外宣称 5 项</strong>。</p>
+
+  <p>这正是 G17 与 G18 各自要治的病（读数与文案不符），门禁自己犯了。修法不是改数字，而是<strong>让这句话不再是人工维护的文本</strong>：条目名直接从本轮日志里取。</p>
+
+  <pre><code>✓ 证明对表自检 8 条（一致时不报错/代码侧多一条出边/模型侧多一条出边/模型侧少一个状态/同数异向/模型侧终态集合漂移/代码侧终态集合漂移/新出现的死状态）</code></pre>
+
+  <p>以后再加检查项，这句不用改。边界同样要说清：动态文案只保证「说了几条、叫什么」与实测一致，<strong>不保证</strong>「每一条真在验它名字所说的东西」——名字仍是人写的。</p>
+
+  <h3>全量门禁 rc=0</h3>
+
+  <table>
+    <tr><th>门禁</th><th>读数</th></tr>
+    <tr><td>用例</td><td>native / wasm / wasm-gc <strong>264</strong>、js <strong>292</strong>，失败 0（本轮不动 MoonBit 代码）</td></tr>
+    <tr><td>覆盖率</td><td><strong>93.3%</strong>（≥90%）</td></tr>
+    <tr><td>G10 GUI</td><td><strong>16 / 16</strong>（Ollama 在线）</td></tr>
+    <tr><td>G12 多字节</td><td>0 处</td></tr>
+    <tr><td>G14 deep</td><td>两个探针 <code>sync=0</code></td></tr>
+    <tr><td>G16 / G17</td><td>2 处同步调用全部记账 / 文档读数一致</td></tr>
+    <tr><td><strong>G18</strong></td><td><strong>13 态一致 / 终态集合一致 / 死状态 1 个已登记 / 定理 33 条 / lake build 通过</strong>；自检 <strong>8 / 8</strong></td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 死状态扫描只认 <code>advance_push(</code> 的实参（覆盖引擎里全部 40 处推进）。若有人绕过它直接 <code>transition</code> 改状态，扫描会漏。</p>
+    <p>② 「AUDIT_PERSIST 从未被写入」是<strong>当前代码</strong>的事实，不是设计意图。它到底是「未接线的功能」还是「该删的状态」，要规范层面回答——本轮只登记（D106 挂着），没有替规范做决定。</p>
+    <p>③ 模型与实现的一致性仍是 A3（人）。这一轮只是把其中一个可机器化的角落（终态集合、出边集合、死状态）搬进了门禁，不代表语义已被对齐。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
