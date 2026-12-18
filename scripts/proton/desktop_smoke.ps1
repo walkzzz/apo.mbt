@@ -80,7 +80,11 @@ function New-CdpSocket {
   $ws = [System.Net.WebSockets.ClientWebSocket]::new()
   $cts = [System.Threading.CancellationTokenSource]::new()
   $cts.CancelAfter([TimeSpan]::FromSeconds($TimeoutSec))
-  $ws.ConnectAsync([Uri]$WsUrl, $cts.Token).GetAwaiter().GetResult()
+  # `[void]` 不能省（D113）：ConnectAsync(...).GetAwaiter().GetResult() 返回
+  # VoidTaskResult，不吞掉它就会跟着 `return @{...}` 一起进管道——调用方拿到的
+  # `$conn` 于是变成「VoidTaskResult + 哈希表」两项。`$conn.Socket` 还能取出值
+  # （PowerShell 会做成员枚举），所以它一直没红；但那是运气，不是接口。
+  [void]$ws.ConnectAsync([Uri]$WsUrl, $cts.Token).GetAwaiter().GetResult()
   return @{ Socket = $ws; Token = $cts.Token }
 }
 

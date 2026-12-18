@@ -33,12 +33,21 @@ BOOT_WAIT_SEC="${DESKTOP_SMOKE_BOOT:-40}"
 STATUS=0
 SELFTEST=0
 DEEP="${DESKTOP_DEEP:-0}"
+INJECT="${DESKTOP_INJECT:-0}"
 for arg in "$@"; do
   case "$arg" in
     --selftest) SELFTEST=1 ;;
     --deep) DEEP=1 ;;
+    --inject) INJECT=1 ;;
   esac
 done
+
+# 注入会把页面打坏、再靠重启恢复；深验会往持久层真的落一条任务。两件事都要独占这一轮，
+# 混在一起跑等于让「恢复是否成功」和「编排是否跑通」互相背书。
+if [ "$INJECT" = "1" ] && [ "$DEEP" = "1" ]; then
+  echo "  ✗ --inject 与 --deep 互斥（注入会破坏页面，重启后的壳只用来确认恢复）" >&2
+  exit 1
+fi
 
 ok()   { echo "  ✓ $*"; }
 bad()  { echo "  ✗ $*" >&2; STATUS=1; }
@@ -176,6 +185,13 @@ port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null && { exec 3>&-; retu
 
 STARTED_PID=""
 if port_open "$PORT"; then
+  # 注入会改这一个页面的 DOM。端口上若是别人的实例，注入就是在破坏别人的环境，
+  # 而那个被破坏的页面还可能被后续门禁当成「跑过了」。所以这里拒绝，不去猜。
+  if [ "$INJECT" = "1" ]; then
+    bad "--inject 需要独占端口 ${PORT}：那里已有实例，注入会破坏它的页面状态"
+    echo "EVIDENCE: cond=port-busy"
+    exit 1
+  fi
   skip "端口 $PORT 已有实例，复用它（不启动、不收场）"
 else
   echo "  启动：$EXE --remote-debugging-port=$PORT"
@@ -237,6 +253,63 @@ fi
 first=$(grep -m1 '\[2/4\] 首屏' "$OUT" | sed 's/^ *//')
 ok "窗口能开、首屏能读：$first"
 ok "持久层可恢复（SC-007 的桌面路径）"
+
+# ---- 注入取证（T080）：判据在真壳上会不会红 ----
+# 自检喂的是**构造字符串**，它证明「判据对该字符串有效」；真壳里同一段文本由渲染器
+# 产出、落在具体 DOM 上，中间隔着一条渲染路径。两者不是一回事，所以「半渲染」
+# 必须在真壳上验一次（D112）。
+#
+# 做法：删掉右侧一个 `section.apo-panel`，再跑同一个只读探针。要求三件事同时成立——
+# 探针红、**原因指向那个分区**、重启壳之后能恢复正常。少任何一条，这次取证就不成立：
+# 只看 rc 的话，「删坏了整个页面」和「精确认出缺哪一块」会被读成同一件事。
+if [ "$INJECT" = "1" ]; then
+  echo ""
+  echo "▶ 注入取证：删掉一个分区，看首屏判据会不会红"
+  PANEL_SCRIPT="scripts/proton/desktop_panel_probe.ps1"
+  if [ ! -f "$PANEL_SCRIPT" ]; then
+    bad "缺 ${PANEL_SCRIPT}（注入工具不在位）"
+  elif "$PWSH" -NoProfile -File "$PANEL_SCRIPT" -Port "$PORT" > _build/desktop_inject.log 2>&1; then
+    ok "$(grep -m1 'PANEL_REMOVED' _build/desktop_inject.log | sed 's/^PANEL_REMOVED: //')"
+    if "$PWSH" -NoProfile -File "$SMOKE" -Probe -Port "$PORT" > _build/desktop_inject_probe.log 2>&1; then
+      bad "删掉分区后探针仍然 rc=0——首屏判据在真壳上没有拦住半渲染"
+      sed -n '1,10p' _build/desktop_inject_probe.log | sed 's/^/      /' >&2
+    else
+      if grep -q '缺分区' _build/desktop_inject_probe.log; then
+        ok "删掉分区后探针判红，且原因指向具体分区"
+        grep -m1 '缺分区' _build/desktop_inject_probe.log | sed 's/^ *//;s/^/      /'
+      else
+        bad "探针红了，但原因不是缺分区——红在别处，不能算这条判据的证据"
+        sed -n '1,10p' _build/desktop_inject_probe.log | sed 's/^/      /' >&2
+      fi
+    fi
+  else
+    bad "注入失败（详见 _build/desktop_inject.log）"
+    sed -n '1,10p' _build/desktop_inject.log | sed 's/^/      /' >&2
+  fi
+
+  # 收场：注入破坏了页面，必须重启；重启后要能正常读回首屏，否则后面的一切都不可信。
+  if [ -n "$STARTED_PID" ]; then
+    echo "  重启壳（注入已改变页面状态）"
+    taskkill //PID "$STARTED_PID" //T //F >/dev/null 2>&1 || kill -9 "$STARTED_PID" 2>/dev/null || true
+    wait "$STARTED_PID" 2>/dev/null || true
+    sleep 2
+    "./$EXE" --remote-debugging-port="$PORT" --disable-features=LocalNetworkAccessChecks >/dev/null 2>&1 &
+    STARTED_PID=$!
+    rr=0
+    k=0
+    while [ "$k" -lt $((BOOT_WAIT_SEC * 2)) ]; do
+      if port_open "$PORT"; then rr=1; break; fi
+      sleep 0.5
+      k=$((k + 1))
+    done
+    if [ "$rr" = "1" ] && "$PWSH" -NoProfile -File "$SMOKE" -Probe -Port "$PORT" > _build/desktop_inject_restore.log 2>&1; then
+      ok "重启后首屏恢复（判据通过）"
+    else
+      bad "重启后首屏没恢复（壳没起来或被注入的那一份状态没换掉；见 _build/desktop_inject_restore.log）"
+      sed -n '1,10p' _build/desktop_inject_restore.log | sed 's/^/      /' >&2
+    fi
+  fi
+fi
 
 # ---- 深验（T060）：让「提交任务能跑出编排」也进证据 ----
 # 此前这条只存在于脚本里、靠人手动跑：G14 只做只读探针，`-Task` 那条路从没被驱动过。
@@ -379,7 +452,11 @@ if [ "$DEEP" = "1" ]; then
   fi
 fi
 
-if [ "$STATUS" = "0" ] && [ "$DEEP" = "1" ]; then
+if [ "$STATUS" = "0" ] && [ "$INJECT" = "1" ]; then
+  echo "EVIDENCE: cond=verified+inject"
+  echo "  ✓ 桌面壳真实启动成立，且首屏判据在真壳上确实会红（删掉分区 → 红在缺分区，未红在别处）"
+  echo "  ✓ 注入后重启壳能恢复正常首屏（这次取证没有把环境留在坏状态）"
+elif [ "$STATUS" = "0" ] && [ "$DEEP" = "1" ]; then
   echo "EVIDENCE: cond=verified+deep"
   echo "  ✓ 桌面壳真实启动成立，且提交一次任务能跑出编排"
   echo "  ✓ 超时路径也验过：超时之后不再进同步通道（T065/T066：主线程往返 + 引擎同步调用计数双读数）"

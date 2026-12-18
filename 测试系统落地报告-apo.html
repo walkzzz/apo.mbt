@@ -2716,6 +2716,89 @@ SELFTEST: firstscreen 6/6</code></pre>
     <p>③ 六条自检里五条负向都是<strong>构造的样本</strong>，不是历史事故的实录。它们的价值是「判据会红」，不是「这些形状真的发生过」。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">66</span>第六十四轮：判据在自检里会红，不等于它在真壳上会红</h2>
+
+  <p>上一轮结尾写了一条边界：<strong>半渲染只有纯文本自检覆盖</strong>。摆在那里就等于没验——自检喂的是构造字符串，真壳里同一段文本由渲染器产出、落在具体 DOM 上，中间隔着一条渲染路径。</p>
+
+  <h3>先看清结构，再动手</h3>
+
+  <p>用 CDP 把首屏 DOM 骨架打出来：</p>
+
+  <pre><code>&lt;div#app&gt; APO 编排台
+  &lt;div.apo-app&gt;
+    &lt;header.apo-head&gt;  APO 编排台 / 任务 0 / 消息 3
+    &lt;div.apo-body&gt;
+      &lt;div.apo-main&gt;   消息流 + 输入框
+      &lt;aside.apo-side&gt;
+        &lt;section.apo-panel&gt; Agent 列表（在线状态）
+        &lt;section.apo-panel&gt; 任务树 / 状态
+        &lt;section.apo-panel&gt; 协同组
+        &lt;section.apo-panel&gt; 审计日志</code></pre>
+
+  <p>四个分区是并列的 <code>section.apo-panel</code>，各带一个 <code>h3</code> 标题。所以「删掉一块」是<strong>局部的、可控的</strong>操作——这才是半渲染负向做得成的前提。没有这个前提，注入一次只是把「全空」再验一遍。</p>
+
+  <h3>注入取证</h3>
+
+  <pre><code>$ bash scripts/check_desktop_runtime.sh --inject
+▶ 注入取证：删掉一个分区，看首屏判据会不会红
+  ✓ 「审计日志」已从页面移除（剩余 3 个分区；壳需重启才能恢复）
+  ✓ 删掉分区后探针判红，且原因指向具体分区
+      [3/4] 首屏判据不成立：缺分区（匹配 /审计日志/）
+  重启壳（注入已改变页面状态）
+  ✓ 重启后首屏恢复（判据通过）
+EVIDENCE: cond=verified+inject</code></pre>
+
+  <div class="callout">
+    <p><strong>D112：判据在自检里会红，不等于它在真壳上会红。</strong></p>
+    <p>所以这条证据要三个条件同时成立：<strong>探针红</strong>、<strong>原因指向那个分区</strong>、<strong>重启后能恢复</strong>。只看 rc 的话，「把整个页面删坏」和「精确认出缺哪一块」会被读成同一件事——那是本项目反复踩的「范围外的绿」的镜像：<strong>范围外的红</strong>，红得对，但不是因为你在验的那件事。</p>
+  </div>
+
+  <h3>这一轮最值钱的一条，是我自己的 bug</h3>
+
+  <p>注入脚本写了三版才对，前两版各错一种。第一版把表达式直接写进 here-string，<code>eval</code> 报 <code>SyntaxError: Unexpected token ';'</code>——原因我没追到底，但它至少<strong>大声</strong>失败了。</p>
+
+  <p>第二版改成「拼接」：</p>
+
+  <pre><code>var want = " + (ConvertTo-Json $Title) + ";</code></pre>
+
+  <p>在双引号 here-string 里这<strong>只是字面文本</strong>：<code>$Title</code> 会被展开，<code>(ConvertTo-Json …)</code> 不会执行。于是 <code>want</code> 成了永远不相等的怪字符串，而 <code>Runtime.evaluate</code> <strong>照样成功</strong>（它仍是合法 JS），脚本报：</p>
+
+  <pre><code>PANEL_NOT_FOUND: 标题「审计日志」不在页面上（现有分区：Agent 列表（在线状态）|任务树 / 状态|协同组|审计日志）</code></pre>
+
+  <p>「不在页面上」和「现有分区里有它」同时出现在一行里——那是工具在撒谎。<strong>取证工具的错误会被读成被测系统的错误</strong>，这比它本来要找的缺陷更危险：第一版红得吵，第二版红得安静，而<strong>安静的错最像结论</strong>。改成先把 <code>$wantJson</code> 算好再插，并把这段教训写进脚本注释。</p>
+
+  <h3>负向三条：证明 --inject 自己不是恒绿</h3>
+
+  <table>
+    <tr><th>编号</th><th>情形</th><th>期望</th><th>实测</th></tr>
+    <tr><td>N1</td><td><code>--inject --deep</code> 同时给</td><td>rc=1，互斥</td><td><code>✗ --inject 与 --deep 互斥</code> rc=1</td></tr>
+    <tr><td>N2</td><td>9223 上已有别的实例</td><td>rc=1，拒绝注入</td><td><code>✗ 需要独占端口 9223：那里已有实例，注入会破坏它的页面状态</code> + <code>EVIDENCE: cond=port-busy</code></td></tr>
+    <tr><td>N3</td><td>注入后不重启就继续</td><td>不允许发生</td><td>代码里没有这条路径：注入段结束前必重启并复核首屏</td></tr>
+  </table>
+
+  <p>N2 值得单说：端口上若是别人的壳，注入就是在<strong>破坏别人的环境</strong>，而那个被打坏的页面还可能被后面的门禁当成「跑过了」。所以这一条不是「跳过」，是<strong>拒绝</strong>。</p>
+
+  <h3>顺手修的一条：一个函数把两样东西交给了调用方（D113）</h3>
+
+  <p>写注入脚本时撞见 <code>New-CdpSocket</code> 的旧写法：<code>ConnectAsync(...).GetResult()</code> 返回的 <code>VoidTaskResult</code> 没被吞掉，跟着 <code>return @{...}</code> 一起进管道，调用方拿到的 <code>$conn</code> 其实是两项。<code>$conn.Socket</code> 照样取得到值（PowerShell 会做成员枚举），所以它一直没红——<strong>那是运气，不是接口</strong>。已加 <code>[void]</code> 并注明理由。</p>
+
+  <h3>门禁</h3>
+
+  <table>
+    <tr><th>项</th><th>读数</th></tr>
+    <tr><td>G14 深验</td><td><code>EVIDENCE: cond=verified+deep</code>，三个探针 <code>sync=0</code></td></tr>
+    <tr><td>G14 注入</td><td><code>EVIDENCE: cond=verified+inject</code>（按需跑，不进每轮门禁）</td></tr>
+    <tr><td>用例 / 覆盖率</td><td>264/264（js 292）、93.3%（本轮不改 MoonBit 代码，读数不变）</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 注入只验「删掉一个分区」。两个分区同时缺、或只删内容不删标题，这些形状没验。</p>
+    <p>② <code>.apo-panel</code> + <code>h3</code> 是<strong>判据、自检、注入三者共用的假设</strong>。UI 换标签或改标题措辞时，<code>--inject</code> 会报「找不到分区」——那是「工具与界面不一致」，不是产品缺陷，读日志的人要能分开。</p>
+    <p>③ <code>--inject</code> <strong>没有</strong>接进 <code>quality_gate.sh</code>：它要多起一次壳、依赖分区标题，收益是「这条判据在真壳上有效」——这类证据按需取，不必每轮取。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

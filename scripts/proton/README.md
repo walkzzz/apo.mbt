@@ -23,9 +23,19 @@ Start-Process desktop-dist\apo\apo.exe                      # 直接启动：规
 ```powershell
 pwsh -File scripts/proton/desktop_smoke.ps1 -Port 9222 -Probe           # 只读：首屏/持久层/Agent 列表
 pwsh -File scripts/proton/desktop_smoke.ps1 -Port 9222 -Task "…"        # 提交一条任务并轮询到落账
+pwsh -File scripts/proton/desktop_smoke.ps1 -Selftest                    # 首屏判据自检（不需要壳）
+pwsh -File scripts/proton/desktop_panel_probe.ps1 -Port 9222 -ShowPanels # 列出右侧四个分区
 ```
 
-`desktop_smoke.ps1` 退出码：`0` 完成一次编排 / `3` 能力缺口拒绝 / `4` 超时。
+`desktop_smoke.ps1` 退出码：`0` 完成一次编排 / `1` 首屏判据不成立（白屏或半渲染）/ `3` 能力缺口拒绝 / `4` 超时。
+
+**首屏判据（T079/D111）**：只读探针不再「读到页面就数 Agent」。它先判骨架——非空、顶栏「APO 编排台 / 任务 N / 消息 N」、四个分区标题齐全——过了才允许做任何读数。理由是「0 个 Agent」本身是合法读数，白屏与空配置的结论会一模一样。
+
+**注入取证（T080/D112）**：`scripts/check_desktop_runtime.sh --inject` 会删掉右侧一个分区（默认「审计日志」），要求探针**红且原因指向那个分区**，然后重启壳确认恢复。这条会破坏页面状态，所以要求 9223 端口独占、且与 `--deep` 互斥；它不进每轮门禁，按需跑。
+
+```bash
+bash scripts/check_desktop_runtime.sh --inject
+```
 
 ## 工程结构（本仓库现状）
 
@@ -36,7 +46,8 @@ pwsh -File scripts/proton/desktop_smoke.ps1 -Port 9222 -Task "…"        # 提�
 | `proton.project.json` | identifier `walkzzz.apo`、backend.package `desktop/app`、frontend.dist `dist`、output `desktop-dist` |
 | `scripts/proton/package.sh` | 三档：暂存 / `--build` / `--release`；先 `build_web.sh` + `check_pages_bundle.sh` + `doctor` |
 | `scripts/proton/run_desktop.ps1` | 启动器，默认带 LNA 开关（见下） |
-| `scripts/proton/desktop_smoke.ps1` | CDP 驱动的桌面端冒烟验收 |
+| `scripts/proton/desktop_smoke.ps1` | CDP 驱动的桌面端冒烟验收（含首屏判据与 `-Selftest`） |
+| `scripts/proton/desktop_panel_probe.ps1` | 分区注入取证：删掉一个 `section.apo-panel`，用来验首屏判据在真壳上会红 |
 
 `dist/`、`desktop-dist/` 均已在 `.gitignore` 中：都是可重生成的产物。
 
