@@ -2973,6 +2973,8 @@ RESTORED=True</code></pre>
     <p>② <code>[一-龥]</code> 依赖 UTF-8 locale。失效的表现是<strong>命中变少</strong>，所以命中数（26）被打印出来：数字掉了，人就该问为什么。</p>
     <p>③ 扫描范围是 <code>core/ shell/ desktop/</code> 下所有 <code>*.mbt</code>，<strong>包括测试文件</strong>。这是有意的：在测试里复制一张文案表，同样会让「改文案」多出一处待改点。<code>zz_debug_test.mbt</code> 之所以合法，是因为它写英文，不是因为它叫 test。</p>
   </div>
+
+  <p>远端（74376a4）三绿：<code>stable_check #87</code> success 2m2s、<code>pages-deploy #87</code> success 38s、<code>ui_gate #80</code> success 1m45s，退出码 0。</p>
 </section>
 </main>
 <footer>

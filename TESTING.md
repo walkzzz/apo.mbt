@@ -1404,6 +1404,8 @@ SELFTEST: wording 6/6
 
 **门禁（三遍）**：第一遍 rc=1 红在 G14 `EVIDENCE: cond=stale-artifact`——`view.mbt` 被负向实验追加过又 `git checkout` 恢复，内容回 HEAD 但 mtime 变新，mtime 判据因此判「产物落后于源码」。**D117**：方向是对的（宁可要求重打包，也不让旧产物冒充当前代码），代价是负向实验后必须重打包一次；本轮已重打包并复跑。第二遍 rc=0 但**pass 文案仍写 4 项**（自检已 6 条）——D110 重犯，修法与 G18 一致：条目名从日志 `grep '^  ✓' | sed | paste -sd'/'` 动态取。第三遍 rc=0，文案正确列出 6 个条目名，覆盖率 93.3%。
 
+**远端（74376a4）三绿**：`stable_check #87` success 2m2s、`pages-deploy #87` success 38s、`ui_gate #80` success 1m45s，退出码 0。
+
 **边界**：① 只抓 `构造子 => "…"` 字面量，`if/else` 或用变量拼的文案抓不到；② `[一-龥]` 依赖 UTF-8 locale，失效表现是命中变少，所以命中数（26）被打印出来；③ 扫 `core/ shell/ desktop/` 全部 `*.mbt` 含测试文件（在测试里复制一张表同样危险；`zz_debug_test.mbt` 合法是因为写英文，不是因为叫 test）。
 
 ## 7. 规范漂移迁移说明
