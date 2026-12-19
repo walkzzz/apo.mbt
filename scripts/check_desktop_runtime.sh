@@ -16,13 +16,15 @@
 #    并打印 `EVIDENCE: cond=expected-absent`，**不当通过**。CI 上这个文件永远不存在。
 # 2. 它证明「窗口能开 + 首屏能读 + 持久层能恢复」，**不证明**「提交任务能跑出编排」——
 #    后者要 Ollama 且要几分钟，属人工验收（`desktop_smoke.ps1 -Task ...`）。
-# 3. 它验的是**已存在的产物**，不重新打包。产物与源码是否同步由 `proton/package.sh` 负责，
-#    这里不假装能发现「改了源码忘了重打包」。
+# 3. 它验的是**已存在的产物**，不重新打包。产物与源码是否同步由本脚本自己判：
+#    T060 起用 mtime（代理指标），T083 起改用**内容指纹**——产物目录里由 package.sh
+#    写入 `build-fingerprint.txt`，两边算同一个 sha256（算法只有一份，在
+#    `scripts/proton/source_fingerprint.sh`）。没有指纹的老产物才退回 mtime。
 #
 # 用法：
 #   bash scripts/check_desktop_runtime.sh              # 常态：只读探针
 #   bash scripts/check_desktop_runtime.sh --deep       # 深验：再提交一次真实任务（T060）
-#   bash scripts/check_desktop_runtime.sh --selftest   # 负向：缺产物 + CDP 连不上 + 陈旧产物，三条都必须红
+#   bash scripts/check_desktop_runtime.sh --selftest   # 负向：缺产物 + CDP 连不上 + 陈旧产物（mtime 与指纹两个方向），都必须红
 set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
@@ -53,11 +55,30 @@ ok()   { echo "  ✓ $*"; }
 bad()  { echo "  ✗ $*" >&2; STATUS=1; }
 skip() { echo "  - $*"; }
 
-# 产物是否落后于源码（T060）：打包产物是**快照**，源码改了没重打包，
-# 这条门禁验的就还是两天前那个 exe——「通过」于是变成一句关于历史的话。
-# 打印第一个更新的文件，读者自己就能判断时间是差在哪个目录。
+# 产物是否落后于源码（T060；T083 换判据）：先比**内容指纹**，没有指纹的老产物才退回 mtime。
+#
+# 为什么要换（D117）：mtime 是「不知道内容」的代理指标。T082 的负向实验（改一行 → 验 →
+# git checkout 改回来）内容回到 HEAD、产物也确实同一份源码，但 mtime 变新，于是判陈旧。
+# 代理指标错的是方向：它无法区分「改了内容」与「只碰了文件」。
+#
+# 指纹由 proton/package.sh 在打包末尾写入产物目录（用的是同一个 source_fingerprint.sh，
+# 算法只有一份）。老产物没有这个文件，退回 mtime——**回退路径要说出来**，
+# 否则「没有指纹」与「指纹一致」在日志里长得一样。
 stale_newer() {
   find dist shell desktop/app core \( -name '*.mbt' -o -name '*.js' \) -newer "$1" 2>/dev/null | head -1
+}
+
+# shellcheck source=/dev/null
+. scripts/proton/source_fingerprint.sh
+
+FP_FILE="desktop-dist/apo/build-fingerprint.txt"
+fingerprint_verdict() {  # <指纹文件> <源码根> → 0 一致 / 1 不一致 / 2 无指纹或读不出
+  local fp="$1" root="$2" want got
+  want=$(apo_fingerprint_of "$fp") || return 2
+  got=$(apo_source_fingerprint "$root")
+  [ -n "$got" ] || return 2
+  [ "$want" = "$got" ] && return 0
+  return 1
 }
 
 # 找 pwsh：本机门禁全走 PowerShell 7
@@ -118,6 +139,28 @@ if [ "$SELFTEST" = "1" ]; then
     skip "自测③：没有 touch，跳过陈旧判定"
   fi
 
+  # 负向五/六（T083，D117）：指纹判陈旧必须两个方向都带电。
+  # ⑤ 只碰 mtime、内容不变 → **不**判陈旧（这正是 D117 的场景：改一行再改回来）
+  # ⑥ 内容一变 → 立刻判陈旧（且不需要重新打包就能发现）
+  fdir="_build/fp_probe"
+  rm -rf "$fdir"
+  mkdir -p "$fdir/src/core" "$fdir/src/dist" "$fdir/src/shell" "$fdir/src/desktop/app"
+  printf 'fn a() { }\n' > "$fdir/src/core/a.mbt"
+  apo_fingerprint_write "$fdir/src" "$fdir/fp.txt"
+  touch "$fdir/src/core/a.mbt" 2>/dev/null || true
+  if fingerprint_verdict "$fdir/fp.txt" "$fdir/src"; then
+    ok "负向⑤：只碰了 mtime、内容未变 → 不判陈旧（D117 的修法）"
+  else
+    bad "自测⑤：内容没变却判陈旧——门禁会永久红，D117 没修掉"
+  fi
+  printf 'fn a() { 1 }\n' > "$fdir/src/core/a.mbt"
+  if fingerprint_verdict "$fdir/fp.txt" "$fdir/src"; then
+    bad "自测⑥：内容变了却判一致——指纹形同虚设"
+  else
+    ok "负向⑥：内容一变就判陈旧"
+  fi
+  rm -rf "$fdir"
+
   # 负向四（T061）：起源检查必须把「连不上」和「不放行」分开。
   # 混成一句「LLM 不可用」是同族错误的第六次；这里用端口 1 逼出 unreachable（exit 4），
   # 与 blocked（exit 3）区分——两种状态的修法完全不同，判据也不能是同一个。
@@ -138,7 +181,7 @@ if [ "$SELFTEST" = "1" ]; then
   else
     skip "自测④：没有 pwsh 或缺少 ${ORIGIN_SCRIPT}"
   fi
-  echo "自测结束：四条负向都如实报错"
+  echo "自测结束：六条负向都如实报错"
   exit "$STATUS"
 fi
 # ---- 常态 ----
@@ -165,8 +208,26 @@ fi
 # 产物落后于源码 → 这一条验的是旧产物（T060）。
 # 实测撞上过：exe 是 12/14 打的，dist/main.js 是 12/16 的，而门禁照样报 verified。
 # 那种「通过」讨论的是历史，不是当前代码，所以这里判红而不是告警。
-if newer=$(stale_newer "$EXE") && [ -n "${newer}" ]; then
-  bad "产物落后于源码：${newer} 比 ${EXE} 新——这一条验的是旧产物，等于没验当前代码"
+STALE_WHY=""
+fingerprint_verdict "$FP_FILE" .
+fp_rc=$?
+if [ "$fp_rc" = "0" ]; then
+  ok "产物指纹与当前源码一致（$(apo_fingerprint_of "$FP_FILE" | cut -c1-12)…，$(apo_source_file_count .) 个源文件；mtime 不参与判定）"
+else
+  case "$fp_rc" in
+    1) STALE_WHY="产物指纹与当前源码不一致（产物 $(apo_fingerprint_of "$FP_FILE" | cut -c1-12)… / 源码 $(apo_source_fingerprint . | cut -c1-12)…）" ;;
+    *) # 没有指纹（或读不出）：老产物，退回 mtime。回退这件事必须说出来。
+       if newer=$(stale_newer "$EXE") && [ -n "${newer}" ]; then
+         STALE_WHY="产物没有指纹（老产物）且 ${newer} 比 ${EXE} 新"
+       else
+         skip "产物没有指纹（${FP_FILE} 不在位），退回 mtime 判断：没有源码比产物新"
+       fi
+       ;;
+  esac
+fi
+
+if [ -n "$STALE_WHY" ]; then
+  bad "产物落后于源码：${STALE_WHY}——这一条验的是旧产物，等于没验当前代码"
   echo "  hints: bash scripts/proton/package.sh --release"
   echo "EVIDENCE: cond=stale-artifact"
   exit 1

@@ -171,7 +171,7 @@ bash scripts/quality_gate.sh
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
 | G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过数超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
-| G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物比源码旧、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0）；T069 起 deep 还会提交一条「评审方案」让**研讨轮次**也进证据（`-CollabProbe`：进过研讨 + 往返 + 计数三重读数） |
+| G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物**内容指纹**与当前源码不一致（T083 起用 `build-fingerprint.txt`，不再用 mtime；老产物无指纹才退回 mtime）、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0）；T069 起 deep 还会提交一条「评审方案」让**研讨轮次**也进证据（`-CollabProbe`：进过研讨 + 往返 + 计数三重读数） |
 | G15 | `scripts/ci_status.sh --selftest`（纯本地，不联网） | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
 | G16 | `scripts/check_sync_llm_paths.sh`（纯本地静态扫描） | 引擎里新增了一处同步 LLM 调用却没记进 `sync_llm_calls`（读数漏出口），或扫描本身失效（扫不到调用点） |
 | G17 | `scripts/check_doc_constants.sh`（纯本地，读源码 + README） | 改了常量没改文档（或反过来）：命令表条数与 `/help` 文案不符、README 的默认心跳秒数／轮次上限与代码常量不一致 |

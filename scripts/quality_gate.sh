@@ -288,18 +288,25 @@ DEEP_FLAG="--deep"
 [ "${DESKTOP_DEEP:-1}" = "0" ] && DEEP_FLAG=""
 # shellcheck disable=SC2086
 if bash scripts/check_desktop_runtime.sh ${DEEP_FLAG} > _build/gate_desktop_runtime.log 2>&1; then
+  # T083：把「陈旧判据用的是内容指纹而不是 mtime」放进摘要——判据换了却只在明细里可见，
+  # 读摘要的人会以为还在用 mtime（那正是上一轮误判的判据）。
+  FP_SHORT=$(grep -oE '产物指纹与当前源码一致（[0-9a-f]{12}' _build/gate_desktop_runtime.log 2>/dev/null | sed 's/.*（//' || true)
+  FP_NOTE=""
+  if [ -n "${FP_SHORT}" ]; then
+    FP_NOTE="；产物指纹 ${FP_SHORT}…（内容判据，不用 mtime）"
+  fi
   if grep -q 'EVIDENCE: cond=verified+deep' _build/gate_desktop_runtime.log; then
     # 三态而非两态：T061 实测「LLM 参与了」和「LLM 未参与」会在同一轮里同时成立
     # （一条请求失败降级 + 另一条解析成功），所以先认「已参与」，再看「未参与」。
     if grep -q 'LLM 参与本轮解析' _build/gate_desktop_runtime.log; then
-      pass "桌面壳真实启动 + 一次编排（LLM 真参与：$(grep -m1 'LLM 参与本轮解析' _build/gate_desktop_runtime.log | sed 's/^ *✓ *//; s/^LLM 参与本轮解析：//')）"
+      pass "桌面壳真实启动 + 一次编排（LLM 真参与：$(grep -m1 'LLM 参与本轮解析' _build/gate_desktop_runtime.log | sed 's/^ *✓ *//; s/^LLM 参与本轮解析：//')）${FP_NOTE}"
     elif grep -q 'LLM 未参与' _build/gate_desktop_runtime.log; then
-      pass "桌面壳真实启动 + 一次规则模式编排（LLM 未参与，原因见 _build/desktop_deep.log）"
+      pass "桌面壳真实启动 + 一次规则模式编排（LLM 未参与，原因见 _build/desktop_deep.log）${FP_NOTE}"
     else
-      pass "桌面壳真实启动 + 一次编排（LLM 判定缺席，见 _build/desktop_deep.log）"
+      pass "桌面壳真实启动 + 一次编排（LLM 判定缺席，见 _build/desktop_deep.log）${FP_NOTE}"
     fi
   elif grep -q 'EVIDENCE: cond=verified' _build/gate_desktop_runtime.log; then
-    pass "桌面壳真实启动成立（只读探针；深验被 DESKTOP_DEEP=0 关闭）"
+    pass "桌面壳真实启动成立（只读探针；深验被 DESKTOP_DEEP=0 关闭）${FP_NOTE}"
   else
     warn "桌面壳真实启动如实缺席（产物不在或没有 pwsh；见 _build/gate_desktop_runtime.log）"
   fi

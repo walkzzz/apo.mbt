@@ -2976,6 +2976,81 @@ RESTORED=True</code></pre>
 
   <p>远端（74376a4）三绿：<code>stable_check #87</code> success 2m2s、<code>pages-deploy #87</code> success 38s、<code>ui_gate #80</code> success 1m45s，退出码 0。</p>
 </section>
+<section>
+  <h2><span class="n">69</span>第六十七轮：把 mtime 换掉——代理指标错的是方向，调不准</h2>
+
+  <p>上一轮记了一条 D117：G14 判「产物落后于源码」用的是 mtime，于是「改一行 → 验 → <code>git checkout</code> 改回来」这种负向实验会让它判 <code>stale-artifact</code>。当时我把它写成「判据的保守性」，并说「方向是对的」。</p>
+
+  <p><strong>这一轮要改口。</strong>不是翻案，是证据变了：那句话背后的代价，本轮被量出来了。</p>
+
+  <p>代价是——每次负向实验之后，都要重打包（约 2 分钟）再跑全量门禁（约 13 分钟）。而收益「不让旧产物冒充当前代码」，用<strong>内容指纹</strong>可以无损拿到。一个判据如果每次正常实验都要额外付费，人就会开始绕开它（「这次就不跑了」）——绕开一次，它守的东西就没了。</p>
+
+  <h3>它错在方向，不在精度</h3>
+
+  <table>
+    <tr><th>发生了什么</th><th>mtime</th><th>应判</th></tr>
+    <tr><td>改了内容、没重打包</td><td>新</td><td>陈旧</td></tr>
+    <tr><td>只碰了文件（保存 / checkout / touch）</td><td>新</td><td><strong>不陈旧</strong></td></tr>
+    <tr><td>重打包了</td><td>新</td><td>不陈旧</td></tr>
+  </table>
+
+  <p>前两行 mtime 给出同一个读数，而正确答案相反。调阈值、加容差都修不了——它没有「内容」这个维度。</p>
+
+  <h3>修法：让产物自己记「我是用哪份源码打的」</h3>
+
+  <pre><code># scripts/proton/source_fingerprint.sh（一份算法，两个调用方）
+apo_source_fingerprint() {          # dist shell desktop/app core 下 *.mbt / *.js
+  find $APO_FP_PATHS -type f \( -name '*.mbt' -o -name '*.js' \) \
+    | LC_ALL=C sort \
+    | while read -r f; do printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"; done \
+    | sha256sum | cut -d' ' -f1
+}</code></pre>
+
+  <p>路径要进哈希——否则「a.mbt 的内容挪到 b.mbt」会被算成没变。</p>
+
+  <p><code>package.sh --release</code> 末尾写 <code>desktop-dist/apo/build-fingerprint.txt</code>（<code>files=87</code> + <code>sha256=…</code>）；G14 在启动壳<strong>之前</strong>先比：</p>
+
+  <pre><code>- 产物没有指纹（老产物），退回 mtime 判断：没有源码比产物新      ← 回退必须说出来
+✓ 产物指纹与当前源码一致（4398d968184b…，87 个源文件；mtime 不参与判定）
+✗ 产物落后于源码：产物 4398d968184b… / 源码 3743a82dec56…（cond=stale-artifact）</code></pre>
+
+  <p>三条都实测过。第一次跑（产物还是上一轮那版、没有指纹）打印的是第一行——<strong>回退必须说出来</strong>，否则「没有指纹」和「指纹一致」在日志里长得一样，下次读日志的人会把「没验」当「验过了」。</p>
+
+  <h3>负向：这是 D117 修复的直接证明</h3>
+
+  <p>给 <code>shell/ui/view.mbt</code> 追加一行注释、不重打包：</p>
+
+  <pre><code>  ✗ 产物落后于源码：产物指纹与当前源码不一致（产物 4398d968184b… / 源码 3743a82dec56…）
+EVIDENCE: cond=stale-artifact
+NEG_RC=1</code></pre>
+
+  <p>注意它<strong>连壳都没起</strong>——stale 段在启动之前，所以「验了一个不存在的当前代码」这件事不会发生。然后 <code>git checkout</code> 改回来（mtime 仍然是新的）：</p>
+
+  <pre><code>  ✓ 产物指纹与当前源码一致（4398d968184b…，87 个源文件；mtime 不参与判定）
+BACK_RC=0</code></pre>
+
+  <p><strong>同一个场景，上一轮红、这一轮绿，而产物的内容一个字都没变。</strong>这不是「这次运气好」，是判据换了。</p>
+
+  <p>自检从 4 条加到 6 条（<code>--selftest</code> 共 8 条 ok）：</p>
+
+  <pre><code>  ✓ 负向⑤：只碰了 mtime、内容未变 → 不判陈旧（D117 的修法）
+  ✓ 负向⑥：内容一变就判陈旧</code></pre>
+
+  <p>⑤ 先写指纹、再 <code>touch</code> 同一个文件，然后判——直接对准 D117 的发生条件；⑥ 改内容后判不一致，证明指纹不是恒真的。</p>
+
+  <div class="callout">
+    <p><strong>D118：代理指标的问题不是「不够准」，而是「错的方向调不准」。</strong></p>
+    <p>mtime 在 T060 是对的——它抓到过「exe 是 12/14 打的、main.js 是 12/16 的」那种真陈旧。但当「碰文件」变成常见动作（负向实验、编辑器保存、<code>git checkout</code>），它就系统性地产生假红。<strong>判据要跟着工作方式变，不是跟着精度调。</strong></p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界（四条）</strong></p>
+    <p>① 指纹只覆盖 <code>dist shell desktop/app core</code> 的 <code>*.mbt</code> / <code>*.js</code>。换字体、图标、样式表这类资源不在内——它们本来也不在 mtime 判据范围内，不是本轮新增的洞。</p>
+    <p>② 产物目录被整体替换、或手动拷 <code>apo.exe</code> 到别处时没有指纹，走 mtime 回退。<strong>回退路径不减配</strong>：仍是「源码比产物新就红」。</p>
+    <p>③ 指纹在产物目录里（<code>desktop-dist/</code> 在 <code>.gitignore</code> 内），不进仓库、不影响 CI。</p>
+    <p>④ CI 上产物一切缺席（<code>EVIDENCE: cond=expected-absent</code>），这条判据在 CI 不生效——与 T060 以来的边界一致。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

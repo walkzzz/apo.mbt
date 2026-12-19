@@ -37,6 +37,13 @@ pwsh -File scripts/proton/desktop_panel_probe.ps1 -Port 9222 -ShowPanels # 列�
 bash scripts/check_desktop_runtime.sh --inject
 ```
 
+**产物指纹（T083/D117）**：`--release` 打包末尾会把「这一版用的是哪份源码」写进 `desktop-dist/apo/build-fingerprint.txt`（`files=` + `sha256=`）。G14 判「产物落后于源码」时先比这个 sha256——**内容判据**，不再用 mtime。原因：mtime 分不清「改了内容」与「只碰了文件」，一次「改一行→验→改回来」的负向实验会让它误判 `stale-artifact`。老产物没有指纹文件时退回 mtime，并在日志里明说「退回」。
+
+```bash
+bash scripts/check_desktop_runtime.sh            # 指纹一致 → 绿；不一致 → cond=stale-artifact
+bash scripts/check_desktop_runtime.sh --selftest # 六条负向（含「只碰 mtime 不判陈旧」「内容一变就红」）
+```
+
 ## 工程结构（本仓库现状）
 
 | 文件 | 作用 |
@@ -44,7 +51,8 @@ bash scripts/check_desktop_runtime.sh --inject
 | `desktop/app/main.mbt` | native 入口：`@proton.asset("APO 编排台", "dist/index.html")` + `single_instance` |
 | `desktop/app/moon.pkg` | `supported_targets = "native"`、`pkgtype(kind: "executable")` |
 | `proton.project.json` | identifier `walkzzz.apo`、backend.package `desktop/app`、frontend.dist `dist`、output `desktop-dist` |
-| `scripts/proton/package.sh` | 三档：暂存 / `--build` / `--release`；先 `build_web.sh` + `check_pages_bundle.sh` + `doctor` |
+| `scripts/proton/package.sh` | 三档：暂存 / `--build` / `--release`；先 `build_web.sh` + `check_pages_bundle.sh` + `doctor`，`--release` 末尾写产物指纹 |
+| `scripts/proton/source_fingerprint.sh` | 源码指纹算法（`dist shell desktop/app core` 下 `*.mbt`/`*.js` 的排序 sha256）；打包与门禁共用这一份 |
 | `scripts/proton/run_desktop.ps1` | 启动器，默认带 LNA 开关（见下） |
 | `scripts/proton/desktop_smoke.ps1` | CDP 驱动的桌面端冒烟验收（含首屏判据与 `-Selftest`） |
 | `scripts/proton/desktop_panel_probe.ps1` | 分区注入取证：删掉一个 `section.apo-panel`，用来验首屏判据在真壳上会红 |

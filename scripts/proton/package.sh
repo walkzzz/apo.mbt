@@ -78,5 +78,13 @@ case "$MODE" in
     echo "▶ proton_cli package --release"
     "$CLI" package --release
     echo "✓ 分发产物已生成（见 proton.project.json 的 package.output）"
+    # T083：把「用哪一份源码打的」写进产物目录，供 G14 判陈旧（内容判据，取代 mtime 代理）。
+    # 放在 package 之后：产物目录是这一步才确定的，写早了会写进上一版目录。
+    if [ -d "desktop-dist/apo" ]; then
+      # shellcheck source=/dev/null
+      . scripts/proton/source_fingerprint.sh
+      apo_fingerprint_write . "desktop-dist/apo/build-fingerprint.txt"
+      echo "✓ 产物指纹已写入 desktop-dist/apo/build-fingerprint.txt（$(apo_fingerprint_of desktop-dist/apo/build-fingerprint.txt | cut -c1-12)…，$(apo_source_file_count .) 个源文件）"
+    fi
     ;;
 esac
