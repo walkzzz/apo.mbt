@@ -2898,6 +2898,82 @@ RESTORED=True</code></pre>
     <p>③ 登记表里那五条差异<strong>仍需要产品拍板</strong>要不要统一。G19 保证的是「不会再悄悄多一条」，不是「文案已经定稿」。</p>
   </div>
 </section>
+<section>
+  <h2><span class="n">68</span>第六十六轮：把「将来可能有第三张表」变成「现在拦住第三张表」</h2>
+
+  <p>上一轮结尾留了一条边界：<strong>只覆盖那两个函数，将来出现第三个出口（JSON 导出、日志、CLI 的 <code>--json</code>），门禁不会自动纳入</strong>。这条边界摆着就等于没验——而它其实已经不是「将来」了，只是没人数过。</p>
+
+  <h3>先数清全仓有几张表</h3>
+
+  <p>判据不能是「搜中文词」——那会命中消息与注释里的自然语言。要搜的是<strong>状态构造子到字符串的映射</strong>：</p>
+
+  <pre><code>$ grep -rnE --include="*.mbt" "(INIT|PLANNING|CREATE_GROUP|…|AUDIT_PERSIST)[[:space:]]*=&#62;[[:space:]]*\"" core shell desktop
+     13 core/engine/commands_query.mbt
+     13 core/engine/zz_debug_test.mbt
+     13 shell/ui/ui.mbt</code></pre>
+
+  <p>三处，不是两处。第三处是 <code>core/engine/zz_debug_test.mbt:65 fn status_debug</code>——baseline 自带的调试辅助，十三个分支输出的是<strong>英文构造子名</strong>（<code>"INIT"</code>、<code>"AUDIT_PERSIST"</code>），不是文案。</p>
+
+  <p>所以「第三张表」的准确形状是：<strong>有第三张映射表，但它不写文案。</strong>这个差别决定了判据该怎么写。</p>
+
+  <table>
+    <tr><th>判据</th><th>后果</th></tr>
+    <tr><td>拦「所有构造子映射」</td><td>误伤 <code>status_debug</code>。而它其实在帮我们：match 无 <code>_</code> 分支，<strong>新增第 14 态会让它编译失败</strong>，是穷尽性守卫</td></tr>
+    <tr><td>拦「右侧含中文的映射」</td><td>精确。文案表必须是中文（这是给中文界面用的），英文标识符映射不是文案</td></tr>
+  </table>
+
+  <h3>实现：区间现算，不硬编码</h3>
+
+  <pre><code>range_of   &lt;file&gt; &lt;anchor&gt;   # anchor 行 → 首个行首 "}"，输出 start end
+third_hits &lt;dir…&gt;          # 全仓抓 构造子 =&#62; "…[一-龥]"
+audit_third &lt;hits&gt; &lt;path:start:end&gt;…   # 每条命中必须落在某个允许区间</code></pre>
+
+  <p>行号在这里是必需的（要判「这行在不在函数里」），但不能硬编码：<code>range_of</code> 用与 <code>extract_wording</code> 同一套 anchor 规则<strong>现算</strong>区间。函数改名或行号漂移都会让区间算错——所以算不出区间就单独判红早退，而不是安静地比错范围。</p>
+
+  <p>另一条细节：命中行解析不出行号时<strong>也算违规</strong>并打印「解析不出的命中」，不静默跳过。跳过就等于把「grep 输出结构变了」这件事藏起来。</p>
+
+  <h3>自检六条，新增两条喂的是 grep 的输出形状</h3>
+
+  <pre><code>$ bash scripts/check_status_wording.sh --selftest
+  ✓ 一致时不报错
+  ✓ 未登记的差异会红
+  ✓ 差异已登记时不报错
+  ✓ 登记表腐烂（差异已消失）会红
+  ✓ 第三张表落在登记函数区间内 → 不报
+  ✓ 第三张表落在区间外 → 红
+SELFTEST: wording 6/6</code></pre>
+
+  <p>后两条喂的是 <code>path:line:text</code>，不是构造好的 TSV——这道检查的输入就是 grep 输出，绕开它等于绕开被测对象。</p>
+
+  <h3>端到端负向：在真仓库里加第四张表</h3>
+
+  <p>往 <code>shell/ui/view.mbt</code> 末尾追加一个假函数，里面写 <code>INIT =&#62; "初始化中"</code>：</p>
+
+  <pre><code>  ✓ 两套文案表各 13 条（命令层 13 / 界面 13）
+  ✓ 差异与登记表一致（已登记 5 条，没有未登记的分叉）
+  ✗ 出现未登记的第三处状态文案出口（见下）
+    未登记的第三处文案：shell/ui/view.mbt:81:    INIT =&#62; "初始化中"
+NEG_RC=1
+RESTORED=True</code></pre>
+
+  <p>正跑读数：</p>
+
+  <pre><code>  ✓ 全仓没有第三张状态文案表（26 条中文映射，全在这两个函数里）</code></pre>
+
+  <p>26 = 13×2，正好两张表；<code>status_debug</code> 那 13 条英文的没被数进来，符合判据。</p>
+
+  <div class="callout">
+    <p><strong>D116：把「将来会有的问题」写成边界，就等于把它留给了将来。</strong></p>
+    <p>写边界①时心里想的是「JSON 导出还没做，所以暂时不用管」；实际一 grep，第三个出口早就在仓库里——只是它恰好不写文案。边界写下之后，它从一个<strong>待查的事</strong>变成了<strong>已经交代过的事</strong>。这是边界最容易被误用的地方：<strong>它保护的是写它的人，不是读它的人</strong>。</p>
+  </div>
+
+  <div class="callout">
+    <p><strong>边界（三条，比上一轮窄）</strong></p>
+    <p>① 只抓 <code>构造子 =&#62; "…"</code> 这一种写法。用 <code>if/else</code>、或把文案拼进变量的写法抓不到——静态文本扫描的固有上限；能抓的是「复制粘贴再改一张表」这种最可能的形态。</p>
+    <p>② <code>[一-龥]</code> 依赖 UTF-8 locale。失效的表现是<strong>命中变少</strong>，所以命中数（26）被打印出来：数字掉了，人就该问为什么。</p>
+    <p>③ 扫描范围是 <code>core/ shell/ desktop/</code> 下所有 <code>*.mbt</code>，<strong>包括测试文件</strong>。这是有意的：在测试里复制一张文案表，同样会让「改文案」多出一处待改点。<code>zz_debug_test.mbt</code> 之所以合法，是因为它写英文，不是因为它叫 test。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
