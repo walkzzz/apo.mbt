@@ -3053,6 +3053,131 @@ BACK_RC=0</code></pre>
 
   <p>门禁摘要里现在带一句 <code>；产物指纹 4398d968184b…（内容判据，不用 mtime）</code>——判据换了却只在明细日志里可见，读摘要的人会以为还在用 mtime，而 mtime 正是上一轮误判的那个判据。远端（645333e）三绿：<code>stable_check #89</code> 1m52s、<code>pages-deploy #89</code> 42s、<code>ui_gate #82</code> 1m40s。</p>
 </section>
+<section>
+  <h2><span class="n">70</span>第六十八轮：一张登记表只守一个方向，等于没守</h2>
+
+  <p>这一轮从一件悬了两轮的事开头：<code>AUDIT_PERSIST</code> 该接线还是该删。前两轮（T078 撞出「从未被写入」、T079 记成「未接线 or 该删」）都写了「等规范拍板」，然后就走开了。</p>
+
+  <p>这次不先改代码，先把它<strong>是什么</strong>查清楚。</p>
+
+  <h3>三处证据，指向第三种答案</h3>
+
+  <table>
+    <tr><th>查的地方</th><th>事实</th></tr>
+    <tr><td><code>spec.md</code></td><td>13 态清单里有它；全仓 <code>AUDIT_PERSIST</code> 在 spec 里只出现 1 次，<strong>没有任何一条 FR 说它何时进入、进入后做什么</strong></td></tr>
+    <tr><td><code>core/engine/persist.mbt:127</code></td><td><code>port.save(NS_AUDIT, PersistedAudit{…})</code> + <code>restore</code> —— 审计链<strong>确实落盘</strong>，作为 persist 的伴随动作完成，不需要一个状态去代表它</td></tr>
+    <tr><td><code>proof/Apo/Axioms.lean:47</code></td><td>只有 <code>model_status_count = 13</code> 这条计数，<strong>没有「它不可达」的定理</strong></td></tr>
+  </table>
+
+  <p>所以它不是「未接线的功能」（落盘已经做了，只是不需要这个状态去标记），也不是「该删的状态」（删要动 FR-013 十三态）。它是<strong>规范里的一个空洞</strong>：状态进清单了，语义没写。</p>
+
+  <p>规范没定义的事，实现不去接线是对的——凭实现凭空造语义才危险。于是题目要改写：不是「接线还是删」，是<strong>「谁有权把它关掉」</strong>。</p>
+
+  <h3>D119：白名单只判一个方向</h3>
+
+  <p>G18 从 T078 起有死状态扫描，<code>APO_PROOF_KNOWN_DEAD</code> 默认 <code>AUDIT_PERSIST</code>。它守的是「出现未登记的死状态 → 红」。往 <code>core/engine/execution.mbt</code> 追加一句 <code>advance_push(…, AUDIT_PERSIST)</code>：</p>
+
+  <pre><code>改前：✓ 死状态扫描：每个状态都有写入点          WIRE_RC=0
+✓ 模型与代码对表一致（13 态 / 33 条定理）</code></pre>
+
+  <p><strong>一行代码就把 D106 关掉了。</strong>扫描从「<code>AUDIT_PERSIST</code> 从未被写入（已登记）」翻成「每个状态都有写入点」——门禁变绿、登记表还在说它死着。一个需要规范拍板的问题被一行代码替规范做了决定，而门禁替这行代码签了字。</p>
+
+  <p>这正是 T081 给 G19 定过的后半句规矩（登记了但差异消失 → <strong>也</strong>红）。规矩写在 G19 的注释里，G18 自己那张同类登记表没照做。<strong>规矩只写在一处门禁里，别处就不会守。</strong></p>
+
+  <h3>D120：五条负向用例共享同一个红因</h3>
+
+  <p>加第十条（复活检测）前，先写了一条「前提自证」：树里没有死状态时必须是绿的，否则第十条的红不能归因。它立刻失败了。查下去是旧自检第④条的「恢复」写错了位置：</p>
+
+  <pre><code>sed -i '/| AUDIT_PERSIST =&gt; \[\]/d' "$tmp/proof/Apo/Status.lean"
+...
+printf '%s\n' '  | AUDIT_PERSIST =&gt; []' &gt;&gt; "$tmp/proof/Apo/Status.lean"   # ← 补到了文件末尾</code></pre>
+
+  <p>补到了 <code>isTerminal</code> 之后，<code>next</code> 里从此再没有 <code>AUDIT_PERSIST</code>。拿那棵树跑一次正版判断：</p>
+
+  <pre><code>  ✗ 模型侧解析到 3 条状态出边（应为 4）
+  ✗ 状态出边不一致（&lt; 代码 / &gt; 模型）：  &lt; AUDIT_PERSIST:</code></pre>
+
+  <p>也就是说 ⑤（同数异向）⑥⑦（终态漂移）⑧（新死状态）四条负向用例，<strong>红的原因全是「模型比代码少一条出边」</strong>，与它们各自要测的规则无关。四个 ✓ 读起来像四条证据，其实只有一条，还被贴了四个标签。</p>
+
+  <div class="callout">
+    <p><strong>D120 是本轮最值钱的一条：负向用例的红不构成证据，除非能证明「没有这条规则时它是绿的」。</strong></p>
+    <p>修法不是把 <code>&gt;&gt;</code> 挪对位置（下次还会有人写错），是让每条用例从同一处基线出发：<code>reset_tree()</code> 把四份临时文件的全量基线与「重置」收成一处，十条用例每条开头调用。</p>
+    <p>「改完再改回来」这个模式本身就脆：恢复语句与修改语句隔了几十行，中间任何一次 sed 写偏，后面全歪。<strong>重置比恢复可靠。</strong></p>
+  </div>
+
+  <p>自检 8 → 10 条，并给⑧补了对照组⑨、给⑩补了前提自证：</p>
+
+  <pre><code>  ✓ 一致时不报错
+  ✓ 代码侧多一条出边会红
+  ✓ 模型侧多一条出边会红
+  ✓ 模型侧少一个状态会红
+  ✓ 同数异向会红
+  ✓ 模型侧终态集合漂移会红
+  ✓ 代码侧终态集合漂移会红
+  ✓ 新出现的死状态会红
+  ✓ 补回写入后（无死状态）为绿     ← ⑨ 八的对照组
+  ✓ 登记的死状态复活会红           ← ⑩ 白名单的对照组
+SELFTEST=0</code></pre>
+
+  <p>改后同一注入：</p>
+
+  <pre><code>  ✗ 登记的死状态已经被写入：AUDIT_PERSIST
+      代码可能没错，错在账：D106 的结论（接线还是删状态）要重写，别让一行 advance_push 替规范拍板。
+WIRE_RC=1</code></pre>
+
+  <h3>D121：指纹对行尾敏感，于是 git checkout 之后必须重打包</h3>
+
+  <p>本轮第一次跑全量门禁就红在 G14——而这一轮改的全是 <code>scripts/</code>，没动一个字节 MoonBit：</p>
+
+  <pre><code>✗ 产物落后于源码：产物指纹与当前源码不一致（产物 4398d968184b… / 源码 14add10d7998…）</code></pre>
+
+  <p>查下去，是上一轮那个负向实验的收尾动作：</p>
+
+  <table>
+    <tr><th>视角</th><th>读数</th><th>结论</th></tr>
+    <tr><td><code>git config core.autocrlf</code></td><td><code>true</code></td><td>—</td></tr>
+    <tr><td>工作区 <code>execution.mbt</code></td><td>21513 字节 / 653 个 CR（CRLF）</td><td>—</td></tr>
+    <tr><td>HEAD 里的同一文件</td><td>18473 字节 / 纯 LF</td><td>—</td></tr>
+    <tr><td><code>git diff</code></td><td>空</td><td>内容没变</td></tr>
+    <tr><td>编译器</td><td>不看行尾</td><td>产物不会变</td></tr>
+    <tr><td>内容指纹</td><td>按字节</td><td><strong>变了</strong> ← 错的是这里</td></tr>
+  </table>
+
+  <p>后两者才是这道门禁要回答的问题（「这一版产物是不是这批源码打的」），而 <code>git checkout</code> 在这台机器上每次都把工作区写成 CRLF。T083 刚免掉的那笔附加费（重打包 2 分钟 + 全量门禁 13 分钟），会从这里原样回来。</p>
+
+  <p>修法与 D118 是同一条原则——<strong>判据对准它要回答的问题，不对准代理</strong>：算 hash 前 <code>tr -d '\r'</code>。只归一 CR，其余任何字节都算变；放宽的是行尾，不是「差不多就算一样」。实测同一棵树两种形态：</p>
+
+  <pre><code>CRLF 状态=165799a2ae18f4978839e699f26e1ffeb614847060e94a0db1edd062bf04f8e4
+LF 状态  =165799a2ae18f4978839e699f26e1ffeb614847060e94a0db1edd062bf04f8e4
+产物记录 =165799a2ae18f4978839e699f26e1ffeb614847060e94a0db1edd062bf04f8e4</code></pre>
+
+  <p>G14 自检 6 → 7 条（⑦「行尾由 LF 变 CRLF → 不判陈旧」），实测九条 ok。</p>
+
+  <p>有一条要显式说出来：<strong>指纹算法本身变了</strong>（<code>4398d968…</code> → <code>165799a2…</code>），旧产物记的是旧算法算的数，两者不可比，所以本轮必须重打包一次。判据升级要重建基线——否则下次看到指纹对不上，第一反应会是「源码被人动了」。</p>
+
+  <h3>门禁与读数</h3>
+
+  <p>起本地 Ollama、重打包之后，全量两遍 rc=0：</p>
+
+  <pre><code>▶ G10 GUI 验收门禁（无人值守）        ✓ 通过 16 / 16
+▶ G14 桌面壳真实启动                  ✓ 桌面壳真实启动 + 一次编排（LLM 真参与：本地 Ollama（qwen3:8b））
+                                        ；产物指纹 165799a2ae18…（内容判据，不用 mtime）
+▶ G18 形式化模型与代码对表            ✓ 证明对表自检 10 条（…/补回写入后（无死状态）为绿/登记的死状态复活）
+  ✓ 覆盖率 93.3% ≥ 告警线 90%
+  全部质量门禁通过（TESTING.md §3）</code></pre>
+
+  <p>第一遍 G10 是 <strong>14/16</strong>（两条因本地模型探测失败而跳过）。跳过不是通过——<code>!</code> 与 <code>✓</code> 分开写，就是为了让人看见「这 2 条没被判过」。起了 Ollama 之后同一套断言 16/16，说明它们跳过的原因是环境，不是回归。</p>
+
+  <div class="callout">
+    <p><strong>边界（四条）</strong></p>
+    <p>① <code>revived</code> 只在白名单非空时判——空表没什么可烂的，不制造空转的 ✓。</p>
+    <p>② 复活检测与死状态扫描同源同限：只认 <code>advance_push(</code> / <code>transition(</code> 的实参。将来若有别的迁移入口，它看不见——这一条写在脚本注释里。</p>
+    <p>③ 行尾归一之后，<strong>行内</strong>的 CR 也一并被抹掉。静态源码里不该有，但这是一个已知的宽容。</p>
+    <p>④ <strong>D106 仍未关闭。</strong>本轮只做到「谁想悄悄关掉它，门禁会拦住并要求改写结论」；改不改规范、接不接线，仍是人的决定。</p>
+  </div>
+
+  <p>远端读数见 <code>quality-log.md</code> 第六十八轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

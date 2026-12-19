@@ -159,6 +159,19 @@ if [ "$SELFTEST" = "1" ]; then
   else
     ok "负向⑥：内容一变就判陈旧"
   fi
+
+  # 负向七（T084，D121）：行尾变化不算陈旧。
+  # `core.autocrlf=true` 的仓库里，一次 `git checkout` 就把工作区改写成 CRLF——字节变了，
+  # `git diff` 认为没变、编译器认为没变，只有指纹认为变了。于是「用 git 恢复源码」这个
+  # 最常见的负向实验动作，每次都会把产物判成陈旧，逼人重打包 + 重跑全量门禁。
+  printf 'fn a() { }\n' > "$fdir/src/core/a.mbt"
+  apo_fingerprint_write "$fdir/src" "$fdir/fp.txt"
+  printf 'fn a() { }\r\n' > "$fdir/src/core/a.mbt"
+  if fingerprint_verdict "$fdir/fp.txt" "$fdir/src"; then
+    ok "负向⑦：行尾由 LF 变 CRLF → 不判陈旧（D121 的修法）"
+  else
+    bad "自测⑦：只换了行尾却判陈旧——git checkout 之后就必须重打包，D121 没修掉"
+  fi
   rm -rf "$fdir"
 
   # 负向四（T061）：起源检查必须把「连不上」和「不放行」分开。
@@ -181,7 +194,7 @@ if [ "$SELFTEST" = "1" ]; then
   else
     skip "自测④：没有 pwsh 或缺少 ${ORIGIN_SCRIPT}"
   fi
-  echo "自测结束：六条负向都如实报错"
+  echo "自测结束：七条负向都如实报错"
   exit "$STATUS"
 fi
 # ---- 常态 ----

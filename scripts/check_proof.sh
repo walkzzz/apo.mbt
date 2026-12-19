@@ -138,7 +138,16 @@ if [[ "$MODE" == "selftest" ]]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   mkdir -p "$tmp/core/task" "$tmp/core/engine" "$tmp/proof/Apo"
-  cat > "$tmp/core/task/task.mbt" <<'MB'
+
+  # 基线只在一处定义，每条用例开始前都从这里重置（D120）。
+  #
+  # 为什么是「重置」而不是「改完再改回来」：第④条曾用一个 `>>` 把删掉的那行补到
+  # 文件**末尾**（也就是 isTerminal 之后），于是 next 里再没有 AUDIT_PERSIST——
+  # 从那往后每条负向用例都跑在一棵坏树上：它们确实红了，但红的原因是「模型比代码
+  # 少一条出边」，不是它们各自想测的那条规则。那些 ✓ 读起来像五条证据，其实只有一条。
+  # 负向用例必须从已知正确的起点出发，否则「红」不能归因到被测规则上。
+  reset_tree() {
+    cat > "$tmp/core/task/task.mbt" <<'MB'
 pub fn legal_transitions(from : @types.TaskStatus) -> Array[@types.TaskStatus] {
   match from {
     INIT => [@types.TaskStatus::PLANNING, @types.TaskStatus::ABORTED]
@@ -148,7 +157,7 @@ pub fn legal_transitions(from : @types.TaskStatus) -> Array[@types.TaskStatus] {
   }
 }
 MB
-  cat > "$tmp/core/engine/commands_query.mbt" <<'QB'
+    cat > "$tmp/core/engine/commands_query.mbt" <<'QB'
 fn is_terminal(status : @types.TaskStatus) -> Bool {
   match status {
     COMPLETED | ABORTED | AUDIT_PERSIST => true
@@ -156,14 +165,14 @@ fn is_terminal(status : @types.TaskStatus) -> Bool {
   }
 }
 QB
-  cat > "$tmp/core/engine/execution.mbt" <<'EX'
+    cat > "$tmp/core/engine/execution.mbt" <<'EX'
 fn demo(self : Engine) -> Unit {
   self.advance_push(events, id, @types.TaskStatus::COMPLETED)
   self.advance_push(events, id, @types.TaskStatus::ABORTED)
   self.advance_push(events, id, @types.TaskStatus::AUDIT_PERSIST)
 }
 EX
-  cat > "$tmp/proof/Apo/Status.lean" <<'LN'
+    cat > "$tmp/proof/Apo/Status.lean" <<'LN'
 def next : Status → List Status
   | INIT => [PLANNING, ABORTED]
   | COMPLETED => [AUDIT_PERSIST]
@@ -176,52 +185,82 @@ def isTerminal : Status → Bool
   | AUDIT_PERSIST => true
   | _ => false
 LN
+  }
+
   # 自检里白名单置空：临时树只有 4 态，写全了就不该有死状态
   probe() {
     APO_PROOF_ROOT="$tmp" APO_PROOF_EXPECT=4 APO_PROOF_KNOWN_DEAD="" \
       bash "$0" --parity-only > /dev/null 2>&1
   }
+  probe_dead() {
+    APO_PROOF_ROOT="$tmp" APO_PROOF_EXPECT=4 APO_PROOF_KNOWN_DEAD="$1" \
+      bash "$0" --parity-only > /dev/null 2>&1
+  }
 
   # 一：两边一致 → 不报错
+  reset_tree
   if probe; then echo "  ✓ 一致时不报错"; else echo "  ✗ 一致时报错"; exit 1; fi
 
   # 二：代码侧多一条出边 → 必须红
+  reset_tree
   sed -i 's/COMPLETED => \[@types.TaskStatus::AUDIT_PERSIST\]/COMPLETED => [@types.TaskStatus::AUDIT_PERSIST, @types.TaskStatus::ABORTED]/' \
     "$tmp/core/task/task.mbt"
   if probe; then echo "  ✗ 代码侧多一条出边却通过"; exit 1; else echo "  ✓ 代码侧多一条出边会红"; fi
-  sed -i 's/COMPLETED => \[@types.TaskStatus::AUDIT_PERSIST, @types.TaskStatus::ABORTED\]/COMPLETED => [@types.TaskStatus::AUDIT_PERSIST]/' \
-    "$tmp/core/task/task.mbt"
 
   # 三：模型侧多一条出边 → 必须红
+  reset_tree
   sed -i 's/| ABORTED => \[\]/| ABORTED => [WORKING]/' "$tmp/proof/Apo/Status.lean"
   if probe; then echo "  ✗ 模型侧多一条出边却通过"; exit 1; else echo "  ✓ 模型侧多一条出边会红"; fi
-  sed -i 's/| ABORTED => \[WORKING\]/| ABORTED => []/' "$tmp/proof/Apo/Status.lean"
 
   # 四：模型侧少一个状态 → 必须红（新增状态忘了抄是更常见的漂移）
-  sed -i '/| AUDIT_PERSIST => \[\]/d' "$tmp/proof/Apo/Status.lean"
+  reset_tree
+  sed -i '/^  | AUDIT_PERSIST => \[\]$/d' "$tmp/proof/Apo/Status.lean"
   if probe; then echo "  ✗ 模型侧少一个状态却通过"; exit 1; else echo "  ✓ 模型侧少一个状态会红"; fi
-  printf '%s\n' '  | AUDIT_PERSIST => []' >> "$tmp/proof/Apo/Status.lean"
 
   # 五：出边条数不变、指向变了 → 必须红（只数条数的门禁会在这里放行）
-  sed -i 's/| COMPLETED => \[AUDIT_PERSIST\]/| COMPLETED => [ABORTED]/' "$tmp/proof/Apo/Status.lean"
+  reset_tree
+  sed -i 's/^  | COMPLETED => \[AUDIT_PERSIST\]$/  | COMPLETED => [ABORTED]/' "$tmp/proof/Apo/Status.lean"
   if probe; then echo "  ✗ 同数异向却通过（只比条数的门禁会在这里放行）"; exit 1; else echo "  ✓ 同数异向会红"; fi
-  sed -i 's/| COMPLETED => \[ABORTED\]/| COMPLETED => [AUDIT_PERSIST]/' "$tmp/proof/Apo/Status.lean"
 
   # 六：模型侧终态集合少一项 → 必须红（T078 新增：D106 就是「两边终态集合不同」）
+  reset_tree
   sed -i 's/^  | COMPLETED => true$/  | COMPLETED => false/' "$tmp/proof/Apo/Status.lean"
   if probe; then echo "  ✗ 模型侧终态集合漂了却通过"; exit 1; else echo "  ✓ 模型侧终态集合漂移会红"; fi
-  sed -i 's/^  | COMPLETED => false$/  | COMPLETED => true/' "$tmp/proof/Apo/Status.lean"
 
   # 七：代码侧终态集合少一项 → 必须红
+  reset_tree
   sed -i 's/^    COMPLETED | ABORTED | AUDIT_PERSIST => true$/    COMPLETED | ABORTED => true/' \
     "$tmp/core/engine/commands_query.mbt"
   if probe; then echo "  ✗ 代码侧终态集合漂了却通过"; exit 1; else echo "  ✓ 代码侧终态集合漂移会红"; fi
-  sed -i 's/^    COMPLETED | ABORTED => true$/    COMPLETED | ABORTED | AUDIT_PERSIST => true/' \
-    "$tmp/core/engine/commands_query.mbt"
 
   # 八：某个状态不再被任何 advance_push 写入（死状态）→ 必须红
+  reset_tree
   sed -i 's/@types.TaskStatus::AUDIT_PERSIST)$/@types.TaskStatus::ABORTED)/' "$tmp/core/engine/execution.mbt"
   if probe; then echo "  ✗ 出现没人写入的死状态却通过"; exit 1; else echo "  ✓ 新出现的死状态会红"; fi
+
+  # 九：八里那棵树 + 补回缺失的写入 → 必须绿。
+  # 这一条是八的对照组：它证明八的红来自「没人写入 AUDIT_PERSIST」，而不是这棵树
+  # 本来就坏（D120 之后加，因为没有对照组时，负向用例的红不构成证据）。
+  reset_tree
+  cat > "$tmp/core/engine/execution.mbt" <<'EX'
+fn demo(self : Engine) -> Unit {
+  self.advance_push(events, id, @types.TaskStatus::PLANNING)
+  self.advance_push(events, id, @types.TaskStatus::COMPLETED)
+  self.advance_push(events, id, @types.TaskStatus::ABORTED)
+  self.advance_push(events, id, @types.TaskStatus::AUDIT_PERSIST)
+}
+EX
+  if probe; then echo "  ✓ 补回写入后（无死状态）为绿"; else
+    echo "  ✗ 无死状态的树却报错（八的红无法归因到缺写入）"; exit 1
+  fi
+
+  # 十：登记的死状态「复活」（有人把它接上线了）→ 必须红（T084/D119）
+  # 树与九完全相同，唯一差别是白名单里点了名：若这一条不红，白名单就是一具尸体。
+  if probe_dead "AUDIT_PERSIST"; then
+    echo "  ✗ 登记的死状态已被写入，门禁却仍绿（账烂了没人发现）"; exit 1
+  else
+    echo "  ✓ 登记的死状态复活会红"
+  fi
   exit 0
 fi
 
@@ -295,6 +334,26 @@ else
   else
     bad "出现未登记的死状态（表里给了边，代码里没人走）："
     printf '%s\n' "$new_dead" | sed 's/^/      /'
+  fi
+fi
+
+# ---- 登记表反向：登记的死状态已经「复活」（T084/D119） ----
+# 上面那条只管「新出现的死状态」，管不到「登记过的死状态忽然被写入」。而这个方向
+# 恰恰是 D106（AUDIT_PERSIST 是未接线还是该删）会被静默关掉的方式：谁写一行
+# advance_push(..., AUDIT_PERSIST)，扫描就从「AUDIT_PERSIST 从未被写入（已登记）」
+# 翻成「每个状态都有写入点」——门禁变绿、登记还在说它死着，于是一个**需要规范
+# 拍板**的问题被一行代码替规范做了决定，而门禁替这行代码签了字。
+# T081 给 G19 定过这条规矩的后半句（登记了但差异消失 → 也红），这里把同一半补上：
+# 一张登记表只守一个方向，等于把「腐烂」留给下一次安静的上线。
+if [[ -n "$KNOWN_DEAD" ]]; then
+  revived=$(comm -23 \
+    <(printf '%s\n' "$KNOWN_DEAD" | tr ',' '\n' | grep . | LC_ALL=C sort -u) \
+    <(printf '%s\n' "$dead" | grep . | LC_ALL=C sort -u) || true)
+  if [[ -n "$revived" ]]; then
+    bad "登记的死状态已经被写入：$(printf '%s' "$revived" | tr '\n' ' ')"
+    echo "      代码可能没错，错在账：D106 的结论（接线还是删状态）要重写，别让一行 advance_push 替规范拍板。"
+  else
+    ok "登记的死状态仍然没人写入：$(printf '%s' "$dead" | grep . | tr '\n' ' ')（账没烂）"
   fi
 fi
 

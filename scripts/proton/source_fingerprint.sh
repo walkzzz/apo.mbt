@@ -28,12 +28,19 @@ apo_source_file_count() {
 
 # 指纹 = 「每个文件的内容 hash + 其相对路径」按路径排序后再总体 hash。
 # 路径要进哈希：否则「a.mbt 的内容挪到 b.mbt」这种换位会被算成没变。
+#
+# 行尾先归一（D121）。唯一放宽的东西是 CR：`core.autocrlf=true` 的仓库里，
+# 一次 `git checkout` / `git stash pop` 就会把工作区写成 CRLF——字节变了，
+# `git diff` 认为没变、编译器认为没变，只有指纹认为变了。于是「用 git 恢复源码」
+# 这个最常见的负向实验动作，每次都会把产物判成陈旧，逼人重打包（约 2 分钟）+
+# 重跑全量门禁（约 13 分钟）——T083 刚免掉的那笔附加费，会从这里原样回来。
+# **只归一 CR，其余任何字节都算变**：这里放宽的是行尾，不是「差不多就算一样」。
 apo_source_fingerprint() {
   local root="${1:-.}"
   ( cd "$root" && find $APO_FP_PATHS -type f \( -name '*.mbt' -o -name '*.js' \) 2>/dev/null \
     | LC_ALL=C sort \
     | while IFS= read -r f; do
-        printf '%s  %s\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$f"
+        printf '%s  %s\n' "$(tr -d '\r' < "$f" | sha256sum | cut -d' ' -f1)" "$f"
       done \
     | sha256sum | cut -d' ' -f1 )
 }
