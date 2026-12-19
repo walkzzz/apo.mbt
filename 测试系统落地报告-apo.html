@@ -3050,6 +3050,8 @@ BACK_RC=0</code></pre>
     <p>③ 指纹在产物目录里（<code>desktop-dist/</code> 在 <code>.gitignore</code> 内），不进仓库、不影响 CI。</p>
     <p>④ CI 上产物一切缺席（<code>EVIDENCE: cond=expected-absent</code>），这条判据在 CI 不生效——与 T060 以来的边界一致。</p>
   </div>
+
+  <p>门禁摘要里现在带一句 <code>；产物指纹 4398d968184b…（内容判据，不用 mtime）</code>——判据换了却只在明细日志里可见，读摘要的人会以为还在用 mtime，而 mtime 正是上一轮误判的那个判据。远端（645333e）三绿：<code>stable_check #89</code> 1m52s、<code>pages-deploy #89</code> 42s、<code>ui_gate #82</code> 1m40s。</p>
 </section>
 </main>
 <footer>

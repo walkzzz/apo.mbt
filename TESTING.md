@@ -1436,6 +1436,10 @@ SELFTEST: wording 6/6
 
 **D118**：mtime 在 T060 是对的（抓到过「exe 是 12/14、main.js 是 12/16」的真陈旧）；但当「碰文件」成为常见动作，它就系统性产生假红。判据要跟着**工作方式**变，不是跟着精度调。
 
+**门禁**：两遍都 rc=0；G14 摘要带 `；产物指纹 4398d968184b…（内容判据，不用 mtime）`——判据换了只在明细里可见，读摘要的人会以为还在用 mtime。覆盖率 93.3%，本轮不改 MoonBit 代码。
+
+**远端（645333e）三绿**：`stable_check #89` success 1m52s、`pages-deploy #89` success 42s、`ui_gate #82` success 1m40s。
+
 **边界**：① 只覆盖 `*.mbt`/`*.js`，字体图标样式表不在内（原本也不在 mtime 范围）；② 产物目录被替换或手动拷 exe 时无指纹 → 走 mtime 回退，回退不减配；③ 指纹在 `.gitignore` 内，不进仓库、不影响 CI；④ CI 上产物缺席（`cond=expected-absent`），这条判据在 CI 不生效。
 
 ## 7. 规范漂移迁移说明
