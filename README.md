@@ -175,7 +175,7 @@ bash scripts/quality_gate.sh
 | G15 | `scripts/ci_status.sh --selftest`（纯本地，不联网） | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
 | G16 | `scripts/check_sync_llm_paths.sh`（纯本地静态扫描） | 引擎里新增了一处同步 LLM 调用却没记进 `sync_llm_calls`（读数漏出口），或扫描本身失效（扫不到调用点） |
 | G17 | `scripts/check_doc_constants.sh`（纯本地，读源码 + README） | 改了常量没改文档（或反过来）：命令表条数与 `/help` 文案不符、README 的默认心跳秒数／轮次上限与代码常量不一致 |
-| G18 | `scripts/check_proof.sh`（需本机 Lean；CI 无 Lean 时打 SKIP，`--strict` 才强制） | 代码与 Lean 模型对不上：十三态出边逐条不符、终态集合不符、冒出新的死状态、**已登记的死状态忽然被写入**（T084：登记表不许腐烂，谁想悄悄接线 `AUDIT_PERSIST` 会红并要求改写 D106 的结论）、定理条数变化、`lake build` 失败 |
+| G18 | `scripts/check_proof.sh`（需本机 Lean；CI 无 Lean 时打 SKIP，`--strict` 才强制） | 代码与 Lean 模型对不上：十三态出边逐条不符、**`spec.md` 的「FR-013 附」过渡表与代码不符**（T085：规范第一次进环，spec ←→ 代码 ←→ Lean 三方对表）、终态集合不符、冒出新的死状态、**已登记的死状态忽然被写入**（T084：登记表不许腐烂，谁想悄悄接线 `AUDIT_PERSIST` 会红并要求改写 D106 的结论）、定理条数变化、`lake build` 失败 |
 | G19 | `scripts/check_status_wording.sh`（纯本地，读两处源文件 + 登记表 + 全仓扫描） | 状态文案出现**未登记**的分叉（如命令层「初始化」vs 界面「待接收」）；或登记表里那条差异已经消失（这张表不许腐烂）；或全仓冒出**未登记的中文状态文案映射**（第三张表，T082） |
 
 其它可单独跑的脚本：

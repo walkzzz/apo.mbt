@@ -219,6 +219,33 @@ V1.0 形态（经用户确认，较原文档的终端 REPL 形态变更）：**�
 - **FR-027**: 系统 MUST 通过 CI 自动构建（MoonBit → Web 产物）并部署至 GitHub Pages；同一 Web 前端 MUST 可通过 proton 打包为原生桌面应用（CEF），桌面封装 MUST NOT 改变任何功能语义与持久化行为
 - **FR-028**: 框架核心（编排/协同/总线/安全/审计）MUST 与目标平台无耦合，可在无浏览器环境运行单元测试
 
+#### FR-013 附：状态过渡表（`G18` 逐条对表；改这张表要同时改三处）
+
+FR-013 要求「覆盖十三态及**全部合法迁移**」。但在 T085 之前，这个「全部」只存在于实现里，规范没有穷举——于是「是否覆盖全部」这句话根本无法核对：`core/task/task.mbt` 的 `legal_transitions` 改了、`proof/Apo/Status.lean` 的 `next` 跟着改，两边一起绿，而规范一动不动。
+
+诚实标注：**这份表是从既有实现追认来的，不是从需求推导来的。** 追认之后它才有约束力；在追认之前，「全部合法迁移」是一句没有内容的话。追认本身也有代价——它把「实现已经这样了」写成了「需求本来如此」，所以这里只做穷举，不改任何一条边。
+
+| 从状态 | 合法目标状态 |
+| --- | --- |
+| `INIT` | `PLANNING`, `ABORTED` |
+| `PLANNING` | `CREATE_GROUP`, `ABORTED` |
+| `CREATE_GROUP` | `WORKING`, `ABORTED` |
+| `WORKING` | `CONVERGED`, `CONFLICT_ESCALATE`, `ABORTED` |
+| `CONVERGED` | `AGGREGATE`, `ABORTED` |
+| `AGGREGATE` | `COMPLETED`, `CONFLICT_ESCALATE`, `ABORTED` |
+| `CONFLICT_ESCALATE` | `ESCALATE_TO_TOP`, `WORKING`, `ABORTED` |
+| `ESCALATE_TO_TOP` | `WAIT_HUMAN`, `ABORTED` |
+| `WAIT_HUMAN` | `HUMAN_RESOLVED`, `ABORTED` |
+| `HUMAN_RESOLVED` | `WORKING`, `AGGREGATE`, `COMPLETED`, `ABORTED` |
+| `COMPLETED` | `AUDIT_PERSIST` |
+| `ABORTED` | （无出边，终态） |
+| `AUDIT_PERSIST` | （无出边，终态） |
+
+这张表上有两件在代码里读不出来的事，摆到规范里就一眼可见：
+
+1. **`COMPLETED` 有一条出边，而 `ABORTED` 没有。** 所以「任意活跃态可 → ABORTED」这句概括对 `COMPLETED` 不成立——它是「不能中止、但也不是终点」的那一态（Lean 里 `completed_cannot_abort` 就是这条）。
+2. **`COMPLETED → AUDIT_PERSIST` 通向一个语义未定义的态。** 全表只有这一条边指向一个「规范里没有进入条件、没有后续动作」的状态（D106）。它在这里显形，而不是埋在某个 `advance_push` 的调用点里。
+
 ### Key Entities *(include if feature involves data)*
 
 - **RegistryEntry（注册表条目）**: Agent 的总线侧摘要——ID、名称、类型、在线状态、最后心跳时间、能力标签、GB/Z 185 身份码、凭证编号、端点

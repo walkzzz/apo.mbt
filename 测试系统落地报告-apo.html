@@ -3178,6 +3178,132 @@ LF 状态  =165799a2ae18f4978839e699f26e1ffeb614847060e94a0db1edd062bf04f8e4
 
   <p>远端（<code>623a500</code>）三绿：<code>stable_check #91</code> 1m46s、<code>pages-deploy #91</code> 38s、<code>ui_gate #84</code> 1m45s。</p>
 </section>
+<section>
+  <h2><span class="n">71</span>第六十九轮：规范从来没参与过对表</h2>
+
+  <p>上一轮查 <code>AUDIT_PERSIST</code> 时留了一句旁注：不只它，十三态<strong>全都只有名字</strong>。这一轮从这句旁注往下挖。</p>
+
+  <p>FR-013 的原文是：任务状态机 MUST 覆盖十三态及<strong>全部合法迁移</strong>（含 WORKING→CONFLICT_ESCALATE→ESCALATE_TO_TOP→WAIT_HUMAN→HUMAN_RESOLVED/ABORTED 分支）。</p>
+
+  <p>这句话声称覆盖一个集合。那个集合，从来没被列出来过——只给了一个分支当例子。</p>
+
+  <h3>取证：表只有两份，而它们是源与抄本</h3>
+
+  <table>
+    <tr><th>去处</th><th>事实</th></tr>
+    <tr><td><code>spec.md</code></td><td>无过渡表。散在 FR 里的只有「A → B」式的举例</td></tr>
+    <tr><td><code>plan.md</code></td><td>无过渡表（<code>:124</code> 只有名字清单）</td></tr>
+    <tr><td><code>core/task/task.mbt:16</code></td><td><code>legal_transitions</code>，13 条，<strong>实现</strong></td></tr>
+    <tr><td><code>proof/Apo/Status.lean</code></td><td><code>next</code>，13 条，<strong>抄本</strong></td></tr>
+  </table>
+
+  <p>G18 从 T077 起守的就是后两者一致。这两份东西之间当然该一致——可它们是同一份东西的<strong>源与抄本</strong>：改一条边，两边一起改，两边一起绿。规范一动不动，也完全说得过去。</p>
+
+  <div class="callout">
+    <p><strong>一个只对抄本的门禁，会把「源没说话」这件事一直藏着。</strong></p>
+    <p>「规范说了什么」与「代码做了什么」之间，从来没有人对过表。A3 这条公理说的就是这条断链——但 A3 只有人写对照表才能在 Lean 里成立，它不知道规范那一侧是空的。</p>
+  </div>
+
+  <h3>修法：把规范拉进环里</h3>
+
+  <p><code>spec.md</code> 在 FR-028 之后新增一节「FR-013 附：状态过渡表」，13 行穷举。构造子用反引号包，终态写「（无出边，终态）」；后者解析出来是空集，正好与代码侧那种「只有键没有值」的行同形。</p>
+
+  <pre><code>| 从状态 | 合法目标状态 |
+| `INIT` | `PLANNING`, `ABORTED` |
+| `WORKING` | `CONVERGED`, `CONFLICT_ESCALATE`, `ABORTED` |
+| `COMPLETED` | `AUDIT_PERSIST` |
+| `ABORTED` | （无出边，终态） |</code></pre>
+
+  <p><code>check_proof.sh</code> 新增 <code>spec_counts()</code>：锚 <code>^#### FR-013 附</code>，按 <code>|</code> 分列，右侧用反引号正则收构造子，与 <code>moonbit_counts</code> 逐条比。于是三方成环：</p>
+
+  <pre><code>  ✓ 13 态出边逐条一致（含指向，不只是条数）                  代码 ←→ Lean（T077 起）
+  ✓ 规范过渡表与代码逐条一致（13 态，spec.md ←→ task.mbt）   本轮新增</code></pre>
+
+  <h3>代价：这张表是追认来的，不是推导来的</h3>
+
+  <p>必须写在明面上：表里那 13 行不是我<strong>想出来的</strong>，是从 <code>legal_transitions</code> 抄下来的。</p>
+
+  <p>这件事的性质要看清——它不是在写需求，是在<strong>追认</strong>。「MUST 覆盖全部合法迁移」原本是一个无人核对的断言；现在它有了具体内容，但内容的来源是「实现已经这样了」，于是它变成了「需求本来如此」。</p>
+
+  <p>所以本轮<strong>一条边都没改</strong>。只穷举，不改判。若将来产品认为某条边不该存在，红的会是代码，不是表——这正是想要的次序。</p>
+
+  <h3>追认立刻给出两件事（在代码里读不出来）</h3>
+
+  <p>排成表之后，有两件事一眼可见，而它们在 300 行的状态机里是看不出来的：</p>
+
+  <table>
+    <tr><th>#</th><th>事实</th><th>为什么读不出来</th></tr>
+    <tr><td>①</td><td><code>COMPLETED</code> 有出边、<code>ABORTED</code> 没有，所以 <code>task.mbt</code> 注释那句「任意活跃态可 → ABORTED」<strong>对 COMPLETED 不成立</strong></td><td>注释与代码在同一个文件里却不同层；要逐行对齐才看得出冲突</td></tr>
+    <tr><td>②</td><td><code>COMPLETED → AUDIT_PERSIST</code> 是全表<strong>唯一一条</strong>通向「规范无定义状态」的边</td><td>D106 原本只埋在某个 <code>advance_push</code> 的调用点；排成表就显形在规范里</td></tr>
+  </table>
+
+  <p>②尤其值得记：上一轮花整轮时间查「`AUDIT_PERSIST` 该不该接线」，答案的形态在这张表里是自明的——它是十三态里唯一<strong>被指过、但自己无定义</strong>的那个。</p>
+
+  <h3>D122：自检样本比真实样本干净，于是自检绿、正跑红</h3>
+
+  <p>第一版解析器的退出条件写的是「遇到第一个非表格行就结束」。自检 12 条全绿，正跑却是：</p>
+
+  <pre><code>✗ spec 侧解析到 0 条状态出边（应为 13）</code></pre>
+
+  <p>原因：真实那张表上方有三段说明文字，锚与表之间第一个非空非表格行就把它关掉了。而自检里的临时表，锚下紧跟就是表——<strong>自检样本比真实样本干净</strong>。</p>
+
+  <p>这与上一轮的 D120 同族（那次五条负向用例共享一个红因）。修法不是在自检样本里补三段文字，是把退出条件改对：</p>
+
+  <pre><code># 改前：遇到第一个非表格行就结束
+inb &amp;&amp; !/^\|/ { inb = 0 }
+
+# 改后：由文档骨架定，不由内容形状定
+inb &amp;&amp; /^#/ { inb = 0 }</code></pre>
+
+  <div class="callout">
+    <p><strong>解析器的结束条件该由文档骨架定（下一节标题），不该由内容形状定（第一个非表格行）。</strong></p>
+    <p>前者是结构，写文档的人不会随手改；后者是排版习惯，加一段说明就变。把「排版习惯」当契约，等于把门禁建在最容易变的那层上。</p>
+  </div>
+
+  <h3>负向：在真仓库里改一条边</h3>
+
+  <p>把 spec 表里 <code>WORKING</code> 的 <code>CONVERGED</code> 改成 <code>AGGREGATE</code>——<strong>条数不变，指向变了</strong>：</p>
+
+  <pre><code>✗ 规范过渡表与代码不一致（&lt; spec / &gt; 代码）
+    &lt; WORKING:ABORTED,AGGREGATE,CONFLICT_ESCALATE
+    &gt; WORKING:ABORTED,CONFLICT_ESCALATE,CONVERGED
+NEG_RC=1
+
+恢复后：✓ 规范过渡表与代码逐条一致（13 态）      BACK_RC=0</code></pre>
+
+  <p>只报一行差异。13 条里错一条的时候，说「不一致」是不够的——得说清哪一条，否则人还得自己去找。</p>
+
+  <p>自检 10 → <strong>12 条</strong>：⑪ spec 侧多一条出边会红；⑫ spec 侧少一个状态会红。</p>
+
+  <h3>附带修复：上一轮我自己删掉的一个标题</h3>
+
+  <p>写 6.45 那次 Edit，拿 <code>## 7. 规范漂移迁移说明</code> 当 <code>old_string</code>，而 <code>new_string</code> 里没把它带回去。标题没了，正文还在，于是 §7 变成挂在 6.45 后面的一堆无主段落。</p>
+
+  <p>这类失误不会报错：文件语法正确、Markdown 渲染正常、门禁不查标题。它只在<strong>下一次有人导航</strong>时露出来。本轮写 6.46 时发现了并补回。</p>
+
+  <p>可复用判据：<strong>用标题行当替换锚点时，<code>new_string</code> 末尾必须把那个标题接回去。</strong></p>
+
+  <h3>门禁与读数</h3>
+
+  <p>本轮不改 MoonBit 代码，源码指纹未变（<code>src_fp = prod_fp = 165799a2ae18…</code>），无需重打包。全量两遍 rc=0：</p>
+
+  <pre><code>▶ G10 GUI 验收门禁（无人值守：ui_story_check.ps1 -Bootstrap -All）   ✓ 通过 16 / 16
+▶ G14 桌面壳真实启动  ✓ 桌面壳真实启动 + 一次编排（LLM 真参与：本地 Ollama（qwen3:8b））
+                       ；产物指纹 165799a2ae18…（内容判据，不用 mtime）
+▶ G18 形式化模型与代码对表 + Lean 证明编译   ✓ 证明对表自检 12 条（…/spec 侧多一条出边/spec 侧少一个状态）
+  ✓ 覆盖率 93.3% ≥ 告警线 90%
+  全部质量门禁通过（TESTING.md §3）</code></pre>
+
+  <div class="callout">
+    <p><strong>边界（四条）</strong></p>
+    <p>① 规范侧只对「过渡表」这一件事。FR-013 里「MUST 覆盖全部合法迁移」的其余含义仍靠人读。</p>
+    <p>② 追认性质未变：表说的是「现在是什么」，不是「应该是什么」。</p>
+    <p>③ 表被改成列表、或锚点标题改名，会让解析到 0 条；<code>sp_n -ne EXPECT</code> 会先红，不会静默去比空集。</p>
+    <p>④ 本轮不改 MoonBit 代码，用例数与覆盖率不变。</p>
+  </div>
+
+  <p>远端读数见 <code>quality-log.md</code> 第六十九轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

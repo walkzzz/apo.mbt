@@ -124,6 +124,40 @@ lean_terminal() {
   ' "$1"
 }
 
+# ---- 解析：spec 侧的过渡表（T085。D122 就出在这里：三份抄本缺了第三份） ----
+# spec.md 的「FR-013 附」那张表是给人读的 markdown 表，解析规则要跟着人怎么写：
+# 起始锚是那一行 `#### FR-013 附`，行内以 `|` 分列，左侧是「从状态」，右侧是用
+# 反引号包起来的构造子。表头（从状态）与分隔行（---）要跳过。
+# 「（无出边，终态）」右侧没有构造子，解析出空集——正好与代码侧 `ABORTED:` 同形，
+# 不需要为「终态」写特例。
+spec_counts() {
+  awk "$AWK_SORT"'
+    function collect(s,  rest, nm, out) {
+      rest = s; out = ""
+      while (match(rest, /`[A-Z_]+`/)) {
+        nm = substr(rest, RSTART + 1, RLENGTH - 2)
+        out = (out == "" ? nm : out "," nm)
+        rest = substr(rest, RSTART + RLENGTH)
+      }
+      return out
+    }
+    /^#### FR-013 附/ { inb = 1; next }
+    inb && /^\|/ {
+      n = split($0, a, "|")
+      if (n < 3) next
+      from = a[2]
+      gsub(/[`[:space:]]/, "", from)
+      if (from == "" || from == "从状态" || from ~ /^-+$/) next
+      printf "%s:%s\n", from, sortcsv(collect(a[3]))
+      next
+    }
+    # 退出条件是「遇到下一个标题」，不是「遇到第一个非表格行」——锚与表之间允许写说明
+    # （这张表下面就有两段），把「非表格行」当结束会让人一加注释门禁就瞎（实测踩过：
+    # 真实 spec 里解析到 0 条，而自检的临时表里没有说明文字，所以自检绿、正跑红）。
+    inb && /^#/ { inb = 0 }
+  ' "$1"
+}
+
 # ---- 死状态：状态表里有、但生产代码里没人写入的状态 ----
 # 「写入」= 出现在 advance_push( / transition( 的实参里。状态表给了边，没人走那条边，
 # 这个状态在运行时就是死的；模型那边的 `Reachable` 却会说它可达（T077 边界③的实证）。
@@ -137,7 +171,7 @@ dead_states() {
 if [[ "$MODE" == "selftest" ]]; then
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
-  mkdir -p "$tmp/core/task" "$tmp/core/engine" "$tmp/proof/Apo"
+  mkdir -p "$tmp/core/task" "$tmp/core/engine" "$tmp/proof/Apo" "$tmp/spec/apo-orchestrator"
 
   # 基线只在一处定义，每条用例开始前都从这里重置（D120）。
   #
@@ -185,6 +219,16 @@ def isTerminal : Status → Bool
   | AUDIT_PERSIST => true
   | _ => false
 LN
+    cat > "$tmp/spec/apo-orchestrator/spec.md" <<'SP'
+#### FR-013 附：状态过渡表（测试用最小表）
+
+| 从状态 | 合法目标状态 |
+| --- | --- |
+| `INIT` | `PLANNING`, `ABORTED` |
+| `COMPLETED` | `AUDIT_PERSIST` |
+| `ABORTED` | （无出边，终态） |
+| `AUDIT_PERSIST` | （无出边，终态） |
+SP
   }
 
   # 自检里白名单置空：临时树只有 4 态，写全了就不该有死状态
@@ -261,13 +305,24 @@ EX
   else
     echo "  ✓ 登记的死状态复活会红"
   fi
+
+  # 十一：spec 侧多一条边 → 必须红（T085：规范也是抄本，也得对表）
+  reset_tree
+  sed -i 's/^| `ABORTED` | （无出边，终态） |$/| `ABORTED` | `WORKING` |/' "$tmp/spec/apo-orchestrator/spec.md"
+  if probe; then echo "  ✗ spec 侧多一条边却通过（规范没人对表）"; exit 1; else echo "  ✓ spec 侧多一条出边会红"; fi
+
+  # 十二：spec 侧少一态 → 必须红（改状态表忘了改规范，比多写一条更常见）
+  reset_tree
+  sed -i '/^| `AUDIT_PERSIST` | （无出边，终态） |$/d' "$tmp/spec/apo-orchestrator/spec.md"
+  if probe; then echo "  ✗ spec 侧少一个状态却通过"; exit 1; else echo "  ✓ spec 侧少一个状态会红"; fi
   exit 0
 fi
 
 MOON="$ROOT/core/task/task.mbt"
 LEAN="$ROOT/proof/Apo/Status.lean"
 QUERY="$ROOT/core/engine/commands_query.mbt"
-for f in "$MOON" "$LEAN" "$QUERY"; do
+SPEC="$ROOT/spec/apo-orchestrator/spec.md"
+for f in "$MOON" "$LEAN" "$QUERY" "$SPEC"; do
   if [[ ! -f "$f" ]]; then
     echo "✗ 缺少文件：$f"
     exit 1
@@ -282,14 +337,19 @@ bad() { echo "  ✗ $1"; fail=1; }
 
 mb=$(moonbit_counts "$MOON" | sort)
 ln_=$(lean_counts "$LEAN" | sort)
+sp=$(spec_counts "$SPEC" | sort)
 
 mb_n=$(printf '%s\n' "$mb" | grep -c . || true)
 ln_n=$(printf '%s\n' "$ln_" | grep -c . || true)
+sp_n=$(printf '%s\n' "$sp" | grep -c . || true)
 if [[ "$mb_n" -ne "$EXPECT" ]]; then
   bad "代码侧解析到 $mb_n 条状态出边（应为 ${EXPECT}）：解析器或表结构变了（新增状态要先改 EXPECT 与 proof/README.md）"
 fi
 if [[ "$ln_n" -ne "$EXPECT" ]]; then
   bad "模型侧解析到 $ln_n 条状态出边（应为 ${EXPECT}）：proof/Apo/Status.lean 的 next 与代码不同步"
+fi
+if [[ "$sp_n" -ne "$EXPECT" ]]; then
+  bad "spec 侧解析到 $sp_n 条状态出边（应为 ${EXPECT}）：spec.md 的「FR-013 附」表与代码不同步（或那张表的格式被改动，解析器认不出）"
 fi
 
 diffout=$(diff <(printf '%s\n' "$mb") <(printf '%s\n' "$ln_") || true)
@@ -298,6 +358,19 @@ if [[ -z "$diffout" ]]; then
 else
   bad "状态出边不一致（< 代码 / > 模型）："
   printf '%s\n' "$diffout" | sed 's/^/      /'
+fi
+
+# ---- 规范侧对表（T085）----
+# 为什么要有这一组：G18 从 T077 起守的是「代码 ↔ Lean」，两边都是抄本，抄的是同一份
+# 东西——**规范从没参与过**。FR-013 说「覆盖十三态及全部合法迁移」，但「全部」在规范里
+# 没有穷举，于是这句话没有可核对的内容：改一条边，规范一动不动也完全说得过去。
+# 这一组把规范拉进环里：spec / 代码 / Lean 三方逐条比，任何一方单独改都会红。
+specdiff=$(diff <(printf '%s\n' "$sp") <(printf '%s\n' "$mb") || true)
+if [[ -z "$specdiff" ]]; then
+  ok "规范过渡表与代码逐条一致（$EXPECT 态，spec.md ←→ task.mbt）"
+else
+  bad "规范过渡表与代码不一致（< spec / > 代码）：改状态表就要改 spec.md 的「FR-013 附」，反之亦然"
+  printf '%s\n' "$specdiff" | sed 's/^/      /'
 fi
 
 # ---- 终态集合对表（T078）----

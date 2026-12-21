@@ -356,7 +356,7 @@ bash scripts/check_doc_constants.sh > _build/gate_doc_constants.log 2>&1 \
 # lake build 依旧全绿——于是「已形式化证明」这句话就变成了假话。门禁只做机器能做的
 # 两件事：逐条比对出边数、把证明编一遍。它做不到的事写在 proof/README.md 的对照表里：
 # 「Lean 模型 ≡ MoonBit 语义」这一条是显式公理 A3，靠人在同一个提交里改两边。
-step "G18 形式化模型与代码对表 + Lean 证明编译（check_proof.sh：13 态出边 / 终态集合 / 死状态 / lake build）"
+step "G18 形式化模型与代码对表 + Lean 证明编译（check_proof.sh：13 态出边 / 规范过渡表 / 终态集合 / 死状态 / lake build）"
 # 自检条目的名字**从日志里取**，不写死在文案里（D110）：上一轮把 5 条写成文案、
 # 这一轮加到 8 条，文案却没人改——于是门禁在「8 条全绿」时对外宣称「5 项」。
 # 读数与文案不符正是 G17/G18 各自想治的病，门禁自己更不该犯。
