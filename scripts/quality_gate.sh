@@ -389,7 +389,7 @@ bash scripts/check_status_wording.sh > _build/gate_wording.log 2>&1 \
 # 19 类成对标签开闭相等、<section> 数 == <h2> 数。
 # 它挡「无声消失」，不挡「有声变更」：真加了/删了一节要跑 --update 重新登记，
 # 并在提交信息里说明原因——这条边界写在脚本头注释里，不假装它管得更多。
-step "G20 文档结构检查（check_doc_structure.sh：二级标题清单对齐 / 报告 HTML 配平 / 一节一标题 / 小节编号递增 / 轮次台账）"
+step "G20 文档结构检查（check_doc_structure.sh：二级标题清单对齐 / 报告 HTML 配平 / 一节一标题 / 小节编号递增 / 轮次台账 / 报告编号连续）"
 bash scripts/check_doc_structure.sh --selftest > _build/gate_docstruct_selftest.log 2>&1 \
   && pass "文档结构自检 $(grep -m1 '^SELFTEST:' _build/gate_docstruct_selftest.log | sed 's/^SELFTEST: docstruct //;s/$/ 条/')（$(grep '^  ✓' _build/gate_docstruct_selftest.log | sed 's/^  ✓ //' | grep -v '自检七条' | paste -sd'/' -)）" \
   || fail "文档结构自检不过（见 _build/gate_docstruct_selftest.log）"

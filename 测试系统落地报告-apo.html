@@ -480,27 +480,6 @@
   </section>
   </section>
   <section>
-    <h2><span class="n">23</span>定时器接上去，心跳才从「碰巧被扫到」变成「自己会报」（2026-12-14）</h2>
-    <p>上一轮把心跳做成了判定，但扫描挂在交互节奏上：每次输入命令前校准时钟再扫一遍。于是「页面放着不动也会报警」这句话只能写在诚实边界里。这一轮把它接成定时器——rabbita 的订阅能力（<code>@sub.every</code>）加一条纯信号消息 <code>UiMsg::HeartbeatTick</code>，装配层收到后校准时钟、扫注册表，只有真产出「新判离线」才回投事件。</p>
-    <table>
-      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
-      <tr><td>时钟信号走消息，不走引擎引用</td><td><code>shell/ui</code> 只加一个变体，<code>apply</code> 返回 <code>(self, [])</code>；扫描在 <code>shell/app.update</code> 里做</td><td>守住上一轮定的边界「UI 不持有引擎」——UI 依旧可以纯函数测试，不需要 DOM</td></tr>
-      <tr><td>节拍 1 秒</td><td><code>HEARTBEAT_TICK_MS = 1000</code></td><td>注册表只有个位数十几个 Agent，一次扫描是几十次整数比较；1 秒让 <code>?hb=4</code> 的验收在 5 秒内出结果</td></tr>
-      <tr><td>空扫描不重渲染</td><td><code>events.is_empty()</code> 直接返回 <code>@cmd.none</code></td><td>每秒都重渲染一次没意义，页面还会「看起来在闪」</td></tr>
-      <tr><td>先验定时器本身</td><td>新增 <code>-Eval</code> 两段式：<code>window.__i</code> 计数，4 秒后读回 4</td><td>后台标签的定时器会被节流到分钟级——不先排除这个，告警不出来时根本分不清是「被节流」还是「没接线」</td></tr>
-    </table>
-    <div class="callout"><b>关键断言：静置也报警。</b>新增只读守候模式 <code>-Watch</code>（不提交任何命令，只轮询 DOM）。注册一个没有执行器的 <code>a-hb*</code> 之后，脚本<strong>不再提交任何命令</strong>，5 秒内页面自己出现 <code>[告警]Agent 心跳超时：a-hb*（超过 4 秒未心跳，已标记离线——能力检索与派单会跳过它）</code>。随后 <code>/status</code> 读到 <code>在线 2｜离线 n，心跳阈值 4s</code>。</div>
-    <div class="callout warn"><b>顺手修掉一个验收侧的竞态（D21）：</b><code>-All</code> 的清场报「清库后仍有残留」，紧跟 <code>TypeError: Illegal invocation</code>，整轮跑不动。根因有两层：① 另一张 <code>?hb=</code> 页面还开着同一个库的连接，<code>deleteDatabase</code> 被 blocked，数据其实没删；② 重载后旧的执行上下文失效，脚本仍拿着旧 target 求值。处置是清场前先关掉同源页面，重载后用「重新取页面 + 重试读数」的循环等 <code>注册表 0 项</code>——把竞态挡在一个地方。</div>
-    <table>
-      <tr><th>证据项</th><th>读数</th></tr>
-      <tr><td>测试</td><td>js <b>247/247</b>（新增 <code>heartbeat_tick_is_a_pure_signal</code>），其余三目标 235/235，release 同绿</td></tr>
-      <tr><td>边界套件</td><td><code>-Edge</code> <b>13/13</b>（Edge-12 静置也报警、Edge-13 心跳超时计入离线）</td></tr>
-      <tr><td>故事回归</td><td><code>-All</code> <b>16/16</b></td></tr>
-      <tr><td>门禁</td><td>G1–G9 全绿；覆盖率 <b>93.1%</b></td></tr>
-    </table>
-    <div class="callout ok"><b>这一轮之后的真实状态：</b>心跳现在有两个触发点（页面定时器 + 交互前扫描），静置也能报警。仍然没做的是「离开页面的通知」——告警只上屏并写审计 <code>AGENT_OFFLINE</code>，没有邮件 / IM / webhook；定时器也活在页面里，标签被冻结就停。真正的结构性问题仍是<b>同步 XHR</b>：它决定了桌面端 LNA 开关、长请求挂界面、GUI 断言进不了 CI 这三件事。</div>
-  </section>
-  <section>
     <h2><span class="n">22</span>心跳：时钟不走，超时永远不成立（2026-12-14）</h2>
     <p>上一轮把「心跳只有语义等价物」写进诚实边界，这一轮把它补成真正的判定。补的过程中发现，判定本身不是最难的：难的是<b>时钟</b>。引擎时钟是构造时注入的固定值，浏览器页面开一个小时它也不动——不校准则「超过阈值没心跳」永远不成立，扫描等于空转。实测证据：不校准的页面 <code>/status</code> 里的时钟恒为 <code>1797258072078</code>，注册一个 Agent 静置再查，仍然显示「在线」。</p>
     <table>
@@ -521,6 +500,27 @@
       <tr><td>门禁</td><td>G1–G9 全绿；覆盖率 <b>93.1%</b>（分母随新增代码变大，仍在 90% 告警线之上）</td></tr>
     </table>
     <div class="callout ok"><b>这一轮之后的真实状态：</b>心跳有了真判定，但它挂在<b>交互节奏</b>上——页面不操作就不会自己报警，后台守护定时器仍未做；示例团队按设计豁免判定，真实远端 Agent 走无 runner 的注册路径才受查。剩下真正没解决的还是那件事：<b>同步 XHR</b>，它是桌面端 LNA 开关、长请求挂界面、GUI 断言进不了 CI 的共同根因。</div>
+  </section>
+  <section>
+    <h2><span class="n">23</span>定时器接上去，心跳才从「碰巧被扫到」变成「自己会报」（2026-12-14）</h2>
+    <p>上一轮把心跳做成了判定，但扫描挂在交互节奏上：每次输入命令前校准时钟再扫一遍。于是「页面放着不动也会报警」这句话只能写在诚实边界里。这一轮把它接成定时器——rabbita 的订阅能力（<code>@sub.every</code>）加一条纯信号消息 <code>UiMsg::HeartbeatTick</code>，装配层收到后校准时钟、扫注册表，只有真产出「新判离线」才回投事件。</p>
+    <table>
+      <tr><th>决策</th><th>做法</th><th>理由</th></tr>
+      <tr><td>时钟信号走消息，不走引擎引用</td><td><code>shell/ui</code> 只加一个变体，<code>apply</code> 返回 <code>(self, [])</code>；扫描在 <code>shell/app.update</code> 里做</td><td>守住上一轮定的边界「UI 不持有引擎」——UI 依旧可以纯函数测试，不需要 DOM</td></tr>
+      <tr><td>节拍 1 秒</td><td><code>HEARTBEAT_TICK_MS = 1000</code></td><td>注册表只有个位数十几个 Agent，一次扫描是几十次整数比较；1 秒让 <code>?hb=4</code> 的验收在 5 秒内出结果</td></tr>
+      <tr><td>空扫描不重渲染</td><td><code>events.is_empty()</code> 直接返回 <code>@cmd.none</code></td><td>每秒都重渲染一次没意义，页面还会「看起来在闪」</td></tr>
+      <tr><td>先验定时器本身</td><td>新增 <code>-Eval</code> 两段式：<code>window.__i</code> 计数，4 秒后读回 4</td><td>后台标签的定时器会被节流到分钟级——不先排除这个，告警不出来时根本分不清是「被节流」还是「没接线」</td></tr>
+    </table>
+    <div class="callout"><b>关键断言：静置也报警。</b>新增只读守候模式 <code>-Watch</code>（不提交任何命令，只轮询 DOM）。注册一个没有执行器的 <code>a-hb*</code> 之后，脚本<strong>不再提交任何命令</strong>，5 秒内页面自己出现 <code>[告警]Agent 心跳超时：a-hb*（超过 4 秒未心跳，已标记离线——能力检索与派单会跳过它）</code>。随后 <code>/status</code> 读到 <code>在线 2｜离线 n，心跳阈值 4s</code>。</div>
+    <div class="callout warn"><b>顺手修掉一个验收侧的竞态（D21）：</b><code>-All</code> 的清场报「清库后仍有残留」，紧跟 <code>TypeError: Illegal invocation</code>，整轮跑不动。根因有两层：① 另一张 <code>?hb=</code> 页面还开着同一个库的连接，<code>deleteDatabase</code> 被 blocked，数据其实没删；② 重载后旧的执行上下文失效，脚本仍拿着旧 target 求值。处置是清场前先关掉同源页面，重载后用「重新取页面 + 重试读数」的循环等 <code>注册表 0 项</code>——把竞态挡在一个地方。</div>
+    <table>
+      <tr><th>证据项</th><th>读数</th></tr>
+      <tr><td>测试</td><td>js <b>247/247</b>（新增 <code>heartbeat_tick_is_a_pure_signal</code>），其余三目标 235/235，release 同绿</td></tr>
+      <tr><td>边界套件</td><td><code>-Edge</code> <b>13/13</b>（Edge-12 静置也报警、Edge-13 心跳超时计入离线）</td></tr>
+      <tr><td>故事回归</td><td><code>-All</code> <b>16/16</b></td></tr>
+      <tr><td>门禁</td><td>G1–G9 全绿；覆盖率 <b>93.1%</b></td></tr>
+    </table>
+    <div class="callout ok"><b>这一轮之后的真实状态：</b>心跳现在有两个触发点（页面定时器 + 交互前扫描），静置也能报警。仍然没做的是「离开页面的通知」——告警只上屏并写审计 <code>AGENT_OFFLINE</code>，没有邮件 / IM / webhook；定时器也活在页面里，标签被冻结就停。真正的结构性问题仍是<b>同步 XHR</b>：它决定了桌面端 LNA 开关、长请求挂界面、GUI 断言进不了 CI 这三件事。</div>
   </section>
   <section>
     <h2><span class="n">24</span>把最贵的那次往返挪出主线程，顺带发现「来源名」是会被丢的（2026-12-15）</h2>
@@ -3630,6 +3630,74 @@ SELFTEST: docstruct 13</code></pre>
   </div>
 
   <p>远端读数见 <code>quality-log.md</code> 第七十二轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
+</section>
+<section>
+  <h2><span class="n">75</span>第七十三轮：编号是手写的，所以顺序会错</h2>
+
+  <p>上一轮把质量日志的轮次顺序做成了门禁。收尾时我用同一条思路去看这份报告，问了一句以前从没问过的话：<strong>74 个小节的编号是手工写的，那编号对不对？</strong></p>
+
+  <h3>取证：一行 grep，读到 21 23 22</h3>
+
+  <pre><code>grep -oE '&lt;span class="n"&gt;[0-9]+&lt;/span&gt;' 测试系统落地报告-apo.html | grep -oE '[0-9]+' | tr '\n' ' '</code></pre>
+
+  <p>读数是 <code>1 2 … 20 21 23 22 24 25 … 74</code>。<strong>§23 被插在 §22 前面。</strong></p>
+
+  <p>看内容就更清楚：§22 是「心跳：时钟不走，超时永远不成立」，§23 是「定时器接上去，心跳才从『碰巧被扫到』变成『自己会报』」，而 §23 的第一句是「上一轮把心跳做成了判定，但扫描挂在交互节奏上」——<strong>它指的就是 §22</strong>。读者会先读到结论，再读到它的前因。</p>
+
+  <p>这是插 §23 时插错了行。当时确认了两件事：插进去了、标签配平了。没有回头读一遍顺序。</p>
+
+  <p>而当时 G20 的三条报告判据全是绿的：19 类标签开闭相等、<code>&lt;section&gt;</code> 数 == <code>&lt;h2&gt;</code> 数、每个 <code>&lt;h2&gt;</code> 都在。<strong>三条判据没有一条会问「顺序」。</strong></p>
+
+  <div class="callout">
+    <p>这和上一轮的 D128 是同一个形状：<strong>判据覆盖了「有没有」，没覆盖「是不是这个」。</strong></p>
+    <p>上一轮是「轮次号在不在」，这一轮是「小节号在不在」——两次都全绿，两次都错着。</p>
+  </div>
+
+  <h3>修法：先把顺序改回来，再让门禁会问</h3>
+
+  <p>第一步是物理位置：按行把两块换回来（行数 3646 不变，序列变 <code>1..74</code>）。</p>
+
+  <p>第二步是判据：报告里的 <code>&lt;span class="n"&gt;N&lt;/span&gt;</code> 必须 <strong>1..N 连续且严格递增</strong>，三条红因各自独立——</p>
+
+  <table>
+    <tr><th>红因</th><th>条件</th><th>它挡的是什么</th></tr>
+    <tr><td>读到 0 个编号</td><td>数量为 0</td><td>判据失效，或编号写法变了（D130：零输入不能算通过）</td></tr>
+    <tr><td>有标题没编号</td><td>编号个数 != <code>&lt;h2&gt;</code> 个数</td><td>新插一节忘了写编号</td></tr>
+    <tr><td>编号不连续</td><td>第 N 个 != 前一个 + 1</td><td>插错位置、或改了某个号</td></tr>
+  </table>
+
+  <p>判据取「连续」而不是「递增」是有意的。这份报告的编号是 1..N 的流水号，少一个号就说明有一节被删或编号被改；而 <code>TESTING.md</code> 的 <code>### 6.N</code> 是跨主题编号、跳号是历史事实（§6.12 断口登记），所以那边判「递增 + 跳号区间对基线」。<strong>同一句话不能套两份文档——这不是宽松，是两份文档的编号含义不同。</strong></p>
+
+  <h3>自检 13 → 15：样本也得会「顺序错」</h3>
+
+  <p>样本原来是单节 <code>&lt;h2&gt;1&lt;/h2&gt;</code>。<strong>单节样本验不出顺序</strong>，所以改成两节、每节带编号——这是 D122（自检样本必须与真实样本同构）第三次派上用场。</p>
+
+  <p>⑭ 把两节顺序对调 → 必须红，断言「报告小节编号不连续」（2 → 1）。</p>
+
+  <p>⑮ 抠掉第二节的 <code>&lt;span class="n"&gt;2&lt;/span&gt;</code>（标题留着）→ 必须红，断言「有标题没编号」。两条断言的红因不同，否则它们就是同一个检查（D120）。</p>
+
+  <p>⑮ 的第一版是错的，值得记一笔：我用 <code>grep -v '&lt;span class="n"&gt;2&lt;/span&gt;'</code> 去删，把<strong>整行 <code>&lt;h2&gt;</code> 一起删掉了</strong>。于是先红的是「<code>&lt;section&gt;</code> 2 个 / <code>&lt;h2&gt;</code> 1 个」，⑮ 打出「红了，但原因不是编号缺失」。判据没错，是我构造的负向样本撞到了另一条判据——<strong>负向读数红了，不等于红的理由是你想验的那条。</strong>改成 <code>sed</code> 只抠 span、保留标题，红因才落到该落的地方。</p>
+
+  <h3>真实形状的负向</h3>
+
+  <p>在真仓库上做（不是样本）：把报告里 <code>22</code> / <code>23</code> 两个编号对调，得到</p>
+
+  <pre><code>✗ 报告小节编号不连续：第 22 个是 23，前一个是 21——有一节被插错位置或编号被改</code></pre>
+
+  <p><code>RC=1</code>；还原后 <code>RC=0</code>。</p>
+
+  <h3>门禁与读数</h3>
+
+  <p>本轮不改 MoonBit 代码，指纹未动（<code>165799a2ae18…</code>），免重打包。G20 正跑：判据刚落地时读到 74 节、<code>1..74</code> 连续；写完本节之后是 75 节、<code>1..75</code> 连续，19 类标签配平、69 项轮次、70 条二级标题，<code>RC=0</code>；自检 <strong>15/15</strong>（85.8 秒，比上轮 73 秒慢 12.8 秒——两条用例各多跑一次全量正跑）。</p>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 它只保证「编号连续、和阅读顺序一致」，不保证「内容顺序合理」——一节该写在前还是后是叙事判断，门禁判不了。</p>
+    <p>② 编号仍然靠人写：新插一节忘写编号会被「个数 != h2 数」接住，写成重复号会被「连续」接住，但「两节内容同时对调、编号也一起对调」是合法的，这条不管。</p>
+    <p>③ 报告是单文件、单人流，判据不处理并发插入。</p>
+  </div>
+
+  <p>远端读数见 <code>quality-log.md</code> 第七十三轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
 </section>
 </main>
 <footer>

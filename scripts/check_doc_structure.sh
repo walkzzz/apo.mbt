@@ -34,7 +34,7 @@
 #
 # 用法：
 #   bash scripts/check_doc_structure.sh             # 正跑（CI/门禁）
-#   bash scripts/check_doc_structure.sh --selftest   # 十三条自检
+#   bash scripts/check_doc_structure.sh --selftest   # 十五条自检
 #   bash scripts/check_doc_structure.sh --update     # 结构确实变了：重新登记基线
 
 set -uo pipefail
@@ -158,12 +158,18 @@ if [[ "${1:-}" == "--selftest" ]]; then
     printf '%s\n' '### 第二轮（T002）— 甲' '正文' '### 第三轮（T003）— 乙' '正文' '### 第四轮（T004）— 丙' '正文' \
       >> "$tmp/spec/apo-orchestrator/quality-log.md"
     APO_DOC_ROOT="$tmp" bash "$0" --update > /dev/null 2>&1
+    # 报告样本：两节，每节带 <span class="n">N</span>——D131 的小节编号判据只认这种形状。
+    # 单节样本验不出「顺序颠倒」，所以两节起步（自检样本必须与真实样本同构，D122）。
     printf '%s\n' \
       '<html><body>' \
       '<section>' \
-      '<h2>1</h2>' \
+      '<h2><span class="n">1</span>甲</h2>' \
       '<p class="callout">只有这一种段落：开标签带 class</p>' \
       '<div><pre><code>x</code></pre></div>' \
+      '</section>' \
+      '<section>' \
+      '<h2><span class="n">2</span>乙</h2>' \
+      '<p class="callout">第二节</p>' \
       '</section>' \
       '</body></html>' \
       > "$tmp/测试系统落地报告-apo.html"
@@ -229,10 +235,10 @@ if [[ "${1:-}" == "--selftest" ]]; then
   mkdocs
   p_open=$(count_open p "$tmp/测试系统落地报告-apo.html")
   p_close=$(count_close p "$tmp/测试系统落地报告-apo.html")
-  if [[ "$p_open" == "1" && "$p_close" == "1" ]]; then
+  if [[ "$p_open" == "2" && "$p_close" == "2" ]]; then
     echo "  ✓ <p class=\"…\"> 被算成一个开标签（p 开 ${p_open} / p 闭 ${p_close}；正则不是精确的 '<p>'）"
   else
-    echo "  ✗ p 计数不对（开 ${p_open} / 闭 ${p_close}，应为 1/1）——正则退回了精确匹配（D124）"
+    echo "  ✗ p 计数不对（开 ${p_open} / 闭 ${p_close}，应为 2/2）——正则退回了精确匹配（D124）"
     exit 1
   fi
 
@@ -340,8 +346,48 @@ if [[ "${1:-}" == "--selftest" ]]; then
     fi
   fi
 
-  echo "  ✓ 自检十三条：一致不报错/删节/改名/插节/少闭合/class 开标签/补回为绿/编号重复/编号倒序/跳号变化/跳号登记后为绿/删一轮标题/轮次倒序"
-  echo "SELFTEST: docstruct 13"
+  # ⑭ 把报告两节的顺序对调 → 必须红（编号变成 2 1）
+  mkdocs
+  awk '
+    /<h2><span class="n">1<\/span>甲<\/h2>/ { hold = $0; next }
+    /<h2><span class="n">2<\/span>乙<\/h2>/ { print; print hold; next }
+    { print }
+  ' "$tmp/测试系统落地报告-apo.html" > "$tmp/rp1" || true
+  mv "$tmp/rp1" "$tmp/测试系统落地报告-apo.html"
+  if APO_DOC_ROOT="$tmp" bash "$0" > "$tmp/sl1.log" 2>&1; then
+    echo "  ✗ 报告小节顺序颠倒了却通过"
+    exit 1
+  else
+    if grep -q '报告小节编号不连续' "$tmp/sl1.log"; then
+      echo "  ✓ 报告小节顺序颠倒会红（2 → 1）"
+    else
+      echo "  ✗ 红了，但原因不是小节编号不连续——红在别处，不能算这条判据的证据"
+      sed 's/^/      /' "$tmp/sl1.log"
+      exit 1
+    fi
+  fi
+
+  # ⑮ 把第二节的 <span class="n">2</span> 抠掉（标题本身留着）→ 必须红（编号 1 个 != <h2> 2 个）
+  #    这条与 ⑭ 红因不同：⑭ 是「顺序错」，⑮ 是「编号缺失」。
+  #    注意只能抠 span、不能整行删——整行删会让「section 2 / h2 1」先红，红因就换人了（D120）。
+  mkdocs
+  sed 's|<span class="n">2</span>||' "$tmp/测试系统落地报告-apo.html" > "$tmp/rp2" || true
+  mv "$tmp/rp2" "$tmp/测试系统落地报告-apo.html"
+  if APO_DOC_ROOT="$tmp" bash "$0" > "$tmp/sl2.log" 2>&1; then
+    echo "  ✗ 有标题没编号却通过"
+    exit 1
+  else
+    if grep -q '有标题没编号' "$tmp/sl2.log"; then
+      echo "  ✓ 有一节没编号会红（编号个数与 <h2> 数不等）"
+    else
+      echo "  ✗ 红了，但原因不是编号缺失——红在别处，不能算这条判据的证据"
+      sed 's/^/      /' "$tmp/sl2.log"
+      exit 1
+    fi
+  fi
+
+  echo "  ✓ 自检十五条：一致不报错/删节/改名/插节/少闭合/class 开标签/补回为绿/编号重复/编号倒序/跳号变化/跳号登记后为绿/删一轮标题/轮次倒序/报告顺序颠倒/报告漏编号"
+  echo "SELFTEST: docstruct 15"
   exit 0
 fi
 
@@ -630,8 +676,35 @@ if [[ -f "$QLOG" ]]; then
   fi
 fi
 
+# ---- 报告小节编号（D131）：<span class="n">N</span> 必须 1..N 连续、严格递增 ----
+# 为什么加：74 个小节是**手工编号**的。取证时发现 §23 被插在 §22 前面——读者按顺序读，
+# 会先遇到「定时器接上去，心跳才从碰巧被扫到变成自己会报」，再遇到它的前因「时钟不走，
+# 超时永远不成立」。而当时三条判据全绿：标签配平、section 数 == h2 数、编号也都在，
+# **没有一条会问「顺序」**。
+#
+# 判据取「连续」而不是「递增」：这份报告的编号是 1..N 的流水号（不像 TESTING 的 6.N
+# 那样跨主题跳号），少一个号就说明有一节被删或编号被改。
+grep -oE '<span class="n">[0-9]+</span>' "$REPORT" 2>/dev/null | grep -oE '[0-9]+' > "$tmpd/secln.txt" || true
+n_secln=$(wc -l < "$tmpd/secln.txt" 2>/dev/null | tr -d ' ' || echo 0)
+n_secln=${n_secln:-0}
+if [[ "$n_secln" -eq 0 ]]; then
+  bad '报告里一个小节编号（<span class="n">N</span>）都没读到——判据失效或编号写法变了'
+elif [[ "$n_secln" -ne "${h2:-0}" ]]; then
+  bad "报告小节编号 ${n_secln} 个 / <h2> ${h2:-0} 个——有标题没编号，或编号多于标题"
+else
+  secln_bad=$(awk '
+    NR == 1 { if ($1 != 1) { printf "第 1 个是 %d（应当从 1 开始）", $1; exit } prev = $1; next }
+    { if ($1 != prev + 1) { printf "第 %d 个是 %d，前一个是 %d", NR, $1, prev; exit } prev = $1 }
+  ' "$tmpd/secln.txt")
+  if [[ -n "$secln_bad" ]]; then
+    bad "报告小节编号不连续：${secln_bad}——有一节被插错位置或编号被改"
+  else
+    ok "报告小节编号 1..${n_secln} 连续且严格递增"
+  fi
+fi
+
 if [[ "$fail" -eq 0 ]]; then
-  echo "✓ 文档结构完好（标题清单对齐 + HTML 配平 + 一节一标题 + 小节编号递增 + 轮次台账）"
+  echo "✓ 文档结构完好（标题清单对齐 + HTML 配平 + 一节一标题 + 小节编号递增 + 轮次台账 + 报告编号连续）"
   exit 0
 fi
 echo "✗ 文档结构有损（结构确实变了就跑 --update，并在提交信息里说明原因）"
