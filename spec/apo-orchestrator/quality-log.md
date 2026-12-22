@@ -3776,6 +3776,10 @@ RC=1
 
 报告配平读完这一次之后有了 0 差的读法：`sections 72/72、div 407/407、table 127/127、tr 640/640、pre 99/99、h2 72/72、h3 178/178、p 507/507`。**最后那个 507/507 是 D124 修好之后才第一次出现的**——之前每轮都是 `p=4xx/4xx+15`。
 
+**远端（6c007b7）三绿**：`pages-deploy #95` success 39s、`stable_check #95` success 2m 13s、`ui_gate #88` success 1m 50s，判定三个 workflow 均为 success（退出码 0）。
+
+顺带记一件：查这个读数时连续三次**读不到**——`TimeoutError: The read operation timed out` / `URLError: handshake operation timed out` / `ConnectionResetError: [WinError 10054]`，`ci_status.sh` 每次都判「证据不足（退出码 2）」，既不判红也不判绿。第四次才读到。**「读不到」和「红」被分开报**这条规矩（G15）在这一轮被真用了三次，而且它是对的：如果那三次被写成「失败」，我会去查代码；实际只需要再等一下网络。
+
 ### 同一轮的第二件事（D126）：CDP 就绪 ≠ 页面就绪
 
 第二遍全量门禁红在 G14，而**第一遍是绿的**——同一份产物、同一份源码、指纹一致（`165799a2ae18…`）：
