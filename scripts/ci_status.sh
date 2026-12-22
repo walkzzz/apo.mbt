@@ -34,6 +34,7 @@ EXPECT_SHA=""
 ONLY_RUN=""
 STEPS=0
 SELFTEST=0
+WAIT_SEC=0
 WFS=()
 
 while [ $# -gt 0 ]; do
@@ -65,6 +66,21 @@ while [ $# -gt 0 ]; do
     --expect-sha)
       EXPECT_SHA="${2:-}"
       [ -n "$EXPECT_SHA" ] || { echo "✗ --expect-sha 需要一个提交号" >&2; exit 2; }
+      shift 2
+      ;;
+    --wait)
+      # T092（D135）：把「还在排队」变成「等它有结论」。
+      #
+      # 起因是两轮连续的误读：`stable_check.yml` #101 / #103 分别在两个轮次里被读成
+      # 「queued，证据不足，不声称绿」，两轮都这么记完就走。事后查 run 列表，
+      # 这两个 run 的结论其实都是 **failure**（15m 03s / 15m 04s），红在平台侧
+      # （6/6 job 都报 Internal server error）。**排队 15 分钟不是没有结论，
+      # 只是我读得太早、读完就走。**
+      #
+      # 所以给一个显式的等待窗口：最多等 N 秒，每 30 秒复查一次，直到
+      # 「要判的那个 run」有了结论（或用完预算，此时仍然如实退回退出码 2）。
+      WAIT_SEC="${2:-0}"
+      [[ "$WAIT_SEC" =~ ^[0-9]+$ ]] || { echo "✗ --wait 需要非负整数秒（如 --wait 900）" >&2; exit 2; }
       shift 2
       ;;
     --workflow)
@@ -119,9 +135,10 @@ command -v python3 >/dev/null 2>&1 \
   || { echo "✗ 需要 python3 解析页面内嵌 JSON" >&2; exit 2; }
 
 REPO="$REPO" LIMIT="$LIMIT" WFS="${WFS[*]}" EXPECT_SHA="$EXPECT_SHA" STEPS="$STEPS" \
-  ONLY_RUN="$ONLY_RUN" SELFTEST="$SELFTEST" \
+  ONLY_RUN="$ONLY_RUN" SELFTEST="$SELFTEST" WAIT_SEC="$WAIT_SEC" \
   python3 - <<'PY'
-import json, os, re, sys, urllib.error, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.request
+from datetime import datetime, timezone
 
 repo = os.environ["REPO"]
 limit = int(os.environ["LIMIT"])
@@ -129,11 +146,32 @@ wfs = os.environ["WFS"].split()
 expect = os.environ.get("EXPECT_SHA", "").strip()
 want_steps = os.environ.get("STEPS", "0") == "1"
 only_run = os.environ.get("ONLY_RUN", "").strip()
+wait_sec = int(os.environ.get("WAIT_SEC", "0"))
 
-def fetch(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "apo-ci-status"})
-    with urllib.request.urlopen(req, timeout=25) as r:
-        return r.read().decode("utf-8", "replace")
+def fetch(url, tries=3):
+    """读一个公开页面。T092（D136）：一次传输层抖动不该被读成「证据不足」。
+
+    反证就在同一轮里：`--run 9999 --wait 31` 的等待段正常走完，紧接着主流程读 run 页
+    抛 `[SSL: UNEXPECTED_EOF_WHILE_READING]`，整份判定直接退回「证据不足（退出码 2）」。
+    读不到确实不能判红也不能判绿，但「读一次失败」和「读不到」不是一回事——
+    同一个页面几十秒前刚读成功过，重试一次就过去了。
+    404/403/401/400 是权威答复（run 号不存在之类），重试没有意义，直接抛。
+    """
+    last = None
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "apo-ci-status"})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code in (400, 401, 403, 404):
+                raise
+            last = e
+        except Exception as e:  # noqa: BLE001  SSL EOF / 超时 / 连接重置 / 半截读
+            last = e
+        if i + 1 < tries:
+            time.sleep(2 + 3 * i)
+    raise last
 
 def secs(t):
     """把 '15m 3s' / '1m 28s' / '34s' / '1h 2m 3s' 折成秒。读不出来返回 None。"""
@@ -177,6 +215,30 @@ def runs(wf):
             "when": r["createdAt"]["timestamp"],
         })
     return out
+
+def age_min(when):
+    """`2026-12-22T14:16:21Z` → 距今多少分钟（读不出来返回 None，不猜）。"""
+    try:
+        dt = datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return int((datetime.now(timezone.utc) - dt).total_seconds() // 60)
+    except Exception:  # noqa: BLE001
+        return None
+
+def wait_pick(rs, only_run, expect):
+    """要判的那一个 run：(run, 为什么取不到)。
+
+    抽成纯函数是为了自检能钉住它——等待循环本身只能靠真跑验证，但「取哪个 run」
+    是这段新逻辑里唯一会有分支判断的地方（D135：--wait 等错对象等于没等）。
+    """
+    if not rs:
+        return None, "没有运行记录"
+    if only_run:
+        hit = [x for x in rs if str(x["n"]) == only_run]
+        return (hit[0], "") if hit else (None, f"窗口里没有 #{only_run}")
+    if expect:
+        hit = [x for x in rs if str(x["sha"]).startswith(expect[:7])]
+        return (hit[0], "") if hit else (None, f"里还没有 {expect[:7]} 的 run（可能没触发）")
+    return rs[0], ""
 
 def failed_steps(run_id):
     # 步骤级证据同样是公开的：run 页给出 job id，job 页里每个 <check-step> 带
@@ -301,11 +363,132 @@ if os.environ.get("SELFTEST", "0") == "1":
     ok = ("结论为 failure" in txt) and ("不能判红也不能判绿" not in txt) and ("退出码 2" in txt)
     bad += 0 if ok else 1
     print(f"  {'✓' if ok else '✗'} 结论红但归因读不到 → 说「已知红」，不说「没有结论」 —— {txt}")
+    # T092（D135）：--wait 等错对象等于没等。三条分支各钉一次。
+    rows = [
+        {"n": 103, "sha": "231dada", "st": "queued", "concl": ""},
+        {"n": 102, "sha": "8ce8dd2", "st": "completed", "concl": "success"},
+    ]
+    wp = [
+        ("按 run 号取", wait_pick(rows, "103", ""), 103),
+        ("按 sha 取", wait_pick(rows, "", "8ce8dd2"), 102),
+        ("按 sha 取不到 → 明说没触发", wait_pick(rows, "", "ffffff0"), None),
+        ("都不给 → 取最新一次", wait_pick(rows, "", ""), 103),
+        ("窗口空 → 不猜", wait_pick([], "", ""), None),
+    ]
+    for name, (got, _why), want in wp:
+        g = got["n"] if got else None
+        ok = g == want
+        bad += 0 if ok else 1
+        print(f"  {'✓' if ok else '✗'} {name}：{g}" + ("" if ok else f"（期望 {want}）"))
+    # age_min：读得出来是数字、读不出来给 None。两轮「已等 15 分钟」的提示全靠它。
+    am = age_min("2026-12-22T14:16:21Z")
+    ok = (am is None or (isinstance(am, int) and am >= 0))
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 时间戳能算年龄（可能是 None，不猜）—— {am}")
+    ok = age_min("不是时间") is None
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 时间戳读不出来 → None，不猜")
+    # D136：一次传输层抖动不该变成「证据不足」。前两次抛错、第三次成功 → 必须拿到内容。
+    class _Resp:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return b"ok"
+    real_open, real_sleep = urllib.request.urlopen, time.sleep
+    seen = {"n": 0}
+    def flaky(*a, **k):
+        seen["n"] += 1
+        if seen["n"] < 3:
+            raise urllib.error.URLError("ssl eof")
+        return _Resp()
+    try:
+        time.sleep = lambda s: None
+        urllib.request.urlopen = flaky
+        body = fetch("https://example.invalid/x")
+    finally:
+        urllib.request.urlopen, time.sleep = real_open, real_sleep
+    ok = body == "ok" and seen["n"] == 3
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 抖动重试：第 {seen['n']} 次拿到内容（期望 3）—— {body!r}")
+    # 404 是权威答复：只读一次，不许重试。
+    seen2 = {"n": 0}
+    def gone(*a, **k):
+        seen2["n"] += 1
+        raise urllib.error.HTTPError("https://example.invalid/x", 404, "nf", {}, None)
+    raised = False
+    try:
+        time.sleep = lambda s: None
+        urllib.request.urlopen = gone
+        fetch("https://example.invalid/x")
+    except urllib.error.HTTPError:
+        raised = True
+    finally:
+        urllib.request.urlopen, time.sleep = real_open, real_sleep
+    ok = raised and seen2["n"] == 1
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 404 不重试：读了 {seen2['n']} 次就抛（期望 1）")
     print("自检：" + ("全部通过" if bad == 0 else f"{bad} 条不通过"))
     sys.exit(0 if bad == 0 else 1)
 
 print(f"▶ 远端 CI 状态（{repo}）")
 print("")
+
+def age_min(when):
+    """`2026-12-22T14:16:21Z` → 距今多少分钟（读不出来返回 None，不猜）。"""
+    try:
+        dt = datetime.strptime(when, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        return int((datetime.now(timezone.utc) - dt).total_seconds() // 60)
+    except Exception:  # noqa: BLE001
+        return None
+
+def wait_until_concluded(budget):
+    """T092（D135）：等到「要判的那个 run」有结论，而不是等到自己有耐心。
+
+    为什么要这层：`--limit` 只读「最近几次」，其中最新一次很可能刚推上去还在排队。
+    排队不是结论，但「读得太早然后就走」和「没有结论」在输出上长得一样——
+    两轮连续把 `stable_check.yml` 的 #101 / #103 记成「queued，证据不足」，
+    而它们的真实结论都是 failure（15m 03s / 15m 04s，红在平台侧）。
+    """
+    if budget <= 0:
+        return
+    print(f"▶ 等待窗口：最多 {budget} 秒，每 30 秒复查一次（--wait；排队不是结论，D135）")
+    deadline = time.time() + budget
+    polls = 0
+    while True:
+        polls += 1
+        waiting = []
+        for wf in wfs:
+            try:
+                rs = runs(wf)
+            except Exception as e:  # noqa: BLE001
+                waiting.append(f"{wf} 读不到（{type(e).__name__}）")
+                continue
+            if not rs:
+                waiting.append(f"{wf} 没有运行记录")
+                continue
+            r = None
+            if only_run or expect:
+                r, why = wait_pick(rs, only_run, expect)
+                if r is None:
+                    waiting.append(f"{wf} {why}")
+                    continue
+            else:
+                r = rs[0]
+            if not r["concl"]:
+                age = age_min(r["when"])
+                waiting.append(f"{wf} #{r['n']}={r['st']}" + (f"（已 {age} 分钟）" if age is not None else ""))
+        if not waiting:
+            print(f"  ✓ 第 {polls} 次复查：要判的 run 都已有结论")
+            return
+        if time.time() >= deadline:
+            print(f"  … 等待窗口用完（{budget}s），仍无结论：" + "；".join(waiting))
+            return
+        print(f"  … 第 {polls} 次复查，仍无结论：" + "；".join(waiting))
+        time.sleep(30)
+
+wait_until_concluded(wait_sec)
 
 # 分类容器必须在主循环之前建好：循环里就要往里 append（「未跑完」与「读不到」
 # 都发生在读到 run 的那一刻，不是事后归纳出来的）。
@@ -364,7 +547,12 @@ if pending:
     print("")
     print("▶ 尚未跑完（不是红：没有结论就不判）")
     for wf, r in pending:
-        print(f"  … {wf} #{r['n']}（{r['sha']}）：{r['st']}，等它跑完再看")
+        age = age_min(r["when"])
+        extra = f"（已 {age} 分钟）" if age is not None else ""
+        print(f"  … {wf} #{r['n']}（{r['sha']}）：{r['st']}{extra}，等它跑完再看")
+    # T092（D135）：这句话是给「读得太早」这件事本身配的。前两轮就是在这里收工，
+    # 把一个 15 分钟后会变成 failure 的 run 记成了「证据不足」。
+    print("  提示：排队不是结论。收尾时用 `--wait 900` 等它有结论，或用 `--run N` 事后复查。")
 if bad:
     print("")
     print("▶ 失败归因（读 job 页的 step 与公开 annotation；日志正文需要登录）")

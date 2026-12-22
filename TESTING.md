@@ -126,7 +126,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 桌面壳真实启动（T059/T060/T061/T065） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；检查产物是否落后于源码；deep 前先问 Ollama 放不放行本页起源；deep 末尾跑 `-TimeoutProbe` 验「预取超时之后不再进同步通道」，产物旧判红、模型比 500ms 快如实报缺席） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
-| 远端归因分类器（T064） | G15 `ci_status.sh --selftest`（纯本地 6 条：整 run 服务端故障 / 真容量 / 局部 / 真红优先） | **不进 CI**（它验的是读 CI 的那个分类器本身，不需要网络，也不该依赖 Actions 当时的状态） |
+| 远端归因分类器（T064/T092） | G15 `ci_status.sh --selftest`（纯本地 16 条：整 run 服务端故障 / 真容量 / 局部 / 真红优先 / 「要判哪个 run」5 条 / 时间戳年龄 2 条 / 抖动重试 / 404 不重试） | **不进 CI**（它验的是读 CI 的那个分类器本身，不需要网络，也不该依赖 Actions 当时的状态） |
 | 同步 LLM 调用记账（T067） | G16 `check_sync_llm_paths.sh`（纯本地静态扫描：每处 `match self.llm {` 之后 6 行内必须有行首赋值 `self.sync_llm_calls = …`；扫不到任何调用点也判红） | **不进 CI**（判据是源码形状，CI 与本机读同一份源码，但它是「本地读数门禁」，留着单跑即可；真进 CI 也不冲突） |
 | 文档读数与代码常量（T073） | G17 `check_doc_constants.sh`（读 `engine.mbt` 的 `/help` 文案与两个常量、读 README 的复述，三者对齐；`--selftest` 三条：一致 / 心跳漂移 / 命令数漂移） | **不进 CI**（同 G16：判据是源码与文档的形状，本机与 CI 读同一份仓库；进 CI 也不冲突，只是多一步无用功） |
 | 文档结构（T086/T088/T089/T090） | G20 `check_doc_structure.sh`（6 份登记文档的二级标题清单与基线 `doc-structure.tsv` 逐条对齐 + 报告 HTML 19 类成对标签开闭相等 + `<section>` 数 == `<h2>` 数 + `TESTING.md` 的 `### 6.N` 严格递增/无重复/**跳号区间与基线一致** + `quality-log.md` 的**轮次首次出现顺序**严格递增且与基线序列一致 + 报告 `<span class="n">N</span>` 小节编号 **1..N 连续**；`--selftest` 十五条：一致 / 删节 / 改名 / 插节 / 少 `</div>` / `<p class=…>` 计数 / 补回为绿 / 编号重复 / 编号倒序 / 跳号区间变化 / 跳号登记后为绿 / 删一轮标题 / 轮次倒序 / 报告小节顺序颠倒 / 报告漏编号） | **不进 CI**（同 G16/G17：判据是文档与基线文件的形状，本机与 CI 读同一份仓库；且它要读根目录那份报告 HTML，CI 上也没有意义） |
@@ -1851,6 +1851,18 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **修完的正跑**：`/help` 表 16 条与基线一致、parse 16 条、README 16 行、FR-002 16 条、散文参数名全对，`RC=0`。
 
 **顺带一条：新脚本第一次跑 G12 就红了。** `bad "没有命令表基线（$BASE）——…"` 里 `$BASE` 后面紧跟全角括号，G12（`check_multibyte_var.sh`）判它「多字节字符紧邻变量展开」，在 macOS 的 bash 3.2 下会把变量名读串。这条门禁是好几轮之前为这个坑加的，这次抓住的是**写门禁的人**——`$BASE` → `${BASE}` 才绿。旧判据抓新判据的作者，这是它存在的意义。
+
+### 6.53 T092 · 排队 15 分钟不是没有结论，是我读得太早（D135 / D136）
+
+**起因**是上一轮自己登记的一句话：「同一 workflow 连续两次卡在 queued，不像偶发」——并猜是并发组塞住，或 workflow 自己的问题。查完发现两个猜测都不成立：`stable_check.yml` 全文**没有 `concurrency:` 段**，6 个 job 也没被谁塞住。
+
+**取证抓到的是另一种东西。** 抓最近 25 条 run 的真值：`#104`（`1b895ee`）FAILURE 16m15s、`#103`（`231dada`）FAILURE 15m3s、`#102`（`8ce8dd2`）SUCCESS 1m41s、`#101`（`e475363`）FAILURE 15m4s、`#100/#99` SUCCESS。三个连续 run 全是 failure，每次 15–16 分钟；归因都是**平台侧 server-all**（6/6 job 报 `Internal server error`，`--run 103 --steps` 退出码 3）。而我在两个轮次里读到的都是 `queued`，并就此收工。`--limit` 只读「最近几次」的最新一条，最新一条很可能刚推上去还在排队——**「读得太早然后走」和「没有结论」在输出上长得一模一样**，于是一个 15 分钟后会变成 failure 的 run 被记成了「证据不足」。这不是判据的问题，是**取证的时间窗太短**。
+
+**修法四条**：① `ci_status.sh` 加 `--wait <秒>`（最多等 N 秒、每 30 秒复查，直到要判的那个 run 有结论；预算用完仍如实退回退出码 2，不编结论；非数字参数退出码 2）；② pending 输出加「（已 X 分钟）」与「排队不是结论，收尾用 `--wait 900`」；③ 把「取哪个 run」抽成纯函数 `wait_pick()`，让自检能钉住「等错对象等于没等」；④ **D136**：负向取证撞出第二个缺陷——`--run 9999 --wait 31` 的等待段正常走完后，主流程读 run 页抛 `[SSL: UNEXPECTED_EOF_WHILE_READING]`，整份判定退回「证据不足」，**一次传输层抖动被读成了「读不到」**。`fetch()` 改为最多 3 次、退避 2s/5s，`400/401/403/404` 权威答复不重试。复跑同一条命令，输出从 `URLError` 变成真原因：`最近 25 次里没有 #9999（用 --limit 放大窗口）`。
+
+**自检 16/16**（原 7 条 + 「要判哪个 run」5 条 + 时间戳年龄 2 条 + 抖动重试与 404 不重试）。三条真跑读数：`--expect-sha 1b895ee --wait 120` 第 1 次复查即「都有结论」（不空等）→ 判平台侧，退出码 3；`--run 9999 --wait 31` 39 秒走完（不挂死、不超预算），如实「仍无结论」，退出码 2；`--wait abc` 被拦，退出码 2。
+
+**边界**：`--wait` 只保证**等到**结论，不保证是绿的；平台侧归因依赖 job 页公开 annotation，若不再公开只能退到「已知红、不知红在哪」；三次重试都失败仍是「读不到」，不会变成绿。
 
 ## 7. 规范漂移迁移说明
 

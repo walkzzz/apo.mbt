@@ -201,7 +201,8 @@ pwsh -NoProfile -File scripts/proton/desktop_smoke.ps1 -Port 9223 -CollabProbe  
 DIST_ARTIFACT_EXPECT=absent bash scripts/check_distribution.sh  # 无桌面产物时的预期形态（CI 用）
 bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红在哪一步（零凭据，读公开页面）
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
-bash scripts/ci_status.sh --selftest        # 单跑 G15：归因分类器自检（整 run 服务端故障 / 真容量 / 局部）
+bash scripts/ci_status.sh --expect-sha 1b895ee --wait 900   # 收尾用：等这个提交的 run 有结论再判（排队不是结论，D135）
+bash scripts/ci_status.sh --selftest        # 单跑 G15：归因分类器自检（整 run 服务端故障 / 真容量 / 局部 / 等待对象 / 抖动重试）
 bash scripts/check_sync_llm_paths.sh        # 单跑 G16：引擎每处 match self.llm 都必须在 6 行内记进 sync_llm_calls
 bash scripts/check_sync_llm_paths.sh --selftest   # 自测：记账通过 / 未记账被抓 / 无调用点报 0（由主流程判红）
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）

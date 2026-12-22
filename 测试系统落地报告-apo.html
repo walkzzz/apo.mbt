@@ -3789,6 +3789,62 @@ SELFTEST: docstruct 13</code></pre>
 
   <p>远端读数见 <code>quality-log.md</code> 第七十四轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
 </section>
+<section>
+  <h2><span class="n">77</span>第七十五轮：排队 15 分钟不是没有结论，是我读得太早</h2>
+
+  <p>上一轮末尾自己登记了一句话：「同一 workflow 连续两次卡在 queued，不像偶发——下一轮可以查它是排队策略（并发组塞住）还是仓库里那个 workflow 自己的问题」。本轮先去查这两个猜测，结果两个都不成立，抓到的是第三种东西。</p>
+
+  <h3>7.1 取证：没有并发组，也没有塞住</h3>
+
+  <p><code>.github/workflows/stable_check.yml</code> 全文没有 <code>concurrency:</code> 段；6 个 job（<code>check</code> 矩阵 ubuntu/macos/windows + <code>escape-watch</code> + <code>traceability</code> + <code>coverage</code>）也没有被谁挡住。改用同一套页面解析抓最近 25 条 run 的真值：</p>
+
+  <table>
+    <tr><th>run</th><th>结论</th><th>时长</th><th>提交</th></tr>
+    <tr><td>#104</td><td>FAILURE</td><td>16m 15s</td><td><code>1b895ee</code></td></tr>
+    <tr><td>#103</td><td>FAILURE</td><td>15m 3s</td><td><code>231dada</code></td></tr>
+    <tr><td>#102</td><td>SUCCESS</td><td>1m 41s</td><td><code>8ce8dd2</code></td></tr>
+    <tr><td>#101</td><td>FAILURE</td><td>15m 4s</td><td><code>e475363</code></td></tr>
+    <tr><td>#100 / #99</td><td>SUCCESS</td><td>2m 18s / 1m 41s</td><td><code>4c93848</code> / <code>eb60d58</code></td></tr>
+  </table>
+
+  <p>三个连续 run 全是 failure，每次 15–16 分钟；<code>--run 103 --steps</code> 的归因是「平台侧 · 服务端故障（整 run：6/6 个 job 都报 Internal server error）」，退出码 3。而我在第七十三、七十四两轮里读到的都是 <code>queued</code>，并就此收工。</p>
+
+  <div class="callout">
+    <p><strong>D135</strong>：<code>--limit</code> 只读「最近几次」的最新一条，最新一条很可能刚推上去还在排队。<strong>「读得太早然后走」和「没有结论」在输出上长得一模一样</strong>——于是一个 15 分钟后会变成 failure 的 run 被记成了「证据不足」。判据没错，取证的时间窗太短。</p>
+  </div>
+
+  <h3>7.2 修法四条</h3>
+
+  <p>① <code>ci_status.sh --wait &lt;秒&gt;</code>：最多等 N 秒、每 30 秒复查一次，直到「要判的那个 run」有结论（<code>--run</code> 优先，其次 <code>--expect-sha</code> 的 sha 前缀，再次最新一条）；预算用完仍无结论就如实退回退出码 2，不编结论；非数字参数直接拦（退出码 2）。</p>
+
+  <p>② pending 输出加两句：每行带「（已 X 分钟）」，末尾一行「提示：排队不是结论。收尾时用 <code>--wait 900</code> 等它有结论，或用 <code>--run N</code> 事后复查」。</p>
+
+  <p>③ 把「取哪个 run」抽成纯函数 <code>wait_pick(rs, only_run, expect)</code>——等待循环本身只能真跑验证，但<strong>等错对象等于没等</strong>，这条分支必须有自检钉住。</p>
+
+  <p>④ <strong>D136</strong>：负向取证撞出来的第二个缺陷。<code>--run 9999 --wait 31</code> 的等待段正常走完，紧接着主流程读 run 页抛 <code>[SSL: UNEXPECTED_EOF_WHILE_READING]</code>，整份判定退回「证据不足」——<strong>一次传输层抖动被读成了「读不到」</strong>。<code>fetch()</code> 改成最多 3 次、退避 2s/5s；<code>400/401/403/404</code> 是权威答复，不重试直接抛。同一命令复跑，输出从 <code>URLError</code> 变成真原因：<code>最近 25 次里没有 #9999（用 --limit 放大窗口）</code>。</p>
+
+  <h3>7.3 读数</h3>
+
+  <p><code>ci_status.sh --selftest</code> <strong>16/16</strong>（原 7 条 + 「要判哪个 run」5 条 + 时间戳年龄 2 条 + 抖动重试、404 不重试）。三条真跑：</p>
+
+  <table>
+    <tr><th>命令</th><th>读数</th><th>退出码</th></tr>
+    <tr><td><code>--expect-sha 1b895ee --wait 120</code></td><td>第 1 次复查「要判的 run 都已有结论」（不空等）→ 判平台侧 server-all</td><td>3</td></tr>
+    <tr><td><code>--run 9999 --workflow stable_check.yml --wait 31</code></td><td>「窗口里没有 #9999」→ 31s 用完 → 如实「仍无结论」，总耗时 39s</td><td>2</td></tr>
+    <tr><td><code>--wait abc</code></td><td><code>✗ --wait 需要非负整数秒（如 --wait 900）</code></td><td>2</td></tr>
+  </table>
+
+  <p>本轮不改 MoonBit 代码，桌面产物指纹未动（<code>165799a2ae18…</code>），免重打包。</p>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① <code>--wait</code> 只保证<strong>等到</strong>要判的 run 有结论，不保证它是绿的；等到的若是平台侧红，照样退出码 3。</p>
+    <p>② 平台侧归因依赖 job 页公开的 annotation；若哪天不再公开，只能退到「已知红、不知红在哪」（退出码 2 的口径），不会变成绿。</p>
+    <p>③ 三次重试都失败时仍然是「读不到」——这是三态里唯一诚实的落点。</p>
+  </div>
+
+  <p>远端平台侧故障仍在（#101 / #103 / #104 连续三个失败，均 6/6 <code>Internal server error</code>）：这三条不是本项目代码的红，但也不是绿，<strong>等平台恢复后用同一提交重跑</strong>才是处置方向。</p>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

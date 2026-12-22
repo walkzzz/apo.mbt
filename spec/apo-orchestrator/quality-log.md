@@ -4142,6 +4142,8 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 ### 远端读数（2026-12-22 提交 e475363 后）
 
 `ci_status.sh --expect-sha e475363` 连读五次（间隔 2.5~3.5 分钟）：`ui_gate.yml #94` success（1m48s）、`pages-deploy.yml #101` success，`stable_check.yml #101` 从 queued 起一直停在 queued，~13 分钟没有结论。按判据「读不到 ≠ 红」，退出码 2 = 证据不足：**2/3 有结论且都 success，1 个没跑完，不声称 CI 全绿。**
+
+> **事后更正（第七十六轮 T092）**：`stable_check.yml #101` 不是「没有结论」，它的结论是 **failure，15m 4s**，红在平台侧（6/6 job 报 `Internal server error`）。当时读到的 queued 是真的，但它只是「我读的那一刻」的状态——我把那一刻当成了收工理由。这一句「2/3 有结论」的写法本身没错，错在没有再等一次。
 ## 第七十四轮（T091）：16 条命令写着四遍，从来没有人对过
 
 ### 起因
@@ -4223,3 +4225,58 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 `ci_status.sh --expect-sha 231dada` 连读三次（间隔 1.7~4 分钟）：`pages-deploy.yml` success、`ui_gate.yml #96` success，`stable_check.yml #103` 全程 queued。退出码 2 = 证据不足：**2/3 有结论且都 success，1 个没跑完，不声称 CI 全绿。**
 
 上一轮 `e475363` 卡住的是同一个 workflow（`stable_check.yml #101`，~13 分钟 queued 到读不动）。两次连续同一个 workflow 卡在 queued，**这不像偶发**——下一轮可以查它是排队策略（并发组塞住）还是仓库里那个 workflow 自己的问题。本轮不做，只登记。
+
+> **事后更正（第七十六轮 T092）**：`#103` 的结论是 **failure，15m 3s**，红在平台侧（6/6 job `Internal server error`）。登记的疑问「是并发组还是 workflow 自己的问题」问错了方向——`stable_check.yml` 全文没有 `concurrency:` 段，也没有任何东西塞住它；它确实跑了，在我想走的那个时间点跑着，16 分钟后以平台侧失败结束。
+## 第七十六轮（T092）：排队 15 分钟不是没有结论，是我读得太早
+
+### 起因
+
+上一轮末尾登记了一句话：「两次连续同一个 workflow 卡在 queued，这不像偶发」——并猜了两个方向：并发组塞住，还是 workflow 自己的问题。本轮先去查这两个猜测。
+
+### 取证（D135）
+
+① `.github/workflows/stable_check.yml` 全文**没有 `concurrency:` 段**；jobs 共 6 个（`check` 矩阵 ubuntu/macos/windows + `escape-watch` + `traceability` + `coverage`）。没有任何东西在排队上塞它。
+
+② 用 `ci_status.sh` 同一套页面解析抓最近 25 条 run（`_build/ci_runs.py`，读 `react-app.embeddedData` 的 `workflowRunsRoute.workflowRuns`）：
+
+| run | status | conclusion | 时长 | 提交 | createdAt |
+|---|---|---|---|---|---|
+| 104 | COMPLETED | **FAILURE** | 16m 15s | `1b895ee` | 14:26:29Z |
+| 103 | COMPLETED | **FAILURE** | 15m 3s | `231dada` | 14:16:21Z |
+| 102 | COMPLETED | SUCCESS | 1m 41s | `8ce8dd2` | 08:38:57Z |
+| 101 | COMPLETED | **FAILURE** | 15m 4s | `e475363` | 08:24:57Z |
+| 100 / 99 | COMPLETED | SUCCESS | 2m 18s / 1m 41s | `4c93848` / `eb60d58` | — |
+
+③ `--run 103 --steps` 的归因：`⚠ 平台侧 · 服务端故障（整 run：6/6 个 job 都报 Internal server error）`，退出码 3。本轮 `--expect-sha 1b895ee --wait 120` 复现同一形态（6/6，`escape-rate` / `requirement-trace` / `coverage` / 三个矩阵 job 全 `internal-server-error`，macOS job 另带 `runner-not-acquired`、`capacity`；975s vs 成功中位数 130s = 7.5×）。
+
+**结论不是「workflow 卡住了」，是「我读得太早」**：`#101` / `#103` / `#104` 三个连续 run 都是 failure，每次 15–16 分钟；而我在两个轮次里读到的都是 queued，并就此收工。`--limit` 只读「最近几次」的最新一条，最新一条很可能刚推上去还在排队——**「读得太早然后走」和「没有结论」在输出上长得一模一样**，于是会变成 failure 的 run 被我记成了「证据不足」。
+
+### 修法（四条）
+
+① `ci_status.sh` 新增 `--wait <秒>`：最多等 N 秒、每 30 秒复查一次，直到「要判的那个 run」有结论（`--run` 优先，其次 `--expect-sha` 的 sha 前缀，再次最新一条）；预算用完仍无结论就如实退回退出码 2，不编结论。非数字参数直接拦（退出码 2）。
+
+② pending 输出加两句：每行带「（已 X 分钟）」，末尾一行「提示：排队不是结论。收尾时用 `--wait 900` 等它有结论，或用 `--run N` 事后复查」。
+
+③ 把「取哪个 run」抽成纯函数 `wait_pick(rs, only_run, expect)`——等待循环本身只能真跑验证，但**等错对象等于没等**，这条分支必须有自检钉住。
+
+④ **D136**：负向取证时撞出来的第二个缺陷。`--run 9999 --wait 31` 的等待段正常走完，紧接着主流程读 run 页抛 `[SSL: UNEXPECTED_EOF_WHILE_READING]`，整份判定退回「证据不足」——**一次传输层抖动被读成了「读不到」**。`fetch()` 改成最多 3 次、退避 2s/5s；`400/401/403/404` 是权威答复，不重试直接抛。同一命令复跑，输出从 `URLError` 变成真正的原因：`最近 25 次里没有 #9999（用 --limit 放大窗口）`。
+
+### 自检与读数
+
+`ci_status.sh --selftest` **16/16**（原 7 条 + 「要判哪个 run」5 条 + 时间戳年龄 2 条 + 抖动重试、404 不重试）。三条真跑读数：
+
+| 命令 | 读数 | 退出码 |
+|---|---|---|
+| `--expect-sha 1b895ee --wait 120` | 「第 1 次复查：要判的 run 都已有结论」——已有结论就不空等，随后判平台侧 server-all | 3 |
+| `--run 9999 --workflow stable_check.yml --wait 31` | 第 1 次复查「窗口里没有 #9999」→ 31s 用完 → 如实「仍无结论」，总耗时 39s（不挂死、不超预算） | 2 |
+| `--wait abc` | `✗ --wait 需要非负整数秒（如 --wait 900）` | 2 |
+
+### 边界（三条）
+
+① `--wait` 只保证**等到**要判的 run 有结论，不保证它是绿的；等到的若是平台侧红，照样退出码 3。
+② 平台侧归因依赖 job 页公开的 annotation；若哪天不再公开，只能退到「已知红、不知红在哪」（退出码 2 的口径），不会变成绿。
+③ 三次重试都失败时仍然是「读不到」，这是三态里唯一诚实的落点。
+
+### 远端读数
+
+平台侧故障仍在（`#101` / `#103` / `#104` 连续三个失败，均 6/6 `Internal server error`）。这三条不是本项目代码的红，但也不是绿——**「等平台恢复后用同一提交重跑」才是处置方向**，本轮不声称远端通过。

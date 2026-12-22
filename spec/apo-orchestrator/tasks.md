@@ -529,4 +529,9 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 修法：`scripts/check_command_table.sh` —— ① `/help` 表 == 基线 `command-table.tsv`，且自称「命令表（N）」必须真是 N 条；② `parse` 分支集合 == `/help` 表；③ README 表格逐行逐字一致；④ FR-002 集合 == `/help` 表，且两份活文档里带占位符的命令参数名必须一致。修的是规范不是实现（`/escalate` 收 `TaskId`、`/humanjoin` 收 `GroupId`）。
   - D133（三次错，全在写判据的过程中）：① `help_rows` 扫整个 `engine.mbt`，parse 分支的 `"/help" =>` 字面量被当成表项，取证第一次读数本身就错；改成先定位「APO 命令表（N）」行。② `scan_ph` 连裸命令也判，一次 52 条假红；加 `[[ -n "$rest" ]] || continue`。③ 第 4 条原为逐字比，spec 里 4 处 `<task-id>`/`[task-id]` 全红——那只是行文占位符，不是声明必填；改成表格逐字、散文只比参数名（拿排版当语义会造不影响任何读者的红）。
   - 自检九条（一致 / README 多命令 / README 占位符 / 规范正文参数名 / help 表漂移 / parse 少分支 / FR-002 漏项 / 重建为绿 / 基线缺失），0.8s；第 ⑨ 条基线缺失必须红（D130 同族：零输入不算通过）。
-  - 接入：`quality_gate.sh` 末位 G21（自检条数从日志取）、文件头清单加一行；README 门禁表 + TESTING §5 表各加 G21 行；TESTING 新增 §6.52；quality-log 第七十四轮；报告 §76。
+  - 接入：`quality_gate.sh` 末位 G21（自检条数从日志取）、文件头清单加一行；README 门禁表 + TESTING §5 表各加 G21 行；TESTING 新增 §6.52；quality-log 第七十四轮；报告 §76。- T092 远端取证的时间窗（D135 / D136，第七十六轮）
+  - 起因：上一轮登记「同一 workflow 连续两次卡在 queued，不像偶发」，猜并发组或 workflow 自身问题。
+  - 取证（D135）：`stable_check.yml` 无 `concurrency:` 段，6 个 job 无塞点；抓最近 25 条 run 真值 —— `#104` FAILURE 16m15s、`#103` FAILURE 15m3s、`#102` SUCCESS 1m41s、`#101` FAILURE 15m4s、`#100/#99` SUCCESS。三个连续 failure 全是平台侧 server-all（6/6 `Internal server error`）。两轮读到的 queued 只是「读的那一刻」。
+  - 修法：① `ci_status.sh --wait <秒>`（每 30s 复查到「要判的 run」有结论，预算用完如实退 2，非数字退 2）；② pending 加「已 X 分钟」+「排队不是结论」提示；③ `wait_pick()` 抽纯函数供自检钉住；④ D136 `fetch()` 抖动重试 3 次（退避 2s/5s，400/401/403/404 不重试）。
+  - 读数：自检 16/16；`--expect-sha 1b895ee --wait 120` 第 1 次即「都有结论」→ 平台侧（退出码 3）；`--run 9999 --wait 31` 39s 走完、如实「仍无结论」（退出码 2）；`--wait abc` 被拦（退出码 2）。
+  - 边界：`--wait` 只保证等到结论不保证绿；平台侧归因依赖公开 annotation；三次重试仍失败即「读不到」，不编结论。
