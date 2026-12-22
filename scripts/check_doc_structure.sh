@@ -85,6 +85,10 @@ if [[ "${1:-}" == "--selftest" ]]; then
       printf '%s\n' '# 项目' '' '## 1. 甲' '正文' '## 2. 乙' '正文' '## 3. 丙' '正文' \
         > "$tmp/$rel"
     done
+    # TESTING.md 额外带上小节编号（`### 6.N` 那条判据只认它）：三条，连号。
+    # 必须在 --update 之前写，否则基线里的「跳号区间」段是照「没有小节」登记的空值，
+    # 正跑读到的却是 6.1/6.2/6.3——基线登记与真实形状不同构（D122 的老坑，这里又踩一次）。
+    printf '%s\n' '### 6.1 甲' '正文' '### 6.2 乙' '正文' '### 6.3 丙' '正文' >> "$tmp/TESTING.md"
     APO_DOC_ROOT="$tmp" bash "$0" --update > /dev/null 2>&1
     printf '%s\n' \
       '<html><body>' \
@@ -173,8 +177,66 @@ if [[ "${1:-}" == "--selftest" ]]; then
     exit 1
   fi
 
-  echo "  ✓ 自检七条：一致不报错/删节/改名/插节/少闭合/class 开标签/补回为绿"
-  echo "SELFTEST: docstruct 7"
+  # ⑧ 小节编号重复（6.2 写两次）→ 必须红
+  mkdocs
+  printf '%s\n' '# 项目' '' '## 1. 甲' '正文' '## 2. 乙' '正文' '## 3. 丙' '正文' \
+    '### 6.1 甲' '正文' '### 6.2 乙' '正文' '### 6.2 乙又一遍' '正文' > "$tmp/TESTING.md"
+  if APO_DOC_ROOT="$tmp" bash "$0" > /dev/null 2>&1; then
+    echo "  ✗ 小节编号重复却通过"
+    exit 1
+  else
+    echo "  ✓ 小节编号重复（6.2 两次）会红"
+  fi
+
+  # ⑨ 小节编号倒序（6.1 → 6.3 → 6.2）→ 必须红
+  mkdocs
+  printf '%s\n' '# 项目' '' '## 1. 甲' '正文' '## 2. 乙' '正文' '## 3. 丙' '正文' \
+    '### 6.1 甲' '正文' '### 6.3 丙' '正文' '### 6.2 乙' '正文' > "$tmp/TESTING.md"
+  if APO_DOC_ROOT="$tmp" bash "$0" > /dev/null 2>&1; then
+    echo "  ✗ 小节编号倒序却通过"
+    exit 1
+  else
+    echo "  ✓ 小节编号倒序（6.3 后面跟 6.2）会红"
+  fi
+
+  # ⑩ 跳号区间变了 → 必须红（删掉一整节就是这个形状：序列仍递增，只是多了一段跳号）
+  mkdocs
+  printf '%s\n' '# 项目' '' '## 1. 甲' '正文' '## 2. 乙' '正文' '## 3. 丙' '正文' \
+    '### 6.1 甲' '正文' '### 6.4 丁' '正文' > "$tmp/TESTING.md"
+  if APO_DOC_ROOT="$tmp" bash "$0" > "$tmp/gap.log" 2>&1; then
+    echo "  ✗ 跳号区间变了却通过（删一整节会从这里漏过去）"
+    exit 1
+  else
+    if grep -q '跳号区间变了' "$tmp/gap.log"; then
+      echo "  ✓ 跳号区间变了会红（6.1/6.2/6.3 → 6.1/6.4）"
+    else
+      echo "  ✗ 红了，但原因不是跳号区间变化——红在别处，不能算这条判据的证据"
+      sed 's/^/      /' "$tmp/gap.log"
+      exit 1
+    fi
+  fi
+
+  # ⑪ ⑩ 的对照组：跳号**本身**不判红——把区间登记进基线后必须绿。
+  #    这条是 D127 的核心：如果跳号也判红，人会去补造编号，而不是承认断口。
+  mkdocs
+  printf '%s\n' '# 项目' '' '## 1. 甲' '正文' '## 2. 乙' '正文' '## 3. 丙' '正文' \
+    '### 6.1 甲' '正文' '### 6.4 丁' '正文' > "$tmp/TESTING.md"
+  APO_DOC_ROOT="$tmp" bash "$0" --update > /dev/null 2>&1
+  if APO_DOC_ROOT="$tmp" bash "$0" > "$tmp/gap2.log" 2>&1; then
+    if grep -q '跳号区间与基线一致' "$tmp/gap2.log"; then
+      echo "  ✓ 跳号登记进基线后为绿（⑩ 的对照组：跳号是事实，不是错误）"
+    else
+      echo "  ✗ 绿了，但没有「跳号区间与基线一致」这条读数——不可判的东西连读数都没留下"
+      exit 1
+    fi
+  else
+    echo "  ✗ 跳号登记后仍然红"
+    sed 's/^/      /' "$tmp/gap2.log"
+    exit 1
+  fi
+
+  echo "  ✓ 自检十一条：一致不报错/删节/改名/插节/少闭合/class 开标签/补回为绿/编号重复/编号倒序/跳号变化/跳号登记后为绿"
+  echo "SELFTEST: docstruct 11"
   exit 0
 fi
 
@@ -190,6 +252,18 @@ if [[ "${1:-}" == "--update" ]]; then
       echo "# @$rel"
       actual_titles "$f"
     done
+    # TESTING.md 的跳号区间也进基线：跳号本身不判红，但「跳号变了」必须红（D127）。
+    # 单独一段、单独一个键，避免与标题段混在一起被当成标题。
+    if [[ -f "$ROOT/TESTING.md" ]]; then
+      echo "# @TESTING.md-gaps"
+      grep -oE '^### 6\.[0-9]+' "$ROOT/TESTING.md" 2>/dev/null \
+        | sed 's/^### 6\.//' | tr -d '\r' \
+        | awk 'NR==1 { prev=$1; next } {
+            if ($1 + 0 > prev + 1) { printf "%s%d-%d", (n++ ? " " : ""), prev + 1, $1 - 1 }
+            prev = $1
+          }'
+      echo ""
+    fi
   } > "$REG"
   n=$(grep -cE '^## ' "$REG")
   echo "✓ 已重写 ${REG_REL}（$(echo $FILES | wc -w | tr -d ' ') 个文件 / ${n} 个二级标题）"
@@ -288,8 +362,74 @@ else
   ok "报告小节数 == 标题数（${sec} 节）"
 fi
 
+# ---- 小节编号（D127）：### 6.N 必须严格递增、无重复 ----
+# 为什么加这条：`### 6.38` 之前的一节是 `### 6.11`——中间 26 个编号从来没存在过，
+# 而 G20 上一版只看二级标题，三级标题下的编号完全在视野外。查下去发现真相不是
+# 「26 节被删」：6.11 那一节里装着第三十二轮到第六十轮的全部内容（编号停了三十轮，
+# 内容还在），T077 恢复编号时按印象续写成 6.38。
+#
+# 所以这条判据**不要求连号**——连号是期望，不是事实，硬要求它只会逼人去补造编号。
+# 只要求「严格递增 + 无重复」，这能抓住两件真事：
+#   ① 同一编号写两次；② 编号倒序。
+#
+# 只做到这一步还不够：**删掉一整节（如 6.47）时序列仍然严格递增**，只是跳号区间多一格。
+# 于是加一条更强的：跳号区间本身进基线登记，**变了就红**。
+# 这样「跳号」这件事不判红（它已经是历史事实），但「跳号变了」必须红——
+# 「删了一节」正是 D123 的第 1、2 类事故，只是发生在三级标题上。
+TESTING_MD="$ROOT/TESTING.md"
+GAPS=""
+if [[ -f "$TESTING_MD" ]]; then
+  grep -oE '^### 6\.[0-9]+' "$TESTING_MD" 2>/dev/null | sed 's/^### 6\.//' | tr -d '\r' > "$tmpd/nums.txt" || true
+  n_count=$(wc -l < "$tmpd/nums.txt" | tr -d ' ')
+  if [[ "$n_count" -eq 0 ]]; then
+    bad "TESTING.md 里一个小节编号（### 6.N）都没读到——判据失效或标题写法变了"
+  else
+    seq_bad=0
+    prev=""
+    gaps=""
+    idx=0
+    while IFS= read -r n; do
+      idx=$((idx + 1))
+      [[ -n "$n" ]] || continue
+      if [[ -n "$prev" ]]; then
+        if [[ "$n" -le "$prev" ]]; then
+          bad "TESTING.md 小节编号不递增：第 ${idx} 个是 6.${n}，前一个是 6.${prev}（重复或倒序）"
+          seq_bad=$((seq_bad + 1))
+          break
+        fi
+        if [[ "$n" -gt $((prev + 1)) ]]; then
+          gaps="${gaps} $((prev + 1))-$(($n - 1))"
+        fi
+      fi
+      prev="$n"
+    done < "$tmpd/nums.txt"
+    GAPS="${gaps# }"
+    if [[ "$seq_bad" -eq 0 ]]; then
+      if [[ -z "$GAPS" ]]; then
+        ok "TESTING.md 小节编号严格递增且连号（${n_count} 节）"
+      else
+        ok "TESTING.md 小节编号严格递增（${n_count} 节）；跳号区间：${GAPS}（跳号不判红，但区间要与基线一致）"
+      fi
+    fi
+  fi
+
+  # 跳号区间与基线比对：区间变了 = 有一节被加/被删，必须显式 --update 并在提交信息里说明。
+  # 「有没有登记」用**键在不在**判，不能用「值是否为空」判——空值是一个合法的登记
+  # （意思是「没有跳号」），拿空字符串当「未登记」会让修好的仓库永远红。
+  if ! grep -q '^# @TESTING.md-gaps' "$REG" 2>/dev/null; then
+    bad "基线里没有登记 TESTING.md 的跳号区间（跑 --update 登记）"
+  else
+    base_gaps=$(awk '/^# @TESTING.md-gaps/ { getline; print; exit }' "$REG" 2>/dev/null | tr -d '\r')
+    if [[ "$base_gaps" != "$GAPS" ]]; then
+      bad "TESTING.md 的跳号区间变了：基线「${base_gaps}」/ 实际「${GAPS}」——有一节被加或被删"
+    else
+      ok "跳号区间与基线一致（${GAPS:-无跳号}）"
+    fi
+  fi
+fi
+
 if [[ "$fail" -eq 0 ]]; then
-  echo "✓ 文档结构完好（标题清单对齐 + HTML 配平 + 一节一标题）"
+  echo "✓ 文档结构完好（标题清单对齐 + HTML 配平 + 一节一标题 + 小节编号递增）"
   exit 0
 fi
 echo "✗ 文档结构有损（结构确实变了就跑 --update，并在提交信息里说明原因）"

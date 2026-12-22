@@ -52,6 +52,7 @@
 ## 第七十轮（T086）：把「只能靠人」变成一道门禁——以及它第一次跑就抓到了我
 ## 逃逸缺陷回写通道（L4 外环）
 ## 待办（外环校准项）
+## 第七十一轮（T088）：小节编号断了 26 格，从来没人数过
 # @spec/apo-orchestrator/tasks.md
 ## Format: `[ID] [P?] [Story] Description`
 ## Path Conventions
@@ -74,3 +75,5 @@
 ## Parallel Example: Foundational Phase
 ## Implementation Strategy
 ## Notes
+# @TESTING.md-gaps
+13-37
