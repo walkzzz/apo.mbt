@@ -13,6 +13,7 @@
 #   / G17 文档读数与代码常量对齐（16 条命令 / 默认 60s / 轮次上限 10）
 #   / G18 形式化模型与代码对表 + Lean 证明编译（13 态出边 / lake build）
 #   / G19 状态文案对照（13 态 × 两套出口的差异必须登记 + 全仓没有第三张中文文案表）
+#   / G20 文档结构（二级标题清单对齐 / 报告 HTML 配平 / 一节一标题；D123 的护栏）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -379,6 +380,22 @@ bash scripts/check_status_wording.sh --selftest > _build/gate_wording_selftest.l
 bash scripts/check_status_wording.sh > _build/gate_wording.log 2>&1 \
   && pass "$(grep -m1 '差异与登记表一致' _build/gate_wording.log | sed 's/^ *✓ //')；$(grep -m1 '没有第三张状态文案表' _build/gate_wording.log | sed 's/^ *✓ //')" \
   || fail "状态文案分叉与登记表不一致（见 _build/gate_wording.log）"
+
+# G20（T086）：文档结构检查——标题不许无声消失，标签不许无声不闭合。
+# 为什么需要它（D123）：用一行标题当编辑锚点、替换时没把它带回去，标题就被吃掉、
+# 正文还在。文件语法正确、渲染正常、其它门禁一律绿，只在下一次有人导航时露出来。
+# T085 一轮里这个手法连撞三次，三次都靠「恰好又写到附近」发现——不是判据。
+# 本条只问结构不问内容：二级标题清单与基线逐条对齐（顺序也算）、报告 HTML 的
+# 19 类成对标签开闭相等、<section> 数 == <h2> 数。
+# 它挡「无声消失」，不挡「有声变更」：真加了/删了一节要跑 --update 重新登记，
+# 并在提交信息里说明原因——这条边界写在脚本头注释里，不假装它管得更多。
+step "G20 文档结构检查（check_doc_structure.sh：二级标题清单对齐 / 报告 HTML 配平 / 一节一标题）"
+bash scripts/check_doc_structure.sh --selftest > _build/gate_docstruct_selftest.log 2>&1 \
+  && pass "文档结构自检 $(grep -m1 '^SELFTEST:' _build/gate_docstruct_selftest.log | sed 's/^SELFTEST: docstruct //;s/$/ 条/')（$(grep '^  ✓' _build/gate_docstruct_selftest.log | sed 's/^  ✓ //' | grep -v '自检七条' | paste -sd'/' -)）" \
+  || fail "文档结构自检不过（见 _build/gate_docstruct_selftest.log）"
+bash scripts/check_doc_structure.sh > _build/gate_docstruct.log 2>&1 \
+  && pass "$(grep -m1 '^✓ 文档结构完好' _build/gate_docstruct.log | sed 's/^✓ //')；$(grep -m1 '二级标题清单与基线逐条一致' _build/gate_docstruct.log | sed 's/^ *✓ //')" \
+  || fail "文档结构有损（见 _build/gate_docstruct.log；结构确实变了就跑 bash scripts/check_doc_structure.sh --update）"
 
 echo ""
 echo "============================================"

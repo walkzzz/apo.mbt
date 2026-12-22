@@ -1,0 +1,76 @@
+# 文档结构基线（二级标题清单）。由 scripts/check_doc_structure.sh --update 生成。
+# 结构确实变了才重跑；重跑要在提交信息里说清「加了哪一节/删了哪一节、为什么」。
+# 格式：'# @相对路径' 分段，段内每行是一个 '## ' 标题的原文（顺序即出现顺序）。
+# @README.md
+## 1. 环境要求
+## 2. 三分钟跑起来
+## 3. 命令表（16 条斜杠命令）
+## 4. 演示脚本（三条路径）
+## 5. 构建与测试
+## 6. 部署
+## 7. 目录结构
+## 7.1 形式化证明（`proof/`）
+## 8. 已知边界
+# @TESTING.md
+## 0. 理论对齐
+## 1. 测试分层与职责
+## 2. 准入标准（Entry Criteria）
+## 3. 准出标准（Exit Criteria）— 阈值 θ
+## 4. 观测：状态向量 S(t)
+## 5. 门禁：quality_gate.sh
+## 6. 反馈闭环：缺陷 → 回归用例 → 门禁
+## 7. 规范漂移迁移说明
+## 8. 成熟度与演进
+# @spec/apo-orchestrator/spec.md
+## Overview
+## User Scenarios & Testing *(mandatory)*
+## Requirements *(mandatory)*
+## Success Criteria *(mandatory)*
+## Assumptions
+## Open Questions
+# @spec/apo-orchestrator/plan.md
+## Summary
+## Technical Context
+## Project Structure
+## Complexity Tracking
+## Research & Decisions
+## Data Model
+## Contracts & Interfaces
+## Changelog
+# @spec/apo-orchestrator/quality-log.md
+## 状态向量定义
+## 轮次记录
+## 第六十一轮（T077）：用 Lean 证「公理」——先分清哪些是假设
+## 第六十二轮（T078）：模型自己对表，撞出一个真实缺口
+## 第六十三轮（T079）：白屏会被读成「0 个 Agent」
+## 第六十四轮（T080）：判据在自检里会红，不等于它在真壳上会红
+## 第六十五轮（T081）：同一个状态，两个出口叫两个名字
+## 第六十六轮（T082）：把「将来可能有第三张表」变成「现在拦住第三张表」
+## 第六十七轮（T083）：把 mtime 换掉——代理指标错的是方向，调不准
+## 第六十八轮（T084）：一张登记表只守一个方向，等于没守
+## 第六十九轮（T085）：规范从来没参与过对表
+## 第七十轮（T086）：把「只能靠人」变成一道门禁——以及它第一次跑就抓到了我
+## 逃逸缺陷回写通道（L4 外环）
+## 待办（外环校准项）
+# @spec/apo-orchestrator/tasks.md
+## Format: `[ID] [P?] [Story] Description`
+## Path Conventions
+## Phase 1: Setup (Shared Infrastructure)
+## Phase 2: Foundational (Blocking Prerequisites)
+## Phase 3: User Story 2 - 动态注册体系（Priority: P1，US-1 前提）🎯 MVP
+## Phase 4: User Story 1 - 核心编排闭环（Priority: P1）🎯 MVP
+## Phase 5: User Story 5 - 可信底座（Priority: P2）
+## Phase 6: User Story 3 - 任务状态机与过程查询（Priority: P2）
+## Phase 7: User Story 4 - 逐级上报与人工介入闭环（Priority: P2）
+## Phase 8: User Story 6 - 签名审计链与持久化（Priority: P2）
+## Phase 9: User Story 7 - LLM 适配层（Priority: P3）
+## Phase 10: User Story 8 - 示例 Agent 与演示场景（Priority: P3）
+## Phase 11: User Story 9 - Web 前端、Pages 部署与 Proton 桌面（Priority: P3）
+## Phase 12: Polish & Cross-Cutting Concerns
+## Phase 13: Verification
+## 📊 Dependency Graph
+## ⚡ Parallel Execution Guide
+## Dependencies & Execution Order
+## Parallel Example: Foundational Phase
+## Implementation Strategy
+## Notes

@@ -39,6 +39,9 @@ param(
   [int]$Port = 9222,
   [string]$Task = '',
   [int]$TimeoutSec = 180,
+  # D126：整页渲染要多久，不该由「CDP 端口通没通」来担保。
+  # 默认 12 秒是实测上限（冷启动约 1-3 秒出首屏）；负向实验可以调小到 0.3 验证「等不到仍红」。
+  [double]$FirstScreenWaitSec = 12,
   [switch]$Probe,
   [switch]$TimeoutProbe,
   [switch]$CollabProbe,
@@ -315,15 +318,36 @@ $conn = New-CdpSocket -WsUrl $page.webSocketDebuggerUrl -TimeoutSec 60
 try {
   $domState = Wait-DomReady $conn
   if ($domState -notmatch '^complete:') { Write-Host "      页面状态：$domState（已交出 body，未到 complete，继续）" }
+
+  # D126（T086）：CDP 端口就绪 ≠ 页面就绪；`readyState` 不 loading 也 ≠ 首屏渲染完。
+  # 应用自己的占位符「正在加载 APO 编排台…」同时满足前两者，于是在机器负载高的时候，
+  # 探针会拍到占位符，把「缺顶栏计数」报成红——而 2 秒后那个页面是完全正常的。
+  # 实测：T086 第二轮全量门禁就是这么红的（同一份产物、同一份源码、指纹一致，第一遍绿）。
+  #
+  # 判据（D111 的 Test-FirstScreen）一个字没改，改的是**什么时候去问它**：
+  # 不成立就再等 250ms 再看，直到成立或超时。超时仍不成立才红，并把「等了多久、
+  # 最后缺哪一条」一起报出来——否则「等不到」与「判据不成立」会读成同一件事。
+  $sw = [Diagnostics.Stopwatch]::StartNew()
   $first = Get-ScreenText $conn
+  $why = Test-FirstScreen $first
+  while ($why -and $sw.Elapsed.TotalSeconds -lt $FirstScreenWaitSec) {
+    Start-Sleep -Milliseconds 250
+    $first = Get-ScreenText $conn
+    $why = Test-FirstScreen $first
+  }
+  $fsWaited = [math]::Round($sw.Elapsed.TotalSeconds, 1)
   $head = ($first -split "`n" | Select-Object -First 3) -join ' | '
   Write-Host "[2/4] 首屏：$head"
+  # 「等了多久」要打出来：一次等 3 秒是竞态，每次都等 3 秒是启动慢——两件事都该被看见，
+  # 但都不该被同一条判据判成红。
+  if (-not $why -and $fsWaited -ge 0.3) {
+    Write-Host "      首屏在 ${fsWaited}s 时成立（CDP 就绪 ≠ 页面就绪，D126）"
+  }
 
   # D111：读到了字，不等于界面渲染了。判据不过就判红、不往下走——
   # 否则「Agent 0 个」「持久层没读到」会被当成正常读数（白屏的读数与空配置一模一样）。
-  $why = Test-FirstScreen $first
   if ($why) {
-    Write-Host "[3/4] 首屏判据不成立：$why"
+    Write-Host "[3/4] 首屏判据不成立：$why（等了 ${fsWaited}s / 上限 ${FirstScreenWaitSec}s）"
     Write-Host '[4/4] 判红：首屏不像编排台，因此不做任何「读数」'
     exit 1
   }
