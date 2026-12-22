@@ -3975,3 +3975,5 @@ NEG=1        恢复后 ✓ 一致（23 节，13-37）  BACK=0
 指纹未动（`files=87`、`sha256=165799a2ae18f4978839e699f26e1ffeb614847060e94a0db1edd062bf04f8e4`），免重打包。
 
 **远端**：本次提交推送后由 `ci_status.sh --expect-sha` 读三条流水线（`pages-deploy` / `stable_check` / `ui_gate`）。读数见下方补记。
+
+**远端（补记，2026-12-22）**：提交 `3c52398` 已推送（`df9d6a5..3c52398`）。`ci_status.sh --expect-sha 3c52398 --workflow pages-deploy` **连读四次全部退出码 2**（`ConnectionResetError` ×2、`HTTPError 404` ×2，`--limit` 从 3 放大到 8 无变化）。按 G15 的判据，**退出码 2 是「读不到」，既不是绿也不是红**——这一轮不声称远端已绿，如实记「此刻读不到」，待网络恢复后补读。这是本轮唯一一条没有取到的证据。
