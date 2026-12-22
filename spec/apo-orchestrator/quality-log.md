@@ -4218,3 +4218,8 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 ① 不判中文描述文案（「人工插话」改成「人工介入」不算错，风格由人定）。
 ② 不判历史快照文档（`APO-智能体可信协同框架-开发文档-v1.0.md` 记的是 v1.0 当时的形态，让它跟着实现改会把历史改成现状）。
 ③ 不判裸命令出现（无法区分「省略了」和「写漏了」）。
+### 远端读数（2026-12-22 提交 `231dada` 后）
+
+`ci_status.sh --expect-sha 231dada` 连读三次（间隔 1.7~4 分钟）：`pages-deploy.yml` success、`ui_gate.yml #96` success，`stable_check.yml #103` 全程 queued。退出码 2 = 证据不足：**2/3 有结论且都 success，1 个没跑完，不声称 CI 全绿。**
+
+上一轮 `e475363` 卡住的是同一个 workflow（`stable_check.yml #101`，~13 分钟 queued 到读不动）。两次连续同一个 workflow 卡在 queued，**这不像偶发**——下一轮可以查它是排队策略（并发组塞住）还是仓库里那个 workflow 自己的问题。本轮不做，只登记。
