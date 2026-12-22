@@ -1,0 +1,19 @@
+# 命令表基线。真值来自 core/engine/engine.mbt 的 help_event()。
+# 由 scripts/check_command_table.sh --update 生成；改 help 文案要重跑并说明原因。
+# 格式：<命令><TAB><占位符链（可为空）>
+/help	
+/exit	
+/list	
+/info	<agent-id>
+/register	<agent-id> <name> <caps>
+/unload	<agent-id>
+/status	
+/task	[task-id]
+/collab	[task-id]
+/group	[group-id]
+/abort	<task-id>
+/retry	<task-id>
+/approve	<task-id>
+/escalate	<task-id>
+/humanjoin	[group-id]
+/audit	[limit]

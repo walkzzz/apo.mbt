@@ -3699,6 +3699,96 @@ SELFTEST: docstruct 13</code></pre>
 
   <p>远端读数见 <code>quality-log.md</code> 第七十三轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
 </section>
+<section>
+  <h2><span class="n">76</span>第七十四轮：16 条命令写着四遍</h2>
+
+  <p>清待办的时候问了一句很朴素的话：<strong>这 16 条斜杠命令，一共有几个地方在写？</strong></p>
+
+  <p>答案是四处，而且各自演进：</p>
+
+  <table>
+    <tr><th>处</th><th>文件</th><th>它决定什么</th></tr>
+    <tr><td>①</td><td><code>core/engine/engine.mbt</code> 的 <code>/help</code> 文案</td><td>人打 <code>/help</code> 时看到的原文</td></tr>
+    <tr><td>②</td><td>同一个文件的 <code>parse</code> 分支</td><td>哪条命令真的能被认出来</td></tr>
+    <tr><td>③</td><td><code>README.md</code> §3 表格</td><td>新人照着敲的那份</td></tr>
+    <tr><td>④</td><td><code>spec.md</code> 的 FR-002 清单 + 正文示例</td><td>需求真值</td></tr>
+  </table>
+
+  <p>没有一条门禁问过「这四份是不是同一回事」。</p>
+
+  <h3>取证：规范正文指错了两个参数</h3>
+
+  <p>规范正文第 68 行写着 <code>/escalate &lt;group-id&gt;</code>、<code>/humanjoin &lt;session-id&gt;</code>。实现是 <code>/escalate &lt;task-id&gt;</code>、<code>/humanjoin [group-id]</code>。</p>
+
+  <table>
+    <tr><th>命令</th><th>规范写的</th><th>实现收的</th><th>后果</th></tr>
+    <tr><td><code>/escalate</code></td><td><code>&lt;group-id&gt;</code></td><td><code>&lt;task-id&gt;</code></td><td>把「升级哪个任务」写成「升级哪个组」，照着敲会指错对象</td></tr>
+    <tr><td><code>/humanjoin</code></td><td><code>&lt;session-id&gt;</code></td><td><code>[group-id]</code></td><td>把「往哪个协同组插话」写成「哪个会话」；<code>SessionId</code> 类型存在，但那是审计里人工会话的编号，不是入参</td></tr>
+  </table>
+
+  <p>这两处不影响编译、不影响测试、不影响任何既有门禁。它们只影响<strong>照着文档敲命令的人</strong>。</p>
+
+  <h3>G21：真值取 <code>/help</code> 文案，四条判据</h3>
+
+  <table>
+    <tr><th>判据</th><th>它挡的是什么</th></tr>
+    <tr><td>① <code>/help</code> 表 == 基线 <code>command-table.tsv</code></td><td>help 文案被改了一个字却没人知道；自称「命令表（16）」而实际 15 条</td></tr>
+    <tr><td>② <code>parse</code> 分支集合 == <code>/help</code> 表集合</td><td>命令打得出来却敲不出来（或反之）</td></tr>
+    <tr><td>③ README §3 表格逐行逐字一致</td><td>给人看的那份落后于实现</td></tr>
+    <tr><td>④ FR-002 集合 == <code>/help</code> 表；散文里带占位符的命令参数名一致</td><td>规范清单漏项；正文把参数指到别人身上（D132 的两处就在这里）</td></tr>
+  </table>
+
+  <p>修的是规范，不是实现：<code>/escalate</code> 收的确实是 <code>TaskId</code>，<code>/humanjoin</code> 收的确实是 <code>GroupId</code>。<strong>规范不是永远对的那一方，能跑的那一方才有资格说话。</strong></p>
+
+  <h3>D133：这条判据的第一版错了三次</h3>
+
+  <p>三次都发生在写判据的过程中，而且每一次都是「判据本身在读错东西」：</p>
+
+  <table>
+    <tr><th>错法</th><th>现象</th><th>修法</th></tr>
+    <tr><td>扫整个 <code>engine.mbt</code> 取 help 表</td><td><code>parse</code> 分支里 16 个 <code>"/help" =&gt;</code> 字面量也被当成表项，<strong>取证的第一次读数本身就是错的</strong>（读到 32 条）</td><td>先 <code>grep -n 'APO 命令表（N）'</code> 定位那一行，只从这行取</td></tr>
+    <tr><td>把裸命令也判</td><td>一次跑出 52 条红，全是「写的是 <code>/audit </code>，help 表是 <code>/audit [limit]</code>」——散文里写「用 <code>/audit</code> 看日志」根本没说要带参数</td><td><code>[[ -n "$rest" ]] || continue</code></td></tr>
+    <tr><td>散文里逐字比 <code>&lt;&gt;</code> 与 <code>[]</code></td><td>spec 里 4 处 <code>&lt;task-id&gt;</code>/<code>[task-id]</code> 全红，而那些只是行文占位符，不是「声明必填」</td><td>表格逐字、散文只比参数名（拿排版当语义会造不影响任何读者的红）</td></tr>
+  </table>
+
+  <div class="callout">
+    <p><strong>三次里最值得记的是第二次。</strong>52 条红看起来像「判据很有用」，其实是判据在替一个不存在的规矩执法。</p>
+    <p>红得多不等于抓得准——这一轮的第一版门禁，红因全是假的。</p>
+  </div>
+
+  <h3>自检九条</h3>
+
+  <p>一致 / README 多命令 / README 占位符 / 规范正文参数名 / help 表漂移 / parse 少分支 / FR-002 漏项 / 重建为绿 / 基线缺失。0.8 秒。</p>
+
+  <p>第 ⑨ 条与上一轮的 D130 同族：<strong>基线文件不存在时必须红</strong>，不能因为「没东西可比」就默认通过。</p>
+
+  <h3>门禁与读数</h3>
+
+  <p>G21 正跑：<code>/help</code> 表 16 条与基线一致、<code>parse</code> 16 条、README 16 行、FR-002 16 条、散文参数名全对，<code>RC=0</code>；自检 9/9（0.8 秒）。两遍全量门禁各 33 个 ✓ / 0 个 ✗，<code>RC=0</code>。本轮不改 MoonBit 代码，指纹未动（<code>165799a2ae18…</code>），免重打包。</p>
+
+  <h3>D134：第一遍门禁的读数，被我自己的两个进程写串了</h3>
+
+  <p>第一次启动全量门禁时，前一个进程还没确认退出，我就在同一个目录又启动了一次。两个 <code>quality_gate.sh</code> 同时跑、写同一个日志文件，于是：</p>
+
+  <ul>
+    <li>G4 打进一行「<code>✗ 全目标测试命令失败</code>」，紧随其后的四行却都是 <code>264/264</code>、<code>292/292</code>——测试全过、命令报失败，因为并发跑 <code>moon test</code> 撞了 <code>_build</code> 文件锁；</li>
+    <li>那行 <code>✗</code> 之后脚本没有停（<code>fail</code> 里是 <code>exit 1</code>），说明这份日志是两次运行交叉写进同一个文件的；</li>
+    <li>而末尾仍然打印了「全部质量门禁通过」。</li>
+  </ul>
+
+  <p>这一遍日志同时「有 ✗」和「通过」——两个读数都是真的，也都不能用来判断产品。<strong>读数取错方式，等于没有读数</strong>（与 D126「CDP 就绪 ≠ 页面就绪」、D130「零输入不能算通过」同族）。整份作废、单独一个进程重跑，才得到 <code>33 ✓ / 0 ✗</code>。</p>
+
+  <p>给自己写一条判据：<strong>同一条门禁不许并行跑第二遍</strong>；启动前先确认上一遍已经退出（PID 不在 + 日志末尾有结论行），否则读到的红可能与产品无关，读到的绿也可能不属于同一遍。</p>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 不判中文描述文案（「人工插话」改成「人工介入」不算错，风格由人定）。</p>
+    <p>② 不判历史快照文档（<code>APO-智能体可信协同框架-开发文档-v1.0.md</code> 记的是 v1.0 当时的形态，让它跟着实现改会把历史改成现状）。</p>
+    <p>③ 不判裸命令出现（无法区分「省略了」和「写漏了」）。</p>
+  </div>
+
+  <p>远端读数见 <code>quality-log.md</code> 第七十四轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

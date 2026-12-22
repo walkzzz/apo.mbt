@@ -14,6 +14,7 @@
 #   / G18 形式化模型与代码对表 + Lean 证明编译（13 态出边 / lake build）
 #   / G19 状态文案对照（13 态 × 两套出口的差异必须登记 + 全仓没有第三张中文文案表）
 #   / G20 文档结构（二级标题清单对齐 / 报告 HTML 配平 / 一节一标题；D123 的护栏）
+#   / G21 命令表四方对照（help 表 + parse 分支 + README + 规范 FR-002；D132 的护栏）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -396,6 +397,17 @@ bash scripts/check_doc_structure.sh --selftest > _build/gate_docstruct_selftest.
 bash scripts/check_doc_structure.sh > _build/gate_docstruct.log 2>&1 \
   && pass "$(grep -m1 '^✓ 文档结构完好' _build/gate_docstruct.log | sed 's/^✓ //')；$(grep -m1 '二级标题清单与基线逐条一致' _build/gate_docstruct.log | sed 's/^ *✓ //')" \
   || fail "文档结构有损（见 _build/gate_docstruct.log；结构确实变了就跑 bash scripts/check_doc_structure.sh --update）"
+
+# G21（T091）：16 条命令在四个地方写着（help 文案 / parse 分支 / README 表格 / 规范 FR-002），
+# 从来没人对过。取证时规范正文写着 `/escalate <group-id>`、`/humanjoin <session-id>`——
+# 照着文档敲会敲到别人身上。判「集合 + 表格逐字 + 散文里的参数名」，不判中文描述。
+step "G21 命令表四方对照（check_command_table.sh：help 表 / parse 分支 / README / FR-002）"
+bash scripts/check_command_table.sh --selftest > _build/gate_cmdtable_selftest.log 2>&1 \
+  && pass "命令表自检 $(grep -m1 '^SELFTEST:' _build/gate_cmdtable_selftest.log | sed 's/^SELFTEST: cmdtable //;s/$/ 条/')" \
+  || fail "命令表自检不过（见 _build/gate_cmdtable_selftest.log）"
+bash scripts/check_command_table.sh > _build/gate_cmdtable.log 2>&1 \
+  && pass "$(grep -m1 '^✓ 命令表四方一致' _build/gate_cmdtable.log | sed 's/^✓ //')" \
+  || fail "命令表有漂移（见 _build/gate_cmdtable.log；help 文案确实变了就跑 bash scripts/check_command_table.sh --update）"
 
 echo ""
 echo "============================================"
