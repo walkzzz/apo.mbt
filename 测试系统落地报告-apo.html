@@ -3539,6 +3539,98 @@ SELFTEST: docstruct 11</code></pre>
 
   <p>远端读数见 <code>quality-log.md</code> 第七十一轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
 </section>
+<section>
+  <h2><span class="n">74</span>第七十二轮：一个在统计失败时打印「通过」的判据</h2>
+
+  <p>上一轮的边界①写的是：「只查 <code>TESTING.md</code> 的 <code>### 6.N</code>。<code>quality-log.md</code> 的轮次标题格式前后不统一……纳入会产生一堆假红，本轮不做。」</p>
+
+  <p>写完这句，它就变成了这一轮的第一件事。<strong>「格式不统一」不是理由，只是「我还没想清该判什么」。</strong></p>
+
+  <h3>取证：68 个标题，缺 1 / 32 / 35 / 36</h3>
+
+  <p>按出现顺序取轮次号，得到 <code>2 3 4 … 三十一 三十三 三十四 三十七 … 七十一</code>。四条缺口逐个查：</p>
+
+  <table>
+    <tr><th>缺的</th><th>事实</th><th>判定</th></tr>
+    <tr><td>1</td><td>第一轮那节标题是 <code>### 2026-12-07 — T023 收口 / 测试系统落地</code>，没写「第一轮」</td><td>格式差异，内容在</td></tr>
+    <tr><td>32</td><td>内容在，以 <code>**第三十二轮续（#23–#25）…**</code> 的加粗行挂在第三十一轮节里</td><td>与 TESTING 6.11 吞三十轮同族</td></tr>
+    <tr><td>35、36</td><td>标题写 <code>（第三十五~三十六轮）</code>：<code>第三十五</code> 后紧跟 <code>~</code> 不是「轮」，<code>三十六轮</code> 前没有「第」</td><td>显式合并</td></tr>
+  </table>
+
+  <p>四条都是<strong>登记的事实</strong>，不是错误。所以判据不能要求「每轮都有标题」——那会逼人给第 32 轮补一个空壳标题，正是上一轮 D127 明令不做的事。</p>
+
+  <h3>判据：只判顺序，不判次数</h3>
+
+  <ul>
+    <li>去掉同一轮次的连续重复后，序列必须严格递增（倒序/回退 = 标题被移动或复制）；</li>
+    <li>序列与基线 <code># @quality-log-rounds</code> 逐项一致（删一轮、合并两轮、改写轮次号 → 台账变了）。</li>
+  </ul>
+
+  <p>不判重复的理由很实际：<code>### 门禁读数（第七十一轮）</code> 这句小节标题重复轮次名，完全合法。按「重复即红」判，这份文档从第一轮起就在违例。</p>
+
+  <div class="callout">
+    <p><strong>一条判据如果第一天就得关掉，它等于不存在。</strong></p>
+  </div>
+
+  <p>判据刚落地就用上了自己：写完第七十二轮那一节，正跑报「68 个轮次标题，最大第 72 轮」——数字变了，因为台账里确实多了一轮。</p>
+
+  <h3>D129：门禁慢到没人愿意跑，等于没有门禁</h3>
+
+  <p>加完判据顺手计时，才发现 <strong>G20 一次正跑 18.3 秒</strong>。慢在两处老代码：</p>
+
+  <table>
+    <tr><th>位置</th><th>原写法</th><th>代价</th></tr>
+    <tr><td>二级标题逐条比对</td><td><code>while</code> + 每行两次 <code>sed -n</code></td><td>68 行 = 136 个进程</td></tr>
+    <tr><td>报告 HTML 配平</td><td>19 标签 × 2 次 <code>grep</code> + <code>wc</code> + <code>tr</code></td><td>76 个进程 × 390KB</td></tr>
+  </table>
+
+  <p>改成一次 <code>cmp</code>（相同就零额外进程，红时才 <code>diff</code> 找首个差异）+ <strong>一次 <code>grep -oE</code> 把 19 类标签全部抠出来</strong> → <code>sort | uniq -c</code> → 一次 awk 排版。</p>
+
+  <pre><code>正跑 18.3s → 4.4s
+自检 13 条：由「超 120 秒被系统挂起」→ 73 秒</code></pre>
+
+  <p>中途试过一版「一次 awk 扫描 + 每行 38 次 <code>match</code>」，反而 8 秒——<code>match</code> 是逐位置回溯。<strong>性能不能靠感觉，得计时。</strong></p>
+
+  <h3>D130：统计一挂，判据就打绿灯</h3>
+
+  <p>重写配平段时，awk 里写成了 <code>close[t]++</code>。<code>close</code> 是 awk 的<strong>内置函数名</strong> → 整个 awk 语法错误、无输出；而那行带着 <code>|| true</code>，于是：</p>
+
+  <pre><code>tsv 空 → while 一次都不进 → html_bad 停在 0 → 「✓ 报告 HTML 标签配平」
+                            → sec = h2 = 0   → 「✓ 报告小节数 == 标题数（0 节）」</code></pre>
+
+  <p><strong>报告段三条判据全部假绿，而且「0 节 == 0 标题」看起来完全自洽。</strong>让我起疑的不是红，是「73 节」这个本该出现的读数变成了 0。</p>
+
+  <p>修法不是「下次小心」，是加前置守卫：统计出的类数必须 == 要统计的类数（<code>n_rows == n_tags</code>），且「配平通过」的条件从 <code>html_bad == 0</code> 改成 <code>html_bad == 0 &amp;&amp; n_rows == n_tags</code>。</p>
+
+  <div class="callout">
+    <p><strong>零输入不能算通过。</strong></p>
+    <p>与 D127 的「空值 ≠ 未登记」、G15 的「读不到 ≠ 红」同族：<strong>输入没到齐时，唯一正确的输出是「不知道」，不能是「通过」。</strong></p>
+    <p>三条缺陷连着三轮出现，说明这不是偶发——<strong>「缺数据」和「数据是零」在代码里长得一模一样，而默认分支总是偏向绿。</strong></p>
+  </div>
+
+  <h3>自检 11 → 13 条</h3>
+
+  <p>⑫ 删一轮标题会红（断言「轮次序列变了」）；⑬ 轮次倒序会红（断言「轮次序号没有递增」）。两条断言的红因不同——若都只断言「红了」，它们就是同一个检查（D120）。</p>
+
+  <p>顺带把自检样本补上三个轮次标题（<code>### 第二轮/第三轮/第四轮</code>），<strong>写在 <code>--update</code> 之前</strong>（D122：自检样本必须与真实形状同构）。</p>
+
+  <pre><code>✓ 删掉一轮的标题会红（轮次序列与基线不一致）
+✓ 轮次倒序会红（2 → 6 → 3）
+SELFTEST: docstruct 13</code></pre>
+
+  <h3>门禁与读数</h3>
+
+  <p>本轮不改 MoonBit 代码，指纹未动（<code>165799a2ae18…</code>），免重打包。G20 正跑读数：68 条二级标题 / 73 节 / 25 小节 / 跳号 13-37 / 轮次 68 项，<code>RC=0</code>，4.4 秒。</p>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① 只认标题行里的轮次名；正文提到「第三十二轮」不算。</p>
+    <p>② 第 1、32、35、36 轮没有独立标题，这是登记的事实。判据只保证「不会被悄悄改变」，不保证「将来会补齐」。</p>
+    <p>③ 自检 73 秒仍偏慢（13 条各跑一次全量正跑）。要再快得把正跑拆成可单测的函数——本轮不做。</p>
+  </div>
+
+  <p>远端读数见 <code>quality-log.md</code> 第七十二轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
