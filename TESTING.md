@@ -1864,6 +1864,10 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 **边界**：`--wait` 只保证**等到**结论，不保证是绿的；平台侧归因依赖 job 页公开 annotation，若不再公开只能退到「已知红、不知红在哪」；三次重试都失败仍是「读不到」，不会变成绿。
 
+**这一轮的收尾就是第一次用它**：推送 `595b67e` 后 `--expect-sha 595b67e --wait 900` 从「已 0 分钟」等到「已 14 分钟」全程 queued（换成上一轮就收工记「证据不足」了），第 15 分钟拿到真结论——`stable_check.yml #105` failure、904s、6/6 `Internal server error`、平台侧 server-all，退出码 3；`pages-deploy #105` 与 `ui_gate #98` 均 success。
+
+**D137（同轮撞出来的第三个缺陷）**：`llm_origin_check.ps1 -Fix` 是**覆盖**语义，只写一个 `https://proton.localhost`。桌面壳好了，但 UI 门禁的静态服务 `http://127.0.0.1:8790` 被掐掉——两个使用者谁也不该为对方让路。改成逗号分隔的并集（桌面壳 + `127.0.0.1:8790` + `localhost:8790`），逐来源真跑预检、**结论取最坏的那个**；负向 `-Origin '...,https://evil.example'` 必须判 `blocked`（403 无 ACAO，退出码 3），`-Verify` 临时实例三来源全放行后零残留。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

@@ -240,7 +240,7 @@ pwsh -File scripts\ui_story_check.ps1 -Edge             # 边界路径：超时�
 ```
 pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1          # 先看：allowed / blocked / unreachable
 pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1 -Verify  # 对照：自起临时实例证明「墙只有白名单一处」，不动你的 Ollama
-pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1 -Fix     # 修：以显式环境重启 Ollama（会中断在跑的推理）
+pwsh -NoProfile -File scripts/proton/llm_origin_check.ps1 -Fix     # 修：以显式环境重启 Ollama（OLLAMA_ORIGINS 写并集：桌面壳 + UI 静态服务；会中断在跑的推理）
 ```
 
 `setx OLLAMA_ORIGINS "https://proton.localhost"` 这条路**不管用**（T061 实测）：它写的是注册表里的用户变量，

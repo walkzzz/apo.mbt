@@ -3844,6 +3844,10 @@ SELFTEST: docstruct 13</code></pre>
   </div>
 
   <p>远端平台侧故障仍在（#101 / #103 / #104 连续三个失败，均 6/6 <code>Internal server error</code>）：这三条不是本项目代码的红，但也不是绿，<strong>等平台恢复后用同一提交重跑</strong>才是处置方向。</p>
+
+    <p><strong>D137（同轮撞出的第三个缺陷）：修墙的人只修了一面。</strong><code>llm_origin_check.ps1 -Fix</code> 是<strong>覆盖</strong>语义——把 <code>OLLAMA_ORIGINS</code> 写成单独一个 <code>https://proton.localhost</code>。桌面壳立刻好了，但本机第二个使用者被掐掉：UI 门禁的静态服务 <code>http://127.0.0.1:8790</code>（<code>ui_story_check.ps1 -Bootstrap</code> 起的页面，US-7 那条断言就从这里调 <code>localhost:11434</code>）。改成逗号分隔的<strong>并集</strong>（桌面壳 + <code>127.0.0.1:8790</code> + <code>localhost:8790</code>），逐来源真跑预检、<strong>结论取最坏的那个</strong>。读数：当前端点三来源全 <code>allowed</code>（204/204/204）；负向 <code>-Origin '…,https://evil.example'</code> 逐行 <code>allowed</code> + <code>blocked</code>、结论 <code>blocked</code>（403 无 ACAO）、退出码 3；<code>-Verify</code> 临时实例三来源全放行、对照成立后零残留。</p>
+
+<p><strong>收尾时第一次用上了 <code>--wait</code>。</strong>推送 <code>595b67e</code> 后跑 <code>--expect-sha 595b67e --wait 900</code>，读数从「已 0 分钟」一路等到「已 14 分钟」全是 queued（换成上一轮，这里就收工并写成「证据不足」了）；第 15 分钟拿到真结论：<code>stable_check.yml #105</code> failure、904s（成功中位数 130s 的 7.0×）、6/6 <code>Internal server error</code>、平台侧 server-all，退出码 3；<code>pages-deploy.yml #105</code> 与 <code>ui_gate.yml #98</code> 均 success。<strong>「排队」这个词后面确实藏着一个 failure，只是要等它说完。</strong></p>
 </section>
 </main>
 <footer>

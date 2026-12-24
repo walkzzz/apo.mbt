@@ -4271,6 +4271,16 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 | `--run 9999 --workflow stable_check.yml --wait 31` | 第 1 次复查「窗口里没有 #9999」→ 31s 用完 → 如实「仍无结论」，总耗时 39s（不挂死、不超预算） | 2 |
 | `--wait abc` | `✗ --wait 需要非负整数秒（如 --wait 900）` | 2 |
 
+### D137：修墙的人只修了一面，另一个使用者被掐掉
+
+`llm_origin_check.ps1 -Fix` 原来的语义是**覆盖**：把 `OLLAMA_ORIGINS` 写成单独一个 `https://proton.localhost`。桌面壳立刻好了——但本机还有第二个使用者：UI 门禁的静态服务 `ui_story_check.ps1 -Bootstrap` 起的页面（`http://127.0.0.1:8790`），US-7「LLM 语义解析」那条断言就是从它这里调 `localhost:11434` 的。**修好一个、掐掉另一个**，而这两个使用者谁也不该为对方让路。
+
+修法：`-Origin` 改成**逗号分隔的并集**，默认 `https://proton.localhost,http://127.0.0.1:8790,http://localhost:8790`；每个来源各问一次真实预检并逐行打印；结论取**最坏的那个**（有一个 blocked 就不能说 allowed，退出码语义 0/3/4 不变）；`-Fix` 与 `-Verify` 都按并集复检。
+
+读数：当前端点三来源全 `allowed`（204/204/204）；负向 `-Origin 'https://proton.localhost,https://evil.example'` → 逐行 `allowed` + `blocked`，结论 `blocked`（403 无 ACAO），退出码 3（**这条是本次改动的核心断言：一个没放行就不许说放行**）；`-Verify` 的临时实例（11435）三来源全放行、对照成立后零残留。
+
+**这条没写进测试用例的理由**：它是环境脚本，判据依赖本机 Ollama 的实质状态；三态语义与负向已由上面两次真跑覆盖。
+
 ### 边界（三条）
 
 ① `--wait` 只保证**等到**要判的 run 有结论，不保证它是绿的；等到的若是平台侧红，照样退出码 3。
@@ -4279,4 +4289,6 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 ### 远端读数
 
-平台侧故障仍在（`#101` / `#103` / `#104` 连续三个失败，均 6/6 `Internal server error`）。这三条不是本项目代码的红，但也不是绿——**「等平台恢复后用同一提交重跑」才是处置方向**，本轮不声称远端通过。
+平台侧故障仍在：`#101` / `#103` / `#104` 连续三个失败后，本轮推送的 `595b67e` 又是同一种形态——`stable_check.yml #105` **failure，904s**（成功中位数 130s 的 7.0×），6/6 job 报 `Internal server error`，macOS job 另带 `runner-not-acquired`、`capacity`；`pages-deploy.yml #105` 与 `ui_gate.yml #98` 都是 success。这三条不是本项目代码的红，但也不是绿——**「等平台恢复后用同一提交重跑」才是处置方向**，本轮不声称远端通过。
+
+**这一轮也第一次把 `--wait` 用在自己的收尾上**：推送后 `--expect-sha 595b67e --wait 900` 一直在等，中间读数从「已 0 分钟」走到「已 14 分钟」都是 queued——换成上一轮的我，这里就收工并写成「证据不足」了。`--wait` 等到第 15 分钟拿到真结论（failure / 平台侧 / 904s，退出码 3）。**「排队」这个词后面确实藏着一个 failure，只是要等它说完。**

@@ -22,7 +22,13 @@
 
 param(
   [int]$Port = 11434,
-  [string]$Origin = 'https://proton.localhost',
+  # T092/D137：默认值从「一个起源」改成「本机所有会用本地 Ollama 的页面来源」。
+  # 起因是这轮把 -Fix 当成唯一修法跑了一次，桌面壳立刻好了；但同时还存在第二个使用者——
+  # UI 门禁的静态服务 http://127.0.0.1:8790（`ui_story_check.ps1 -Bootstrap` 起的页面，
+  # US-7 那条断言就是从它这里调 LLM 的）。-Fix 是**覆盖**语义，写成单个起源就等于
+  # 「修好一个、掐掉另一个」，而这两个使用者谁也不该为对方让路。
+  # 一个来源的写法照样能用（-Origin https://proton.localhost），逗号分隔也认。
+  [string]$Origin = 'https://proton.localhost,http://127.0.0.1:8790,http://localhost:8790',
   [int]$VerifyPort = 11435,
   [switch]$Verify,
   [switch]$Fix
@@ -30,6 +36,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $probePath = "/v1/chat/completions"
+$origins = @($Origin -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 
 function Test-Origin {
   param([int]$P, [string]$O)
@@ -50,9 +57,18 @@ function Test-Origin {
 
 Write-Host "▶ 桌面壳 LLM 起源白名单检查"
 Write-Host "  端点：http://localhost:$Port$probePath"
-Write-Host "  本页起源：$Origin"
+Write-Host "  本页起源：$($origins -join ' / ')"
 
-$main = Test-Origin -P $Port -O $Origin
+# 每个来源各问一次，取「最坏的那个」作为结论：只要有一个没放行，就不能说「放行了」。
+# （三态与退出码的语义不变：allowed 0 / blocked 3 / unreachable 4。）
+$results = foreach ($o in $origins) {
+  $r = Test-Origin -P $Port -O $o
+  Write-Host "  $o → $($r.state)（$($r.detail)）"
+  [pscustomobject]@{ origin = $o; state = $r.state; detail = $r.detail }
+}
+$main = if ($results | Where-Object state -eq 'unreachable') { $results | Where-Object state -eq 'unreachable' | Select-Object -First 1 }
+        elseif ($results | Where-Object state -eq 'blocked') { $results | Where-Object state -eq 'blocked' | Select-Object -First 1 }
+        else { $results | Select-Object -First 1 }
 Write-Host "  当前端点：$($main.state)（$($main.detail)）"
 
 if ($main.state -eq 'blocked') {
@@ -105,10 +121,14 @@ if ($Fix) {
     exit 5
   }
   Write-Host "  ✓ 已就绪（端口 $Port），复检："
-  $main = Test-Origin -P $Port -O $Origin
-  Write-Host "  当前端点：$($main.state)（$($main.detail)）"
+  $after = foreach ($o in $origins) {
+    $r = Test-Origin -P $Port -O $o
+    Write-Host "  $o → $($r.state)（$($r.detail)）"
+    [pscustomobject]@{ origin = $o; state = $r.state }
+  }
+  $main = if ($after | Where-Object state -ne 'allowed') { $after | Where-Object state -ne 'allowed' | Select-Object -First 1 } else { $after | Select-Object -First 1 }
   if ($main.state -eq 'allowed') {
-    Write-Host '  ✓ 修复生效：现在可以跑 pwsh -NoProfile -File scripts/proton/check_desktop_runtime.sh --deep 看 LLM 真参与'
+    Write-Host "  ✓ 修复生效（$($origins.Count) 个来源全放行）：现在可以跑 pwsh -NoProfile -File scripts/proton/check_desktop_runtime.sh --deep 看 LLM 真参与"
   }
 }
 
@@ -146,15 +166,19 @@ if ($Verify) {
   }
 
   try {
-    $mirror = Test-Origin -P $VerifyPort -O $Origin
-    Write-Host "  放行后：$($mirror.state)（$($mirror.detail)）"
-    if ($mirror.state -eq 'allowed' -and $main.state -eq 'blocked') {
+    $mirror = foreach ($o in $origins) {
+      $r = Test-Origin -P $VerifyPort -O $o
+      Write-Host "  $o → $($r.state)（$($r.detail)）"
+      [pscustomobject]@{ origin = $o; state = $r.state }
+    }
+    $mirrorOk = -not ($mirror | Where-Object state -ne 'allowed')
+    if ($mirrorOk -and $main.state -eq 'blocked') {
       Write-Host '  ✓ 对照成立：同一台机器、同一个起源、同一个请求，只差 OLLAMA_ORIGINS——'
       Write-Host '    所以桌面壳连不上 LLM 的唯一原因就是起源白名单，不是 LNA、不是混合内容、不是同步 XHR。'
-    } elseif ($mirror.state -eq 'allowed' -and $main.state -eq 'allowed') {
+    } elseif ($mirrorOk -and $main.state -eq 'allowed') {
       Write-Host '  ✓ 两处都放行（当前端点本来就通，对照无差异）'
     } else {
-      Write-Host "  ✗ 对照未成立：放行后仍是 $($mirror.state)"
+      Write-Host "  ✗ 对照未成立：放行后仍有来源不是 allowed"
     }
   } finally {
     if ($tempPid) {
