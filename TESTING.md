@@ -1885,6 +1885,8 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 **边界**：① 这套东西**挡不住漂移本身**，只把漂移从「7 个文件的 fmt 红」换成「一条比对步的红 + 一句怎么改」；② 判不了「那一版好不好用」；③ `--ci` 步在真实 runner 上的行为只能由下一次推送证明——本轮修完立刻推，绿了才算这条链闭上；④ 升级仍是手工（改一行 → 本机按通道装到最新 → `moon fmt` 看 diff → 全量门禁 → 提交），不自动跟随上游。
 
+**收尾（下一次推送就把这条链闭上）**：`f462367` 推上去 5 分钟后读到三条绿——`stable_check.yml #109` success **1m52s**、`ui_gate.yml #102` success 1m49s、`pages-deploy.yml` success。1m52s 这个数字本身就是证据：装工具链 + `--ci` 比对 + `moon fmt` 全过，`format diff` 不再有 7 个文件；而上一版 composite 的 `#108` 是 5m09s failure（红在安装）。同一个仓库、同一份 `moon-toolchain.txt`，红从「装不上」变成「装上了且版本对得上」，这一轮的修法到此为止。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

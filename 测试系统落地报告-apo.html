@@ -3906,6 +3906,12 @@ SELFTEST: docstruct 13</code></pre>
     <p>③ <code>--ci</code> 步在真实 runner 上的行为只能由下一次推送证明；修完立刻推，绿了才算这条链闭上。</p>
     <p>④ 升级仍是手工动作（改一行 → 本机按通道装到最新 → <code>moon fmt</code> 看 diff → 全量门禁 → 提交）；不追「永远最新」，追的是<strong>两边同一版</strong>。</p>
   </div>
+
+  <h3>78.5 收尾：远端三条绿</h3>
+
+  <p><code>f462367</code> 推上去 5 分钟后：<code>stable_check.yml #109</code> success <strong>1m52s</strong>、<code>ui_gate.yml #102</code> success 1m49s、<code>pages-deploy.yml</code> success（<code>--expect-sha f462367 --wait 900</code>，退出码 0）。对照上一版 composite 的 <code>#108</code> 是 5m09s failure、红在安装——同一份 <code>moon-toolchain.txt</code>，红从「装不上」变成「装上了且版本对得上」。</p>
+
+  <p>1m52s 这个数字本身就是证据：装工具链、<code>--ci</code> 比对、<code>moon fmt</code> 与后面所有步骤都过了，<strong>7 个文件的 <code>format diff</code> 不再出现</strong>。这一轮学到的不是「怎么钉版本」（钉不了），而是：判据的输入不在自己手里时，先把输入摆到明面上——<code>--ci</code> 那一步只做一件事，把「runner 以为自己在跑哪一版」写成一行会红会绿的事实。</p>
 </section>
 </main>
 <footer>
