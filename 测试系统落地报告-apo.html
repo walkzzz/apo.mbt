@@ -3851,6 +3851,42 @@ SELFTEST: docstruct 13</code></pre>
 
   <p><strong>补记（<code>6019a6d</code>）：第一次等到真红，而且不是平台侧。</strong><code>--wait 900</code> 前几次被网络抖掉（<code>URLError</code> / <code>ConnectionResetError</code>，重试三次仍「读不到」），恢复后读到 <code>stable_check.yml #106</code> failure、10m 41s；<code>--steps</code> 指向三个平台的同一个步骤——<code>step format diff: 7</code>，判定「门禁判定失败」（退出码 1）。即远端 <code>moon fmt</code> 改动了 7 个文件，而本机 <code>moon fmt --check</code> 是绿的。<strong>D138（登记，未修）</strong>：CI 用 <code>setup-moonbit</code> 且不传 version（该 action 只认 <code>latest|nightly|pre-release</code> 三个通道，钉不住具体版本），本机是 <code>moon 0.1.20261126</code>——<strong>「本机 fmt 绿」推不出「远端 fmt 绿」</strong>；而那 7 个文件是哪 7 个，本轮拿不到（日志正文要登录），<strong>不猜</strong>。</p>
 </section>
+<section>
+  <h2><span class="n">78</span>第七十六轮：本机 fmt 绿、远端 fmt 红</h2>
+
+  <p>上一轮拿到的是真红：<code>stable_check.yml #106</code> 在 ubuntu / macos / windows 三个平台同时红在<strong>第一步</strong> <code>format diff</code>（<code>moon fmt</code> 之后 <code>git diff --exit-code</code> 不干净，7 个文件），而本机 <code>moon fmt --check</code> 是绿的。红在第一步的代价是双份的——既没有形态结论，也把后面所有步骤的证据一起遮住。</p>
+
+  <h3>8.1 取证：两边不是同一版 formatter</h3>
+
+  <p>① 把本机升到官方安装脚本给出的最新 stable：<code>0.1.20261126</code> → <code>0.1.20261218</code>（<code>moonc v1.0.0-rc3+59b6157b9</code>）。② 在<strong>LF 检出</strong>上照 CI 的做法复现：<code>git -c core.autocrlf=false clone . _build/ci_probe</code> → <code>moon fmt</code> → <code>git status --porcelain</code> <strong>零行</strong>。③ 读 CI 用的 action：<code>moonbit-community/setup-moonbit@04293a8…</code> 的 <code>action.yml</code> 里 <code>inputs.version</code> 只认 <code>latest|nightly|pre-release</code>，默认 <code>latest</code>——<strong>钉不住具体版本号</strong>。</p>
+
+  <div class="callout">
+    <p><strong>D138</strong>：不是「我们的代码没格式化」，是「对面的 formatter 不是这一版」。而这条盲区一直存在，只是此前远端红都被平台侧故障盖住了；一旦平台侧故障退去，第一道步骤就把真红摆到眼前。</p>
+  </div>
+
+  <h3>8.2 修法：版本进仓库</h3>
+
+  <table>
+    <tr><th>落点</th><th>做了什么</th></tr>
+    <tr><td><code>moon-toolchain.txt</code></td><td>唯一真值源：一行版本号 + 注释写清为什么钉、怎么升</td></tr>
+    <tr><td><code>.github/actions/moonbit</code></td><td>composite：按文件里的版本装（Windows 走 <code>MOONBIT_INSTALL_VERSION</code>，Linux/macOS 走官方 <code>unix.sh</code> 的位置参数），写 <code>GITHUB_PATH</code>，打印 <code>moon version --all</code></td></tr>
+    <tr><td>三个 workflow 的 5 处 <code>uses:</code></td><td>全部换成 <code>./.github/actions/moonbit</code>（<code>stable_check</code> 2 处 / <code>ui_gate</code> 2 处 / <code>pages-deploy</code> 1 处）</td></tr>
+    <tr><td>G22 <code>check_toolchain_pin.sh</code></td><td>版本行像不像版本号 / 有没有旧 action / 有 checkout 的 workflow 是否全走 composite / composite 是否真读文件 / <strong>本机 moon 是否等于文件</strong></td></tr>
+  </table>
+
+  <p>最后一条是本轮的重点：它把「本机绿推不出远端绿」从一句边界注释，变成一条<strong>会红的门禁</strong>。</p>
+
+  <h3>8.3 读数</h3>
+
+  <p>G22 自检 <strong>6/6</strong>：一致为绿 / 版本行写 <code>latest</code> 红 / 重新引入 <code>setup-moonbit</code> 红 / composite 不读文件红 / 本机 <code>0.1.20261126</code> ≠ 钉住的 <code>0.1.20261218</code> 红（D138 的正身）/ 没有版本文件红（零输入不算通过）。正跑：<code>✓ 工具链版本三处一致</code>。新版工具链下 <code>moon fmt --check</code> 与 <code>moon check --target native --deny-warn</code> 都绿，仓库里没有一个 <code>.mbt</code> 被改动。</p>
+
+  <div class="callout">
+    <p><strong>边界（三条）</strong></p>
+    <p>① G22 判的是「谁装哪个版本」，判不了「那一版装出来好不好用」。</p>
+    <p>② Windows 分支的 <code>irm</code> 安装形态在本机真跑过（同一条命令装上了 <code>0.1.20261218</code>），但<strong>没在 GitHub 的 windows runner 上跑过</strong>——第一次实跑就是这次推送；若红在安装步骤，红因会指得很清楚。</p>
+    <p>③ 升级仍是手工动作（改一行 → 本机装同版 → <code>moon fmt</code> 看 diff → 全量门禁 → 提交）；不追「永远最新」，追的是<strong>两边同一版</strong>。</p>
+  </div>
+</section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

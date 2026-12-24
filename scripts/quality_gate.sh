@@ -15,6 +15,7 @@
 #   / G19 状态文案对照（13 态 × 两套出口的差异必须登记 + 全仓没有第三张中文文案表）
 #   / G20 文档结构（二级标题清单对齐 / 报告 HTML 配平 / 一节一标题；D123 的护栏）
 #   / G21 命令表四方对照（help 表 + parse 分支 + README + 规范 FR-002；D132 的护栏）
+#   / G22 工具链版本对照（moon-toolchain.txt / workflow 全走 composite / 本机 moon；D138 的护栏）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -408,6 +409,18 @@ bash scripts/check_command_table.sh --selftest > _build/gate_cmdtable_selftest.l
 bash scripts/check_command_table.sh > _build/gate_cmdtable.log 2>&1 \
   && pass "$(grep -m1 '^✓ 命令表四方一致' _build/gate_cmdtable.log | sed 's/^✓ //')" \
   || fail "命令表有漂移（见 _build/gate_cmdtable.log；help 文案确实变了就跑 bash scripts/check_command_table.sh --update）"
+
+# G22（T093）：CI 与本机的 formatter 不是同一版时，`moon fmt` 结果就不同——远端三个平台
+# 同时红在第一步 `format diff`（#106，7 个文件），而本机 `moon fmt --check` 是绿的。
+# 版本真值源是 moon-toolchain.txt，CI 走 .github/actions/moonbit；本机与它不一致就红，
+# 否则「本机绿」永远推不出「远端绿」。
+step "G22 工具链版本对照（check_toolchain_pin.sh：moon-toolchain.txt / workflow 全走 composite / 本机 moon）"
+bash scripts/check_toolchain_pin.sh --selftest > _build/gate_toolchain_selftest.log 2>&1 \
+  && pass "工具链自检 $(grep -m1 '^自检六条' _build/gate_toolchain_selftest.log | sed 's/^自检六条：//')" \
+  || fail "工具链自检不过（见 _build/gate_toolchain_selftest.log）"
+bash scripts/check_toolchain_pin.sh > _build/gate_toolchain.log 2>&1 \
+  && pass "$(grep -m1 '^✓ 工具链版本三处一致' _build/gate_toolchain.log | sed 's/^✓ //')" \
+  || fail "工具链版本不一致（见 _build/gate_toolchain.log）"
 
 echo ""
 echo "============================================"

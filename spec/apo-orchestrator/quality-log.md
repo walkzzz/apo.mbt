@@ -4310,3 +4310,37 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 也就是**远端 `moon fmt` 改动了 7 个文件**，而本机 `moon fmt --check`（pre-commit）是绿的。两边唯一的已知差异是工具链版本：本机 `moon 0.1.20261126`，CI 用 `moonbit-community/setup-moonbit@04293a8…` 且**不传 version**（该 action 的 input 只接受 `latest|nightly|pre-release` 三个通道，钉不了具体版本号）。
 
 **D138（登记，未修）**：「本机 fmt 绿」推不出「远端 fmt 绿」，因为两边的 formatter 版本不受同一处控制；而 CI 的 `format diff` 又是三个平台的**第一道**步骤，它红一次就把后面所有步骤的证据都遮住了。修法方向两条，下一轮二选一：① 本机升级到 CI 的版本再 `moon fmt`，看 diff 是否正好这 7 个文件（这条能自证根因）；② 换一种能钉版本的安装方式。**边界**：现在还不知道那 7 个文件是哪 7 个——CI 日志正文需要登录，拿不到；本轮不猜、不改任何 `.mbt`。
+## 第七十七轮（T093）：本机 fmt 绿、远端 fmt 红（D138）
+
+### 起因
+
+上一轮拿到的是**真红**：`stable_check.yml #106` 在 ubuntu/macos/windows 三个平台同时红在**第一步** `format diff`（`moon fmt` 之后 `git diff --exit-code` 不干净，7 个文件），而本机 `moon fmt --check` 是绿的。红在第一步的代价是双份的——既没有形态结论，也把后面所有步骤的证据一起遮住。
+
+### 取证
+
+① 把本机升到官方安装脚本给出的最新 stable：`0.1.20261126` → **`0.1.20261218`**（`moonc v1.0.0-rc3+59b6157b9`）。
+
+② 在**LF 检出**上照 CI 的做法复现：`git -c core.autocrlf=false clone . _build/ci_probe` → `moon fmt` → `git status --porcelain` **零行**。也就是说两个 stable 都不是 CI 当时那一版。
+
+③ 读 CI 用的 action：`moonbit-community/setup-moonbit@04293a8…` 的 `action.yml` 里 `inputs.version` 只认 `latest|nightly|pre-release`，默认 `latest`——**钉不住具体版本号**。于是「本机 fmt 绿」推不出「远端 fmt 绿」，而这条盲区一直存在，只是这几轮之前远端红都被平台侧故障盖住了。
+
+### 修法（四处）
+
+① `moon-toolchain.txt`：唯一真值源，一行 `0.1.20261218` + 注释写清楚为什么钉、怎么升。
+② `.github/actions/moonbit`（composite）：按文件里的版本装工具链——Windows 走 `MOONBIT_INSTALL_VERSION` 环境变量，Linux/macOS 走官方 `unix.sh` 的位置参数；装完把 `~/.moon/bin` 写进 `GITHUB_PATH` 并打印 `moon version --all`。
+③ 三个 workflow 的 5 处 `uses: moonbit-community/setup-moonbit@…`（`stable_check` 2 处、`ui_gate` 2 处、`pages-deploy` 1 处）全部换成 `uses: ./.github/actions/moonbit`。
+④ 新门禁 **G22 `check_toolchain_pin.sh`**：版本行必须像 `0.1.YYYYMMDD`；workflow 里不许再有那个 action；有 `checkout` 的 workflow 必须走 composite；composite 必须真的读 `moon-toolchain.txt`；**本机 `moon version` 必须等于文件里的版本**。
+
+最后一条是本轮的重点：它把「本机绿推不出远端绿」从一句边界注释，变成一条会红的门禁。
+
+### 自检与读数
+
+`check_toolchain_pin.sh --selftest` **6/6**：一致为绿 / 版本行写 `latest` 红 / 重新引入 `setup-moonbit` 红 / composite 不读文件红 / 本机 `0.1.20261126` ≠ 钉住的 `0.1.20261218` 红（D138 的正身）/ 没有版本文件红（零输入不算通过）。
+
+正跑：`✓ 工具链版本三处一致：moon-toolchain.txt=0.1.20261218 / workflow 全走 composite / 本机 moon=0.1.20261218`。新版工具链下 `moon fmt --check` 与 `moon check --target native --deny-warn` 都绿，仓库里没有一个 `.mbt` 被改动——**7 个文件的漂移不是「我们代码没格式化」，而是「对面的 formatter 不是这一版」**。
+
+### 边界（三条）
+
+① G22 判的是「谁装哪个版本」，判不了「那一版装出来好不好用」。
+② Windows 分支的 `irm` 安装形态在本机真跑过（同一条命令装上了 `0.1.20261218`），但**没在 GitHub 的 windows runner 上跑过**——第一次实跑就是这次推送；若红在安装步骤，红因会指得很清楚。
+③ 版本升级仍是手工动作（改一行 → 本机装同版 → `moon fmt` 看 diff → 全量门禁 → 提交），没有自动跟随上游；也不追求「永远最新」，追的是**两边同一版**。

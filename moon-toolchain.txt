@@ -1,0 +1,14 @@
+# 钉住的 MoonBit 工具链版本（真值源，只有这一行是版本号）
+#
+# 为什么要钉（T093/D138）：CI 的 stable_check 在三个平台上同时红在第一步 `format diff`
+# （`moon fmt` 之后 `git diff --exit-code` 不干净，7 个文件）。本机 `moon fmt --check` 是绿的，
+# 本机在 LF 检出上跑同一个版本也是绿的——两边的 formatter 不是同一版，而
+# `moonbit-community/setup-moonbit` 的 version 输入只认 latest|nightly|pre-release 三个通道，
+# **钉不住具体版本**。于是「本机 fmt 绿」推不出「远端 fmt 绿」，且远端红一次就遮住后面所有步骤。
+#
+# 修法：CI 不再用那个 action，改用 `.github/actions/moonbit`（composite），版本从本文件读，
+# 用官方安装脚本的 MOONBIT_INSTALL_VERSION / 位置参数装指定版本。
+#
+# 升级流程：改这一行 → 本机跑一次同样的安装 → `moon fmt` 看 diff → 全量门禁 → 提交。
+# 本机与这里不一致时，G22（`scripts/check_toolchain_pin.sh`）会红。
+0.1.20261218

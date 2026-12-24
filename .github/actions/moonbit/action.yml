@@ -1,0 +1,45 @@
+# 安装「钉住版本」的 MoonBit 工具链（T093/D138）。
+#
+# 为什么不用 moonbit-community/setup-moonbit：它的 version 输入只接受
+# latest|nightly|pre-release 三个通道，钉不住具体版本号；而 CI 与本机的 formatter
+# 不是同一版时，`moon fmt` 的结果就不同——远端 `format diff` 会红，且红在第一步，
+# 把后面所有步骤的证据都遮住（#106：三个平台同一步 `format diff: 7`）。
+#
+# 版本真值源是仓库根目录的 `moon-toolchain.txt`。改版本 = 改那一个文件。
+# 本机与文件不一致时 G22（scripts/check_toolchain_pin.sh）会红，防止「本机说绿、远端是红」。
+name: moonbit-pinned
+description: 安装 moon-toolchain.txt 里钉住的 MoonBit 工具链（Windows / Linux / macOS 同一版本）
+
+runs:
+  using: composite
+  steps:
+    - name: read pinned version
+      shell: bash
+      run: |
+        pin="$(tr -d ' \t\r\n' < moon-toolchain.txt)"
+        case "$pin" in
+          [0-9]*) ;;
+          *) echo "✗ moon-toolchain.txt 第一行不是版本号：[$pin]" >&2; exit 1 ;;
+        esac
+        echo "MOONBIT_PIN=$pin" >> "$GITHUB_ENV"
+        echo "pinned moon = $pin"
+
+    - name: install (Windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $pin = $env:MOONBIT_PIN
+        $env:MOONBIT_INSTALL_VERSION = $pin
+        $dst = Join-Path $env:RUNNER_TEMP 'moonpin.ps1'
+        irm https://cli.moonbitlang.com/install/powershell.ps1 -OutFile $dst
+        & $dst
+        "$HOME\.moon\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+        & "$HOME\.moon\bin\moon.exe" version --all
+
+    - name: install (Linux / macOS)
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash -s -- "$MOONBIT_PIN"
+        echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+        "$HOME/.moon/bin/moon" version --all
