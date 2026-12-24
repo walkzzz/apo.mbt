@@ -4292,3 +4292,21 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 平台侧故障仍在：`#101` / `#103` / `#104` 连续三个失败后，本轮推送的 `595b67e` 又是同一种形态——`stable_check.yml #105` **failure，904s**（成功中位数 130s 的 7.0×），6/6 job 报 `Internal server error`，macOS job 另带 `runner-not-acquired`、`capacity`；`pages-deploy.yml #105` 与 `ui_gate.yml #98` 都是 success。这三条不是本项目代码的红，但也不是绿——**「等平台恢复后用同一提交重跑」才是处置方向**，本轮不声称远端通过。
 
 **这一轮也第一次把 `--wait` 用在自己的收尾上**：推送后 `--expect-sha 595b67e --wait 900` 一直在等，中间读数从「已 0 分钟」走到「已 14 分钟」都是 queued——换成上一轮的我，这里就收工并写成「证据不足」了。`--wait` 等到第 15 分钟拿到真结论（failure / 平台侧 / 904s，退出码 3）。**「排队」这个词后面确实藏着一个 failure，只是要等它说完。**
+### 远端读数（补：`6019a6d` 之后第一次拿到真红）
+
+`--expect-sha 6019a6d --wait 900` 前几次读数被网络抖掉（`URLError` / `ConnectionResetError`，重试三次仍失败，如实记「读不到」），恢复后读到：`pages-deploy` / `ui_gate` 正常，`stable_check.yml #106` **failure，10m 41s**。
+
+**这次不是平台侧**：`--run 106 --workflow stable_check.yml --steps` 给出的红点是三个平台的同一个步骤——`check (ubuntu-latest) / (windows-latest) / (macos-latest) · step format diff: 7（failure）`，判定「门禁判定失败」，退出码 1。
+
+对应 CI 里的步骤是：
+
+```
+- name: format diff
+  run: |
+    moon fmt
+    git diff --exit-code
+```
+
+也就是**远端 `moon fmt` 改动了 7 个文件**，而本机 `moon fmt --check`（pre-commit）是绿的。两边唯一的已知差异是工具链版本：本机 `moon 0.1.20261126`，CI 用 `moonbit-community/setup-moonbit@04293a8…` 且**不传 version**（该 action 的 input 只接受 `latest|nightly|pre-release` 三个通道，钉不了具体版本号）。
+
+**D138（登记，未修）**：「本机 fmt 绿」推不出「远端 fmt 绿」，因为两边的 formatter 版本不受同一处控制；而 CI 的 `format diff` 又是三个平台的**第一道**步骤，它红一次就把后面所有步骤的证据都遮住了。修法方向两条，下一轮二选一：① 本机升级到 CI 的版本再 `moon fmt`，看 diff 是否正好这 7 个文件（这条能自证根因）；② 换一种能钉版本的安装方式。**边界**：现在还不知道那 7 个文件是哪 7 个——CI 日志正文需要登录，拿不到；本轮不猜、不改任何 `.mbt`。

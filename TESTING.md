@@ -1868,6 +1868,8 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 **D137（同轮撞出来的第三个缺陷）**：`llm_origin_check.ps1 -Fix` 是**覆盖**语义，只写一个 `https://proton.localhost`。桌面壳好了，但 UI 门禁的静态服务 `http://127.0.0.1:8790` 被掐掉——两个使用者谁也不该为对方让路。改成逗号分隔的并集（桌面壳 + `127.0.0.1:8790` + `localhost:8790`），逐来源真跑预检、**结论取最坏的那个**；负向 `-Origin '...,https://evil.example'` 必须判 `blocked`（403 无 ACAO，退出码 3），`-Verify` 临时实例三来源全放行后零残留。
 
+**D138（登记，未修）**：补记提交 `6019a6d` 的远端是**真红**，不是平台侧——`stable_check.yml #106` failure 10m41s，三个平台的同一个步骤 `format diff: 7`：远端 `moon fmt` 改动了 7 个文件，而本机 `moon fmt --check` 是绿的。CI 用 `setup-moonbit` 不传 version（该 action 只认 `latest|nightly|pre-release`），本机 `moon 0.1.20261126`——**「本机 fmt 绿」推不出「远端 fmt 绿」**。下一轮要么本机升级到同一版本再 fmt（可自证根因），要么换能钉版本的安装方式；那 7 个文件本轮拿不到（日志正文需登录），不猜。
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：
