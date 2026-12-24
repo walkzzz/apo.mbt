@@ -534,9 +534,12 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 取证（D135）：`stable_check.yml` 无 `concurrency:` 段，6 个 job 无塞点；抓最近 25 条 run 真值 —— `#104` FAILURE 16m15s、`#103` FAILURE 15m3s、`#102` SUCCESS 1m41s、`#101` FAILURE 15m4s、`#100/#99` SUCCESS。三个连续 failure 全是平台侧 server-all（6/6 `Internal server error`）。两轮读到的 queued 只是「读的那一刻」。
   - 修法：① `ci_status.sh --wait <秒>`（每 30s 复查到「要判的 run」有结论，预算用完如实退 2，非数字退 2）；② pending 加「已 X 分钟」+「排队不是结论」提示；③ `wait_pick()` 抽纯函数供自检钉住；④ D136 `fetch()` 抖动重试 3 次（退避 2s/5s，400/401/403/404 不重试）。
   - 读数：自检 16/16；`--expect-sha 1b895ee --wait 120` 第 1 次即「都有结论」→ 平台侧（退出码 3）；`--run 9999 --wait 31` 39s 走完、如实「仍无结论」（退出码 2）；`--wait abc` 被拦（退出码 2）。
-  - 边界：`--wait` 只保证等到结论不保证绿；平台侧归因依赖公开 annotation；三次重试仍失败即「读不到」，不编结论。- T093 工具链钉版本（D138，第七十七轮）
+  - 边界：`--wait` 只保证等到结论不保证绿；平台侧归因依赖公开 annotation；三次重试仍失败即「读不到」，不编结论。
+
+- T093 工具链版本对齐（D138 + D139，第七十七轮）
   - 起因：`stable_check.yml #106` 三平台同时红在第一步 `format diff`（`moon fmt` 后 `git diff` 不干净，7 文件），本机 `moon fmt --check` 绿。
   - 取证：本机升到最新 stable `0.1.20261218`（原 `0.1.20261126`）；LF 检出上复现 CI 做法 → 零 diff；`setup-moonbit` 的 `version` 只认 `latest|nightly|pre-release`，钉不住版本号。
-  - 修法：`moon-toolchain.txt`（真值源）+ `.github/actions/moonbit`（composite，按文件装）+ 三个 workflow 5 处 `uses:` 全换 + 新门禁 G22 `check_toolchain_pin.sh`（版本行 / 无旧 action / 全走 composite / composite 读文件 / 本机版本一致）。
-  - 读数：G22 自检 6/6；正跑「三处一致」；新版工具链下 `moon fmt --check`、`moon check --target native --deny-warn` 均绿，无 `.mbt` 改动。
-  - 边界：判不了「那一版好不好用」；Windows 的 `irm` 分支未在 GitHub runner 实跑；升级手工，不追最新只追同版。
+  - 修法第一版（被推翻，D139）：`moon-toolchain.txt` 真值源 + composite `.github/actions/moonbit` 按文件装 + 5 处 `uses:` 全换，推 `681b6ca`；16 秒后 `pages-deploy #108` / `ui_gate #101` 红在 `Install MoonBit toolchain`。实测 `binaries/0.1.20261218/...` 与 `cores/core-0.1.20261218.tar.gz` 均 403、`binaries/latest/...` 200——官方 CDN 只发通道别名，`unix.sh` 拼 `binaries/$version/...`，版本号装不出来（Windows 脚本退回通道，故本机「装上了」）。
+  - 修法第二版（定稿）：workflow 回到 `setup-moonbit`（通道 latest）+ **装完紧跟** `check_toolchain_pin.sh --ci`（runner 版本 ≠ 文件即红，打印「升这一行 + 跑 moon fmt 看 diff」）；删 composite；G22 改判据（版本行形如 `0.1.YYYYMMDD` / composite 不许复活 / 装了工具链必须紧跟比对且顺序在后 / 本机版本一致）。
+  - 读数：G22 自检 6/6；三模式实跑 `check_toolchain_pin.sh` 绿、`--ci` 绿、`APO_MOON_VER=0.1.20261220 --ci` 红并打印两行修法（退 1）；新版工具链下 `moon fmt --check`、`moon check --target native --deny-warn` 均绿，无 `.mbt` 改动。
+  - 边界：只把漂移从「7 文件 fmt 红」换成「一条比对步红 + 一句怎么改」，挡不住漂移本身；`--ci` 在真实 runner 上的行为由下一次推送证明；升级手工，不追最新只追同版。

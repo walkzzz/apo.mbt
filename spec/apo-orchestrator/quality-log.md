@@ -4324,23 +4324,40 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 ③ 读 CI 用的 action：`moonbit-community/setup-moonbit@04293a8…` 的 `action.yml` 里 `inputs.version` 只认 `latest|nightly|pre-release`，默认 `latest`——**钉不住具体版本号**。于是「本机 fmt 绿」推不出「远端 fmt 绿」，而这条盲区一直存在，只是这几轮之前远端红都被平台侧故障盖住了。
 
-### 修法（四处）
+### 修法第一版（错的，被自己推翻：D139）
 
-① `moon-toolchain.txt`：唯一真值源，一行 `0.1.20261218` + 注释写清楚为什么钉、怎么升。
-② `.github/actions/moonbit`（composite）：按文件里的版本装工具链——Windows 走 `MOONBIT_INSTALL_VERSION` 环境变量，Linux/macOS 走官方 `unix.sh` 的位置参数；装完把 `~/.moon/bin` 写进 `GITHUB_PATH` 并打印 `moon version --all`。
-③ 三个 workflow 的 5 处 `uses: moonbit-community/setup-moonbit@…`（`stable_check` 2 处、`ui_gate` 2 处、`pages-deploy` 1 处）全部换成 `uses: ./.github/actions/moonbit`。
-④ 新门禁 **G22 `check_toolchain_pin.sh`**：版本行必须像 `0.1.YYYYMMDD`；workflow 里不许再有那个 action；有 `checkout` 的 workflow 必须走 composite；composite 必须真的读 `moon-toolchain.txt`；**本机 `moon version` 必须等于文件里的版本**。
+按「钉版本」做了四处：`moon-toolchain.txt` 当真值源；新增 composite `.github/actions/moonbit`，Windows 走 `MOONBIT_INSTALL_VERSION`、Linux/macOS 走 `unix.sh` 位置参数；三个 workflow 5 处 `uses:` 全换过去；G22 判「版本行 / 无旧 action / 全走 composite / composite 读文件 / 本机版本一致」。自检 6/6、两遍全量门禁各 35 ✓ / 0 ✗，推 `681b6ca`。
 
-最后一条是本轮的重点：它把「本机绿推不出远端绿」从一句边界注释，变成一条会红的门禁。
+**16 秒后就被证伪**：`pages-deploy.yml #108` 与 `ui_gate.yml #101` 都红在 `Install MoonBit toolchain`（`--steps` 归因）。
+
+查产物地址，一个 403 就把整个思路否掉了：
+
+| 地址 | 码 |
+| --- | --- |
+| `binaries/0.1.20261218/moonbit-linux-x86_64.tar.gz` | **403** |
+| `cores/core-0.1.20261218.tar.gz` | **403** |
+| `binaries/latest/moonbit-linux-x86_64.tar.gz` | **200** |
+
+官方 CDN **只发通道别名，不发版本号路径**。`unix.sh` 拼的是 `binaries/$version/...`（原文：`moonbit_uri="$CLI_MOONBIT/binaries/$version/moonbit-$target.tar.gz"`），所以 `MOONBIT_INSTALL_VERSION=<ver>` 在 Linux/macOS 上必然 403 失败；Windows 的 PowerShell 脚本会退回通道（因此本机「装上了」，我误以为钉住了）。这也正是 `setup-moonbit` 的 `version` 只给 `latest|nightly|pre-release` 的原因——**钉一个装不出来的版本，只是把「fmt 漂移」换成「装不上」**。
+
+### 修法第二版（定稿：不假装能钉，改成盯漂移）
+
+① `moon-toolchain.txt` 改成记录「本机与 CI 共同验证过的那一版」，注释里写清为什么记、为什么不钉（附 403/200 实测与 `unix.sh` 的拼法）。
+② 三个 workflow 回到 `setup-moonbit`（通道 `latest`），**装完紧跟一步** `bash scripts/check_toolchain_pin.sh --ci`：runner 上装出来的版本与文件不一致就红，并打印「升 `moon-toolchain.txt` 这一行 → 跑 `moon fmt` 看 diff（有 diff 说明新版改了排法，一起提交）」。于是上游发新版时，红在一条说得清的比对步上，而不是红在 7 个文件的 `format diff` 里。
+③ 删掉 `.github/actions/moonbit`（`git rm -r`）。
+④ **G22** 改判据：版本行像 `0.1.YYYYMMDD`；composite 不许复活；装了 `setup-moonbit` 的 workflow 必须紧跟比对步、且比对步行号在安装步之后；本机 `moon version` 等于文件。脚本新增 `--ci` 模式，只判版本这一件事。
 
 ### 自检与读数
 
-`check_toolchain_pin.sh --selftest` **6/6**：一致为绿 / 版本行写 `latest` 红 / 重新引入 `setup-moonbit` 红 / composite 不读文件红 / 本机 `0.1.20261126` ≠ 钉住的 `0.1.20261218` 红（D138 的正身）/ 没有版本文件红（零输入不算通过）。
+`check_toolchain_pin.sh --selftest` **6/6**：一致为绿 / 版本行写 `latest` 红 / 装了工具链却没紧跟比对步红 / composite 目录复活红 / 本机 `0.1.20261126` ≠ `0.1.20261218` 红（D138 的正身）/ 没有版本文件红（零输入不算通过）。
 
-正跑：`✓ 工具链版本三处一致：moon-toolchain.txt=0.1.20261218 / workflow 全走 composite / 本机 moon=0.1.20261218`。新版工具链下 `moon fmt --check` 与 `moon check --target native --deny-warn` 都绿，仓库里没有一个 `.mbt` 被改动——**7 个文件的漂移不是「我们代码没格式化」，而是「对面的 formatter 不是这一版」**。
+三个模式真跑：`bash scripts/check_toolchain_pin.sh` → 绿（`✓ 工具链对齐：moon-toolchain.txt=0.1.20261218 / workflow 装完即比对 / 本机 moon=0.1.20261218`）；`--ci` → 绿；`APO_MOON_VER=0.1.20261220 bash scripts/check_toolchain_pin.sh --ci` → 红，打出两行修法（`moon-toolchain.txt=0.1.20261218 → 0.1.20261220` + `moon fmt` 看 diff），退出码 1。
 
-### 边界（三条）
+新版工具链下 `moon fmt --check` 与 `moon check --target native --deny-warn` 都绿，仓库里没有一个 `.mbt` 被改动——**7 个文件的漂移不是「我们代码没格式化」，而是「对面的 formatter 不是这一版」**。
 
-① G22 判的是「谁装哪个版本」，判不了「那一版装出来好不好用」。
-② Windows 分支的 `irm` 安装形态在本机真跑过（同一条命令装上了 `0.1.20261218`），但**没在 GitHub 的 windows runner 上跑过**——第一次实跑就是这次推送；若红在安装步骤，红因会指得很清楚。
-③ 版本升级仍是手工动作（改一行 → 本机装同版 → `moon fmt` 看 diff → 全量门禁 → 提交），没有自动跟随上游；也不追求「永远最新」，追的是**两边同一版**。
+### 边界（四条）
+
+① 这套东西**挡不住漂移本身**，只把漂移从「7 个文件的 fmt 红」换成「一条比对步的红 + 一句怎么改」；要真挡住得能钉版本，而 CDN 不给。
+② G22 判的是「谁装哪个版本、装完有没有比对」，判不了「那一版装出来好不好用」。
+③ `--ci` 步在真实 runner 上的行为只能由下一次推送证明；本轮修完立刻推，绿了才算这条链闭上。
+④ 版本升级仍是手工动作（改一行 → 本机按通道装到最新 → `moon fmt` 看 diff → 全量门禁 → 提交），没有自动跟随上游；也不追求「永远最新」，追的是**两边同一版**。

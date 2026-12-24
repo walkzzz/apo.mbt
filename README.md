@@ -167,7 +167,7 @@ bash scripts/quality_gate.sh
 | G5 | `moon test --target all --release` | 任一失败 |
 | G6 | `moon info` | 接口文件未同步（人工审阅 diff） |
 | G7 | `scripts/` 覆盖率采集 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
-| G22 | `scripts/check_toolchain_pin.sh`（纯本地，读 `moon-toolchain.txt` + 三个 workflow + `./.github/actions/moonbit` + 本机 `moon version`） | **本机与 CI 的 formatter 不是同一版**：`moonbit-community/setup-moonbit` 的 version 输入只认 `latest|nightly|pre-release`，钉不住版本号——于是远端 `moon fmt` 与本地不同，三个平台同时红在 CI 的**第一步** `format diff`（T093/#106：7 个文件），而本机 `moon fmt --check` 是绿的，且远端一红就遮住后面所有步骤。判据：版本行必须像 `0.1.YYYYMMDD`、workflow 里不许再有那个 action、有 checkout 的 workflow 必须走 composite、composite 必须真的读这个文件、本机版本与文件一致 |
+| G22 | `scripts/check_toolchain_pin.sh`（纯本地读 `moon-toolchain.txt` + 三个 workflow + 本机 `moon version`；CI 里以 `--ci` 跑同一脚本） | **本机与 CI 的 formatter 不是同一版**：CI 装的是 `latest`（当时 0.1.20261218），本机停在 0.1.20261126，于是三个平台同时红在 CI 的**第一步** `format diff`（T093/#106：7 个文件），而本机 `moon fmt --check` 是绿的；远端一红又把后面所有步骤的证据一起遮住。官方 CDN 只发通道别名（`binaries/0.1.20261218/…` 403，`binaries/latest/…` 200），**钉不住版本**（`MOONBIT_INSTALL_VERSION` 装不出指定版本，D139）——所以改成盯漂移：workflow 装通道后紧跟 `check_toolchain_pin.sh --ci`，runner 版本与文件不符就红并打印「升这一行 + 跑 moon fmt 看 diff」。判据：版本行像 `0.1.YYYYMMDD`、composite 不许复活、装了工具链的 workflow 必须紧跟比对步且顺序在后、本机版本与文件一致 |
 | G8 | `scripts/trace_matrix.sh --enforce` | missing / orphaned / untested 非零 |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
 | G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
@@ -209,7 +209,8 @@ bash scripts/check_sync_llm_paths.sh --selftest   # 自测：记账通过 / 未�
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
 bash scripts/ci_test_targets.sh --all-targets  # 全模块四目标一次跑完（等价 G4）
 bash scripts/ci_test_targets.sh --print-native-pkgs  # 导出 native 参测包（规则备查；运行已不再需要它）
-bash scripts/check_toolchain_pin.sh          # 单跑 G22：moon-toolchain.txt / workflow 全走 composite / 本机 moon 三处一致
+bash scripts/check_toolchain_pin.sh          # 单跑 G22：moon-toolchain.txt / 装完即比对 / 本机 moon 三处一致
+bash scripts/check_toolchain_pin.sh --ci     # CI 里那一步：runner 上的 moon 必须等于 moon-toolchain.txt
 ```
 
 **GUI 逐故事验收（T034 / T041 / T042）**：`scripts/ui_story_check.ps1` 用 CDP 驱动真实页面，

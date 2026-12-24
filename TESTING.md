@@ -132,7 +132,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 文档结构（T086/T088/T089/T090） | G20 `check_doc_structure.sh`（6 份登记文档的二级标题清单与基线 `doc-structure.tsv` 逐条对齐 + 报告 HTML 19 类成对标签开闭相等 + `<section>` 数 == `<h2>` 数 + `TESTING.md` 的 `### 6.N` 严格递增/无重复/**跳号区间与基线一致** + `quality-log.md` 的**轮次首次出现顺序**严格递增且与基线序列一致 + 报告 `<span class="n">N</span>` 小节编号 **1..N 连续**；`--selftest` 十五条：一致 / 删节 / 改名 / 插节 / 少 `</div>` / `<p class=…>` 计数 / 补回为绿 / 编号重复 / 编号倒序 / 跳号区间变化 / 跳号登记后为绿 / 删一轮标题 / 轮次倒序 / 报告小节顺序颠倒 / 报告漏编号） | **不进 CI**（同 G16/G17：判据是文档与基线文件的形状，本机与 CI 读同一份仓库；且它要读根目录那份报告 HTML，CI 上也没有意义） |
 
 | 命令表四方对照（T091） | G21 `check_command_table.sh`（真值取 `engine.mbt` 的 `/help` 文案，对照 parse 分支集合 / README §3 表格逐字 / `spec.md` FR-002 清单；另判 `/help` 自称条数、以及散文里带占位符的命令参数名；基线 `command-table.tsv`；`--selftest` 九条：一致 / README 多命令 / README 占位符 / 规范正文参数名 / help 表漂移 / parse 少分支 / FR-002 漏项 / 重建为绿 / 基线缺失） | **不进 CI**（同 G16/G17/G20：判据是源码与文档的形状，本机与 CI 读同一份仓库） |
-| 工具链版本（T093） | G22 `check_toolchain_pin.sh`（纯本地：`moon-toolchain.txt` 的版本行必须像 `0.1.YYYYMMDD`；workflow 里不许再有钉不住版本的 `setup-moonbit`；有 `checkout` 的 workflow 必须走 `./.github/actions/moonbit`，且该 composite 必须真的读这个文件；本机 `moon version` 与文件一致；`--selftest` 六条：一致 / latest / 旧 action / 不读文件 / 本机版本不符 / 缺文件） | **不进 CI**（它判的是「谁装哪个版本」，装完之后 CI 自己已经没有可对照的第二方；真值源是仓库文件） |
+| 工具链版本（T093） | G22 `check_toolchain_pin.sh`（本机模式：`moon-toolchain.txt` 的版本行必须像 `0.1.YYYYMMDD`；composite `.github/actions/moonbit` 不许复活（CDN 不给版本号路径，D139）；装了 `setup-moonbit` 的 workflow 必须**紧跟**一步 `check_toolchain_pin.sh --ci` 且顺序在安装之后；本机 `moon version` 与文件一致；`--selftest` 六条：一致 / latest / 装了不比对 / composite 复活 / 本机版本不符 / 缺文件） | **CI 里以 `--ci` 跑同一脚本**（runner 装完立刻自证「装出来的版本就是文件里那版」；不符就红并打印升级两步，漂移从此红在比对步而不是红在 7 个文件的 `format diff`） |
 
 **这张表只登记「本地有、CI 也要有对应」的项**，所以 G18（需本机 Lean，CI 无 Lean）与 G19（本地文案对照）从来不在表里——不是漏登。G20 例外地列在这里，只是因为 T086 加它时想顺带说清一件事：**「不进 CI」是一个决定，不是一次遗忘**；上面几行（G16/G17/G20/G21）的 CI 列都写这句，就是为了让下一个读表的人不必再去猜。
 
@@ -1875,13 +1875,15 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 **起因**是上一轮的真红：`stable_check.yml #106` 在 ubuntu/macos/windows 三个平台同时红在**第一步** `format diff`（`moon fmt` 之后 `git diff --exit-code` 不干净，7 个文件），而本机 `moon fmt --check` 是绿的。红在第一步的代价是双份的：既没有形态结论，也把后面所有步骤的证据一起遮住。
 
-**取证**：把本机升到安装脚本给出的最新 stable（`0.1.20261218`，原 `0.1.20261126`）后，在**LF 检出**上照 CI 的做法跑 `moon fmt; git status --porcelain` —— **零 diff**。也就是说，两个 stable 版本都不是 CI 当时跑的那一版；而 CI 用的 `moonbit-community/setup-moonbit@04293a8…` 的 `version` 输入只接受 `latest|nightly|pre-release` 三个通道（`action.yml` 里写死的默认值就是 `latest`），**根本钉不住具体版本**。于是「本机 fmt 绿」推不出「远端 fmt 绿」——这不是判据问题，是**判据的输入不受同一处控制**。
+**取证一（对上一轮的说法验真）**：把本机升到安装脚本给出的最新 stable（`0.1.20261218`，原 `0.1.20261126`）后，在**LF 检出**上照 CI 的做法跑 `moon fmt; git status --porcelain` —— **零 diff**。两个 stable 版本都对不上 CI 当时那一版，而 CI 用的 `moonbit-community/setup-moonbit@04293a8…` 的 `version` 输入只接受 `latest|nightly|pre-release` 三个通道（`action.yml` 的默认值就是 `latest`），**钉不住具体版本**。于是「本机 fmt 绿」推不出「远端 fmt 绿」——不是判据问题，是**判据的输入不受同一处控制**。
 
-**修法**：版本进仓库。① 新增 `moon-toolchain.txt`（唯一真值源，一行版本号 + 为什么钉的注释）；② 新增 composite action `.github/actions/moonbit`，按文件里的版本用官方安装脚本装（Windows 走 `MOONBIT_INSTALL_VERSION`，Linux/macOS 走位置参数），并把 `~/.moon/bin` 写进 `GITHUB_PATH`；③ 三个 workflow 的 5 处 `uses: moonbit-community/setup-moonbit@…` 全部换成 `uses: ./.github/actions/moonbit`；④ 新增门禁 **G22 `check_toolchain_pin.sh`**：版本行必须像 `0.1.YYYYMMDD`、workflow 里不许再有那个 action、有 `checkout` 的 workflow 必须走 composite、composite 必须真的读文件、**本机 `moon version` 必须等于文件**。最后一条是关键——它把「本机绿 ≠ 远端绿」这个盲区变成一条会红的门禁。
+**取证二（推翻自己的第一个修法，D139）**：先按「钉版本」做了一版——`moon-toolchain.txt` 当版本真值源，新增 composite `.github/actions/moonbit` 用官方安装脚本装指定版本，三个 workflow 5 处 `uses:` 全换过去，推 `681b6ca`。16 秒后就看明白了：`pages-deploy.yml #108` 与 `ui_gate.yml #101` 都红在 `Install MoonBit toolchain`。查产物地址（`curl -s -o /dev/null -w '%{http_code}'`）：`binaries/0.1.20261218/moonbit-linux-x86_64.tar.gz` **403**、`cores/core-0.1.20261218.tar.gz` **403**、`binaries/latest/moonbit-linux-x86_64.tar.gz` **200**——官方 CDN 只发通道别名，不发版本号路径。`unix.sh` 拼的是 `binaries/$version/…`，所以 `MOONBIT_INSTALL_VERSION=<ver>` 装不出指定版本（Windows 脚本退回通道因此本机「装上了」，Linux/macOS 直接失败），这也正是那个 action 只给三个通道的原因。硬钉一个装不出来的版本，只是把「fmt 漂移」换成「装不上」。
 
-**自检 6/6**：一致为绿 / 版本行写 `latest` 红 / 重新引入 `setup-moonbit` 红 / composite 不读文件红 / 本机 `0.1.20261126` ≠ 钉住的 `0.1.20261218` 红（D138 的正身）/ 没有版本文件红（零输入不算通过）。本机正跑：`✓ 工具链版本三处一致：moon-toolchain.txt=0.1.20261218 / workflow 全走 composite / 本机 moon=0.1.20261218`。
+**修法（定稿：不假装能钉，改成盯漂移）**：① `moon-toolchain.txt` 改为记录「本机与 CI 共同验证过的那一版」，注释写清为什么记、为什么不钉（附 403/200 实测）；② 三个 workflow 回到 `setup-moonbit`（通道 `latest`），**装完紧跟一步** `bash scripts/check_toolchain_pin.sh --ci`：runner 上装出来的版本与文件不一致就红，并打印「升这一行 → 跑 `moon fmt` 看 diff」——上游发新版时红在一条说得清的比对步上，不再红成 7 个文件的 `format diff`；③ 删掉 composite `.github/actions/moonbit`；④ **G22** 改判据：文件在且版本行像 `0.1.YYYYMMDD` / composite 不许复活 / 装了 `setup-moonbit` 的 workflow 必须紧跟比对步且顺序在安装之后 / 本机 `moon version` 等于文件。
 
-**边界**：① G22 判的是「谁装哪个版本」，判不了「那一版装出来好不好用」；② Windows 分支的 `irm` 安装形态在本机真跑过（同一条命令装上了 `0.1.20261218`），但**没有在 GitHub 的 windows runner 上跑过**——第一次实跑就是这次推送，若红在安装步骤，红因会指得很清楚；③ 版本升级仍是手工动作（改一行 → 本机装同版 → `moon fmt` 看 diff → 全量门禁），没有自动跟随上游。
+**读数**：G22 自检 **6/6**（一致为绿 / 版本行写 `latest` 红 / 装了工具链却不比对红 / composite 目录复活红 / 本机 `0.1.20261126` ≠ `0.1.20261218` 红（D138 的正身）/ 缺文件红）。三个模式真跑：`bash scripts/check_toolchain_pin.sh` 绿（`✓ 工具链对齐：moon-toolchain.txt=0.1.20261218 / workflow 装完即比对 / 本机 moon=0.1.20261218`）；`--ci` 绿；`APO_MOON_VER=0.1.20261220 --ci` 红并打出两行修法，退出码 1。
+
+**边界**：① 这套东西**挡不住漂移本身**，只把漂移从「7 个文件的 fmt 红」换成「一条比对步的红 + 一句怎么改」；② 判不了「那一版好不好用」；③ `--ci` 步在真实 runner 上的行为只能由下一次推送证明——本轮修完立刻推，绿了才算这条链闭上；④ 升级仍是手工（改一行 → 本机按通道装到最新 → `moon fmt` 看 diff → 全量门禁 → 提交），不自动跟随上游。
 
 ## 7. 规范漂移迁移说明
 
