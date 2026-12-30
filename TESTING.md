@@ -135,6 +135,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 门禁清单四方对照（T094） | G23 `check_gate_table.sh`（真值取 `quality_gate.sh` 里每个 `step "G…"` 行，**吃任意缩进**——G7 在 `if` 里、G10 在函数里，顶格正则只能数到 20 道；对照头部注释清单 / `README.md` §5 表（全量 + 升序 + 无重复）/ `dev-workflow.md` §2 表（全量 + 散文条数）/ 本节 §5 表（子集，按它自己写明的用途）；另判「一张表被空行劈成两张」；`--selftest` 十二条：一致 / 头部漏一条 / 头部多一条 / README 少一行 / README 顺序颠倒 / 表格夹空行 / dev-workflow 少一行 / 条数不符 / 中文数字 / TESTING 编号 / 缩进仍可读 / 零输入） | **不进 CI**（同 G16/G17/G20/G21：判据是源码与文档的形状，本机与 CI 读同一份仓库） |
 | mtest 验收套件（T095） | G24 `mtest_suite.sh`（`moon run cmd/mtest_runner --target native` 真编译真跑；判 `total` == 基线 12、`failed=0`、`passed==total`、日志里 `[PASSED]` 行数与计数一致；再跑空执行探针 `APO_MTEST_EMPTY=1`，必须被 `summary.gate()` BLOCK 即退出码非 0；`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符） | **不进 CI**（要 native 编译 mtest 的依赖链；与 `moon test` 并行，手工跑，见 §6.56） |
 | 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **不进 CI**（要 gh 与网络；本地开工第一步跑 `--refresh`，门禁只判快照，见 §6.57） |
+| 上游与出站账本（T097） | G26 `upstream_check.sh`（判 `spec/apo-orchestrator/upstream-snapshot.json` 与 `assets/upstream.json`；`--refresh` 走 `csiv upstream watch` + `csiv upstream audit` + 读上游 `moon.mod` 的 version 对齐依赖；判九条：快照 7 天内、配置非空、声明的上游都有读数、`behind=0`、`head` 读得到、版本漂移必须登记 `drift.why`+`drift.waitFor`、开着的带 `against`+`repro`、已关的带 `fixedIn`；`--selftest` 10 条） | **不进 CI**（watch/audit 要网络与本地上游工作树；门禁只判快照，见 §6.58） |
 
 **这张表只登记「本地有、CI 也要有对应」的项**，所以 G18（需本机 Lean，CI 无 Lean）与 G19（本地文案对照）从来不在表里——不是漏登。G20 例外地列在这里，只是因为 T086 加它时想顺带说清一件事：**「不进 CI」是一个决定，不是一次遗忘**；上面几行（G16/G17/G20/G21）的 CI 列都写这句，就是为了让下一个读表的人不必再去猜。
 
@@ -1952,6 +1953,27 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **出站也交了一次**（同轮，用户要求「重新把缺口提交」）：`csiv upstream report --upstream walkzzz/MTestFramework --submit` 交了两条真事实缺口——**MT-001** 参数化用例无法归属到 suite（`Param` 没有 `with_suite`，两个参数化注册接口也不收 `CaseMeta`）→ `walkzzz/MTestFramework#6`；**MT-002** 承载 runner 的包不能叫 `mtest`（黑盒隐式别名撞框架同名）→ `#7`。**踩过两次**：`--repo` 是给 `watch/sync` 的，`report/audit` 认 `--upstream`（用错把账本写成 `repo=upstream`，已按 `repo+id` 重写）；`walkzzz/mtest` 是**包名**不是仓库名，`gh` 报 `Could not resolve to a Repository`，真仓库是 `walkzzz/MTestFramework`。
 
 **边界**：① G25 **不联网**，只判快照——拉数据是开工第一步的 `--refresh`，所以不进 CI；② 判不了 issue 内容对错，只判「有没有出口、修了有没有带证据的回复」；③ 判不了回复发没发出去（草稿/已发在 csiv 账本是两种状态）；④ 7 天过期是刻意的，陈快照等于没看。
+
+### 6.58 T097 · 上游与出站账本：红在动手之前（D152 / D153）
+
+**起因**：按 csiv-runtime 的「每一轮三步」跑开工第一步，`csiv upstream watch` 给 **INSUFFICIENT**——`assets/upstream.json 空着，等于没人看`，而这个文件**根本不存在**。§6.57 只做了两本账里的入站那本；「我依赖的上游前进了没有、我交出去的缺口还开着吗」从来没人核。
+
+**实测**：上游仓库 `D:\forMoonbit365\MTestFramework` 的模块在子目录 `mtest/`，`moon.mod` 是 **0.1.94**、head `abc92b3`、`ahead 2 / behind 0`、tag 本地 `v0.1.94` / 远端 `v0.1.93`；`moon add walkzzz/mtest@0.1.94` 报 `has no version 0.1.94`（未发 mooncakes），所以依赖只能钉 **0.1.91**。**上游前进两步、依赖没动、文档一个字没写** → **D152**（空配置被读成「全部最新」= 「没人看」冒充「没问题」，D140/D151 同族）。另有 **D153** 两个读数陷阱：`audit --json` 的 open 行 `repro` **恒为空**；上游 `moon.mod` 在子目录，按仓库根读 `version` 读成空串——照抄就会「永远红」或「永远绿」。
+
+**修法**：`scripts/upstream_check.sh`（**G26**）三段。
+
+| 段 | 做什么 | 判据 |
+| --- | --- | --- |
+| 供数 `--refresh` | 跑 `csiv upstream watch --json` + `csiv upstream audit --json`（JSON 前夹人话，从第一个 `{` 起 `raw_decode`），读上游 `moon.mod` 的 `version` 与依赖声明比对，写 `spec/apo-orchestrator/upstream-snapshot.json` | 读不到就不写（让判据红）；配置 `assets/upstream.json`：`repos[]` = `{name,module,slug,path,ref}`、`drift[]` = `{module,why,waitFor}` |
+| 判 `judge()` | 十类红因 | 快照缺失/非 JSON、`project` 不符、`collectedAt` > 7 天、配置空、声明的上游没读数、`behind ≠ 0`、`head` 空、版本漂移未登记（`why` ≥8 字 + `waitFor`）、开着的缺 `against`/`repro`、已关的缺 `fixedIn` |
+| 自证 `--selftest` | 10 条同路径样本 | 一致绿 / 缺快照红 / 过期红 / 配置空红 / 落后 2 个提交红 / 声明了没读数红 / 漂移没登记红 / 漂移登记了绿 / 开着缺 repro 红 / 已关缺 fixedIn 红 |
+
+**读数**：`--selftest` **10/10**；正跑 `rc=0`（`✓ 上游 1 个都最新（behind=0），2 条开着的缺口都带 against+repro，0 条已关`）；真形状负向：快照里 `behind` 改 2 → `✗ 上游「mtest」落后 2 个提交 —— 红在动手之前：先 sync 再干活`，`NEG_RC=1`，恢复 `BACK_RC=0`。四份清单升 **26 道**、G23 判绿；`dev-workflow §1` 第 **0** 步扩成「先看两本账」。
+
+**两个坑**：① `upstream_version()` 多路径探测（仓库根 → 模块名同名子目录），探不到返回空——**空判红，不判绿**；② `repro` 不在 `audit --json` 里，要从 `.csiv/upstream/ledger.jsonl` 合并（同一条有「草稿」「已发」两条账，已发那条常缺 `repro`，只让非空值覆盖），仍缺则从正文 `### 复现命令` 代码块取。
+
+**边界**：① 判不了「上游会怎么处理那条 issue」；② **不自动回上游**——回「已修」需要上游新版本与 `fixedIn`，走 csiv 的关单口径；③ `behind=0` 只表示「读得到且没落后」，读不到本地工作树会记不可测并判红；④ 7 天过期是刻意的，陈快照等于没看。
+
 
 ## 7. 规范漂移迁移说明
 

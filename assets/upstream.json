@@ -1,0 +1,19 @@
+{
+  "note": "要盯的上游（csiv upstream watch / audit 读这份；G26 判这份非空）。空着等于没人看——csiv 会把空配置记 INSUFFICIENT，不是「全部最新」。path 是本机作用域：解析不到 git 工作树时 watch 记不可测，G26 判红，要改成本机实际路径。module 写 MoonBit 模块名，用来把依赖声明（moon.mod 的 @版本）与上游 moon.mod 的 version 对起来。",
+  "repos": [
+    {
+      "name": "mtest",
+      "module": "walkzzz/mtest",
+      "slug": "walkzzz/MTestFramework",
+      "path": "D:/forMoonbit365/MTestFramework",
+      "ref": "origin/main"
+    }
+  ],
+  "drift": [
+    {
+      "module": "walkzzz/mtest",
+      "why": "本仓库钉 0.1.91，上游本地是 0.1.94（领先 2 个提交、tag v0.1.94 未推送）；0.1.94 还没发到 mooncakes——moon add walkzzz/mtest@0.1.94 报 no version，所以钉的只能是已发布的最新",
+      "waitFor": "0.1.94 发布到 mooncakes 后升依赖（moon add）+ 重跑 G24（用例数基线可能变）+ 把这条 drift 删掉"
+    }
+  ]
+}

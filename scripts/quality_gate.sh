@@ -20,6 +20,7 @@
 #   / G23 门禁清单对照（本文件头部 + README + dev-workflow + TESTING 与实跑 step 对表；D140 的护栏）
 #   / G24 mtest 验收套件（moon run cmd/mtest_runner：用例数对基线 12 / 空注册表必须 BLOCK；T095）
 #   / G25 收件箱闭环（scripts/inbox_check.sh：issue/PR 每条都要有出口；修好的必须带 fixedIn+verify；T096）
+#   / G26 上游与出站账本（scripts/upstream_check.sh：behind=0 / 依赖版本漂移必须登记 / 开着的缺口带 against+repro；T097）
 #
 # 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
 # 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
@@ -475,6 +476,17 @@ bash scripts/inbox_check.sh --selftest > _build/gate_inbox_selftest.log 2>&1 \
 bash scripts/inbox_check.sh > _build/gate_inbox.log 2>&1 \
   && pass "$(grep -m1 '^  ✓ 收件箱' _build/gate_inbox.log | sed 's/^  ✓ //')" \
   || fail "收件箱里有悬着的条目（见 _build/gate_inbox.log）：没出口就分诊，修好了就 --reply 带上 fixedIn 与 verify"
+
+# G26（T097）：G25 管入站，这条管另一半——上游前进了没有、交出去的缺口还开着吗。
+# 判据（behind=0 / 空配置不是全部最新 / 版本漂移必须登记 / 开着的缺口带 against+repro）写在
+# scripts/upstream_check.sh 头部。同样**不联网**：拉数据是开工第一步的 `--refresh`。
+step "G26 上游与出站账本（upstream_check.sh：behind=0 / 版本漂移有登记 / 开着的缺口带 against+repro）"
+bash scripts/upstream_check.sh --selftest > _build/gate_upstream_selftest.log 2>&1 \
+  && pass "上游账本判据自检 $(grep -m1 '^SELFTEST: upstream' _build/gate_upstream_selftest.log | sed 's/^SELFTEST: upstream //')条" \
+  || fail "上游账本判据自检不过（见 _build/gate_upstream_selftest.log）"
+bash scripts/upstream_check.sh > _build/gate_upstream.log 2>&1 \
+  && pass "$(grep -m1 '^  ✓ 上游' _build/gate_upstream.log | sed 's/^  ✓ //')" \
+  || fail "上游/出站账本不通过（见 _build/gate_upstream.log）：落后先 sync，版本漂移写进 assets/upstream.json 的 drift"
 
 echo ""
 echo "============================================"

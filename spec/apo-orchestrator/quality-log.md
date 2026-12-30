@@ -4571,3 +4571,27 @@ mtest 没有 `moon test --xxx` 那样的开关，也没有配置文件。它的�
 - `4eac006`（T096，收件箱闭环）：`stable_check.yml #114` success 1m53s、`ui_gate.yml #107` success 1m53s、`pages-deploy.yml #114` success 49s。
 
 `ci_status.sh --expect-sha <sha> --wait 900` 两次退出码都是 0（G24、G25 标了「不进 CI」，所以远端仍是原来那三条；本机与远端跑的不是同一批门禁，这一点写在 `TESTING.md §5` 的 CI 列里）。
+
+## 第八十一轮（T097）：上游与出站账本——红在动手之前
+
+**起因**：用户说「继续」。按 csiv-runtime 的「每一轮三步」跑开工第一步，`csiv upstream watch` 直接给 **INSUFFICIENT**：`assets/upstream.json 空着，等于没人看`。查文件——**这个文件根本不存在**。T096 只做了两本账里的入站那本（`.csiv/upstream` 的账本倒是有的，出站交过两条），「我依赖的上游前进了没有」从来没人核。
+
+**实测四个事实**：上游本地 `D:\forMoonbit365\MTestFramework`（模块在子目录 `mtest/`）的 `moon.mod` 是 **0.1.94**、head `abc92b3`、`ahead: 2 / behind: 0`、tag 本地 `v0.1.94` / 远端 `v0.1.93`；而 `moon add walkzzz/mtest@0.1.94` 报 `has no version 0.1.94`——**0.1.94 还没发到 mooncakes**，所以 apo.mbt 能钉的只能是已发布的 **0.1.91**。也就是说：上游往前走了两步，我们的依赖没动，而这件事在文档里一个字都没有。
+
+**登记两个缺陷**：**D152**——两本账只读了一本。空配置被读成「全部最新」：`assets/upstream.json` 空着时 csiv 记 INSUFFICIENT，可如果有人只看「没报落后」就当成绿，那就是 **「没人看」冒充「没问题」**（D140 / D151 同族）。**D153**——两个读数陷阱，照抄就会「永远红」或「永远绿」：① `csiv upstream audit --json` 的 open 行 `repro` **恒为空**（真实复现只在账本与正文里），若判据读它，开着的缺口永远「缺 repro」；② 上游仓库根没有 `moon.mod`（模块在 `mtest/` 子目录），只按根读 version 会读成空串，版本对齐永远判不出东西。
+
+**修法**：新建 `scripts/upstream_check.sh`（**G26**），仍然是「`--refresh` 供数 / `judge()` 判 / `--selftest` 证判据能判假」三段。
+
+1. **供数**：`--refresh` 跑 `csiv upstream watch --json` + `csiv upstream audit --json`（两个命令都会在人话后面才印 JSON，所以从第一个 `{` 起 `raw_decode` 抽），再读上游 `moon.mod` 的 `version` 与 apo.mbt 自己的依赖声明比对，写快照 `spec/apo-orchestrator/upstream-snapshot.json`（`watch[]` / `deps[]` / `openItems[]` / `closedItems[]` / `collectedAt`）。`assets/upstream.json` 是唯一配置：`repos[]`（`name` / `module` / `slug` / `path` / `ref`）+ `drift[]`（`why` / `waitFor`）。
+2. **判**：快照在且是 JSON / `project == walkzzz/apo.mbt` / `collectedAt` ≤ 7 天 / `assets/upstream.json` 非空 / 声明的每个上游都有读数且 `head` 非空 / **`behind == 0`**（落后就红，**红在动手之前**）/ 依赖 `pinned != upstreamVersion` 时必须登记 `drift.why`（≥8 字）+ `drift.waitFor` / 开着的出站条目必须有 `against` + `repro` / 已关的必须有 `fixedIn`。
+3. **自证**：`--selftest` **10/10**（一致绿 / 缺快照红 / 过期红 / 配置空红 / 落后 2 个提交红 / 声明了没读数红 / 漂移没登记红 / 漂移登记了绿 / 开着缺 repro 红 / 已关缺 fixedIn 红）。
+
+**读数**：`--selftest` **10/10**；正跑 `rc=0`（`✓ 上游 1 个都最新（behind=0），2 条开着的缺口都带 against+repro，0 条已关`）；真形状负向：把快照里 `mtest` 的 `behind` 改 2 → `✗ 上游「mtest」落后 2 个提交 —— 红在动手之前：先 sync 再干活`，`NEG_RC=1`，恢复后 `BACK_RC=0`。快照落盘 `collectedAt=2026-12-30T13:17:08+08:00`（本地 0.1.94 / 上游 ahead 2 / 依赖钉 0.1.91 / 漂移已登记）。
+
+**接地气的两个坑（都写进脚本注释）**：① `upstream_version(path, module)` 按「根 → 模块名同名子目录 → …」多路径探，探不到就返回空——**空会让判据红，不会让它绿**；② `ledger_fields()` 从 `.csiv/upstream/ledger.jsonl` 读 `repro`/`against`，同一条在账本里有「草稿」与「已发」两条，**已发那条常常缺 repro**，所以合并时只让非空值覆盖；仍缺就 `repro_from_body()` 去正文的「### 复现命令」代码块里取。
+
+**接线**：`quality_gate.sh` 头部 +1 行、末尾 +2 块（先 `--selftest` 再正跑，**门禁不联网**——拉数据是开工第一步的 `--refresh`）；四份清单升 **26 道**（README §5 / dev-workflow §1 散文与 §2 表 / TESTING §5 子集 25 道），`check_gate_table.sh` 判绿；`dev-workflow §1` 第 **0** 步扩成「先看两本账（入站 T096 / 上游与出站 T097）」。
+
+**边界（四条）**：① 判得了「上游有没有前进、漂移有没有解释、交出去的缺口还开着没」，判不了「上游那条 issue 会被怎么处理」；② **不会自动回上游**——回「已修」要有上游的新版本与 `fixedIn`，走的是 `csiv upstream` 的关单口径，本轮只把「还开着 + 有复现」这件事固化下来；③ `behind == 0` 只是「读得到且没落后」，**读不到本地工作树会记不可测并判红**，不是绿；④ 7 天过期是刻意的：陈快照等于没看。
+
+**未决**：① G24/G25/G26 是否进 CI（现均写「不进」）；② 7 条参数化用例是否从 `default` suite 归到 `state-machine`（即 MT-001 的动机）；③ **D106**（`AUDIT_PERSIST` 该接线还是该删）仍需人拍板；④ 要不要把「csiv 零条时 `asOf` 为空」当作第三条缺口交出去。

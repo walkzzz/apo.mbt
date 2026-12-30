@@ -581,3 +581,13 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 边界四条：① G25 不联网，只判快照，所以不进 CI；② 判不了 issue 内容对错，只判有没有出口、修了有没有证据；③ 判不了回复发没发出去（草稿与已发在 csiv 账本里是两种状态）；④ 7 天过期是刻意的。
   - 远端：推送 `4eac006` 后 `--expect-sha 4eac006 --wait 900` 读到 `stable_check #114` 1m53s / `ui_gate #107` 1m53s / `pages-deploy #114` 49s，三条 success、退出码 0。
   - 未决三条：零条时 csiv 的 `asOf` 为空（我们用 `collectedAt` 兜底，要不要当作第三条缺口交出去未定）；G25 是否进 CI 未定；**D106**（`AUDIT_PERSIST` 该接线还是该删）仍待人拍板。
+- [x] **T097 · 上游与出站账本：红在动手之前（G26）**（第八十一轮，2026-12-30）
+  - 起因：用户说「继续」。按 csiv 三步跑开工第一步，`csiv upstream watch` 给 **INSUFFICIENT**：`assets/upstream.json 空着，等于没人看`——查文件，**这个文件根本不存在**。T096 只做了入站那本账。
+  - 实测：上游本地 `D:\forMoonbit365\MTestFramework`（模块在子目录 `mtest/`）`moon.mod` = **0.1.94**、head `abc92b3`、`ahead 2 / behind 0`、tag 本地 `v0.1.94` / 远端 `v0.1.93`；`moon add walkzzz/mtest@0.1.94` 报 `has no version 0.1.94`（未发 mooncakes），所以 apo.mbt 只能钉 **0.1.91**。**上游前进两步、依赖没动、文档一个字没写。**
+  - 登记 **D152**（两本账只读一本：空配置被读成「全部最新」= 「没人看」冒充「没问题」，D140/D151 同族）与 **D153**（两个读数陷阱：`audit --json` 的 open 行 `repro` 恒空；上游 `moon.mod` 在子目录，按根读 version 读成空 → 照抄就会永远红或永远绿）。
+  - 修法：新建 `scripts/upstream_check.sh`（**G26**）三段——`--refresh` 跑 `csiv upstream watch` + `csiv upstream audit`（JSON 前有人话，`raw_decode` 抽取）+ 读上游 `moon.mod` 的 `version` 与依赖声明比对 → 写快照 `spec/apo-orchestrator/upstream-snapshot.json`（`watch[]`/`deps[]`/`openItems[]`/`closedItems[]`/`collectedAt`）；配置 `assets/upstream.json`（`repos[]` = `{name,module,slug,path,ref}`，`drift[]` = `{module,why,waitFor}`）；判十类红因：快照缺失/非 JSON、`project` 不符、`collectedAt` >7 天、配置空、声明的上游没读数、`behind ≠ 0`、依赖版本漂移未登记（`why`≥8 字 + `waitFor`）、开着的缺 `against`/`repro`、已关的缺 `fixedIn`。
+  - 读数：`--selftest` **10/10**；正跑 `rc=0`（`✓ 上游 1 个都最新（behind=0），2 条开着的缺口都带 against+repro，0 条已关`）；真形状负向：快照里 `behind` 改 2 → `✗ 上游「mtest」落后 2 个提交 —— 红在动手之前：先 sync 再干活`，`NEG_RC=1`，恢复 `BACK_RC=0`。
+  - 两个坑：① `upstream_version()` 多路径探测（根 → 模块名同名子目录），探不到返回空——**空判红不判绿**；② `ledger_fields()` 从 `.csiv/upstream/ledger.jsonl` 合并 `repro`/`against`（草稿与已发两条账，已发那条常缺 repro，只让非空值覆盖），仍缺则 `repro_from_body()` 取正文「### 复现命令」代码块。
+  - 接线：`quality_gate.sh` 头 +1 行、末尾 +2 块（`--selftest` 后正跑，**不联网**）；四份清单升 **26 道**（TESTING §5 子集 25 道），`check_gate_table.sh` 判绿；`dev-workflow §1` 第 **0** 步扩成「先看两本账（入站 T096 / 上游与出站 T097）」。
+  - 边界：判不了「上游会怎么处理那条 issue」；**不自动回上游**（回「已修」要上游新版本 + `fixedIn`，走 csiv 关单口径）；`behind=0` 只是「读得到且没落后」，读不到本地工作树判红；7 天过期是刻意的。
+  - 未决：G24/G25/G26 是否进 CI；7 条参数化用例是否归 `state-machine` suite（MT-001 动机）；**D106**（`AUDIT_PERSIST` 该接线还是该删）待人拍板；csiv 零条时 `asOf` 为空要不要作第三条缺口。

@@ -4115,6 +4115,45 @@ SELFTEST: docstruct 13</code></pre>
     <p><strong>边界</strong>：门禁不联网、只判快照，所以不进 CI；判不了 issue 内容对错；判不了回复发没发出去（草稿与已发在 csiv 账本是两种状态）；7 天过期是刻意的，陈快照等于没看。</p>
     </section>
 
+    <section>
+    <h2><span class="n">82</span>第八十一轮：上游与出站账本——红在动手之前</h2>
+
+    <p>按 csiv-runtime 的「每一轮三步」跑开工第一步，<code>csiv upstream watch</code> 给 <strong>INSUFFICIENT</strong>：<code>assets/upstream.json 空着，等于没人看</code>。查文件——<strong>这个文件根本不存在</strong>。上一轮只做了两本账里的入站那本：<strong>「我依赖的上游前进了没有、我交出去的缺口还开着吗」从来没人核。</strong></p>
+
+    <div class="callout">
+      <p><strong>D152</strong>：空配置被读成「全部最新」——<strong>「没人看」冒充「没问题」</strong>（D140 / D151 同族）。<strong>D153</strong>：两个读数陷阱，照抄就会永远红或永远绿——<code>csiv upstream audit --json</code> 的 open 行 <code>repro</code> 恒为空；上游仓库根没有 <code>moon.mod</code>（模块在 <code>mtest/</code> 子目录），按根读 <code>version</code> 会读成空串。</p>
+    </div>
+
+    <h3>82.1 实测：上游前进两步，依赖没动</h3>
+
+    <table>
+      <tr><th>读数</th><th>值</th></tr>
+      <tr><td>上游本地 <code>mtest/moon.mod</code></td><td><strong>0.1.94</strong>（head <code>abc92b3</code>）</td></tr>
+      <tr><td>与远端比</td><td><code>ahead: 2</code> / <code>behind: 0</code>；tag 本地 <code>v0.1.94</code> / 远端 <code>v0.1.93</code></td></tr>
+      <tr><td>apo.mbt 钉的</td><td><strong>0.1.91</strong>——<code>moon add walkzzz/mtest@0.1.94</code> 报 <code>has no version 0.1.94</code>（还没发到 mooncakes）</td></tr>
+    </table>
+
+    <h3>82.2 G26：漏、漂、开，各有一个可判落点</h3>
+
+    <table>
+      <tr><th>病</th><th>判据</th></tr>
+      <tr><td>漏看</td><td>快照在且是 JSON、<code>project</code> 对得上、<code>collectedAt</code> ≤ 7 天、<code>assets/upstream.json</code> 非空（<strong>空配置不是「全部最新」</strong>）、声明的每个上游都有读数且 <code>head</code> 非空</td></tr>
+      <tr><td>落后</td><td><strong><code>behind == 0</code></strong>——落后就红，<strong>红在动手之前：先 sync 再干活</strong></td></tr>
+      <tr><td>漂移</td><td>依赖 <code>pinned ≠ upstreamVersion</code> 时必须登记 <code>drift.why</code>（≥8 字）+ <code>drift.waitFor</code>；<strong>解释不清的红，解释清楚的是绿</strong></td></tr>
+      <tr><td>出站还开着</td><td>开着的条目必须带 <code>against</code> + <code>repro</code>（一条能贴进终端的命令）；已关的必须带 <code>fixedIn</code></td></tr>
+    </table>
+
+    <p>读数：<code>--selftest</code> <strong>10/10</strong>；正跑 <code>rc=0</code>（<code>✓ 上游 1 个都最新（behind=0），2 条开着的缺口都带 against+repro，0 条已关</code>）；真形状负向：快照里 <code>behind</code> 改 2 → <code>✗ 上游「mtest」落后 2 个提交 —— 红在动手之前：先 sync 再干活</code>，<code>NEG_RC=1</code>，恢复后 <code>BACK_RC=0</code>。<strong>判据能判假。</strong></p>
+
+    <h3>82.3 两个坑：读数不在你以为的地方</h3>
+
+    <p>① <code>repro</code> 不在 <code>audit --json</code> 里——它是空的，真实复现只在账本与正文里；所以 <code>ledger_fields()</code> 去 <code>.csiv/upstream/ledger.jsonl</code> 合并，<strong>同一条有「草稿」「已发」两条账，已发那条常常缺 <code>repro</code></strong>，只让非空值覆盖；仍缺就从正文 <code>### 复现命令</code> 代码块取。② <code>version</code> 不在仓库根——模块在子目录，<code>upstream_version()</code> 按「根 → 模块名同名子目录」多路径探，<strong>探不到返回空，让判据红而不是绿</strong>。</p>
+
+    <p><strong>接线</strong>：<code>quality_gate.sh</code> 头部 +1 行、末尾 +2 块（先 <code>--selftest</code> 再正跑，<strong>门禁不联网</strong>——拉数据是开工第一步的 <code>--refresh</code>）；四份清单升到 <strong>26 道</strong>；<code>dev-workflow.md</code> §1 第 <strong>0</strong> 步从「先看收件箱」扩成「先看两本账」。</p>
+
+    <p><strong>边界四条</strong>：① 判不了「上游会怎么处理那条 issue」；② <strong>不自动回上游</strong>——回「已修」要上游新版本与 <code>fixedIn</code>，走 csiv 的关单口径；③ <code>behind=0</code> 只表示「读得到且没落后」，读不到本地工作树会记不可测并判红；④ 7 天过期是刻意的，陈快照等于没看。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
