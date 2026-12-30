@@ -1,0 +1,9 @@
+{
+  "note": "G27 的第二份基线：CI（stable_check 的 coverage job）的 js 口径。与本机 native 那份 assets/coverage-baseline.json 不是一个数，两套口径禁止互相引用（D142 的教训）。判据还是 scripts/coverage_ratchet.sh 那一个（同一把尺子，两份基线）。",
+  "measuredAt": "2026-12-30",
+  "covered": 2501,
+  "all": 2897,
+  "pct": 86.33,
+  "tolerance": 0.3,
+  "reason": "第八十三轮（T099）：CI coverage job 首次钉基线——2501/2897 = 86.33%，取自 stable_check #124（9830e5a 之后的 2a3a1ba 那次）日志里 coverage summary 的 Total 行；此前这里只有步名里一句写死的「基线 86.9%」和一个 85% 的告警线，实际读数早已是 86.33%（分母从 2766 长到 2897），没人发现。"
+}

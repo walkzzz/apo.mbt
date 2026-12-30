@@ -608,3 +608,8 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 边界四条：① 只判总量比例，判不了哪几行没测（G7 的 caret 清单管）；② 不跑测试只读摘要，故必须排在 G7 之后；③ `tolerance=0.3` 是抗抖动带宽，设 0 会变掷骰子；④ `--update` 只许抬。
   - CI 列写 **不进 CI**：CI 的覆盖率是 js 口径（基线 86.9%、线 85%，同样只 `::warning::`），本机是 native + `moon coverage report`；两套口径不许混用（D142 的教训）。
   - 未决：tolerance 是否收到 0.1（要连续几轮实测抖动说话）；CI 那条 js 口径的告警是否也做棘轮（本轮没动，它是另一套口径、另一份基线）。
+
+- [x] **T099 · 同一个常量抄了两份，两份都烂了——G28**（第八十三轮，2026-12-30）：第二份基线 `assets/coverage-baseline-js.json`（86.33% = 2501/2897，取自 `stable_check #124` 的 Total 行）、CI 换成同一把尺子（删掉 `coverage threshold`，改 `coverage ratchet` 调 `coverage_ratchet.sh`，`COV_ENFORCE` 退场）、`scripts/check_coverage_consistency.sh`（G28，`--selftest` 9 条）、四份清单升 28 道、TESTING §6.60、报告 §84、§5 口径表与 §3/§4.1 里会腐烂的读数改成指文件
+  - 起因：CI 的 coverage job 步名写死「基线 86.9%」、注释写死「2404/2766」，实测 `Total: 2501/2897` = 86.33%（D155）
+  - 读数：G28 `--selftest` 9/9、正跑 `rc=0`（七行全绿）；真形状负向：README 塞 `2469/2657` → `NEG_RC=1`，删除后 `BACK_RC=0`
+

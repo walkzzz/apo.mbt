@@ -194,33 +194,19 @@ jobs:
           moon coverage report -f summary > coverage-summary.txt
           cat coverage-summary.txt
 
-      # 告警线 85 而不是 90：这是**另一个口径**。js 目标把 4 个 js-only 包（shell/ui、
-      # shell/app、shell/js、cmd/main）也纳入统计，分母从 native 的 2657 涨到 2766，
-      # 而那部分大量是浏览器/DOM 胶水，单测覆盖不到。实测 2404/2766 = 86.9%。
-      # 90% 是本机 native 口径（93.1%）的线，直接搬到 js 口径上必然误报——
-      # 两个数字不可互相引用，TESTING.md §5 写明了这一点。
-      - name: coverage threshold (js 口径基线 86.9%)
+      # T099：这一段原来是「告警线 85% + COV_ENFORCE=0」——和本机 G7 同一个病（D154）：
+      # 读数打印了，但没人必须读。更要命的是步名里那句「基线 86.9%」已经烂了：真实读数
+      # 是 2501/2897 = 86.33%（分母从 2766 长到 2897），差 0.57 点没人发现——因为它只打黄字。
+      # 所以不再在这里手算百分比，也不再写死任何数字：**同一把尺子、第二份基线**。
+      #   尺子：scripts/coverage_ratchet.sh（本机 G27 的那一个，判据只有一份实现）
+      #   基线：assets/coverage-baseline-js.json（js 口径，与本机 native 那份不许互相引用）
+      # 掉超过 0.3 点 → 红；涨超过 0.3 点 → 也红（涨了要 --update --reason 重钉）。
+      - name: coverage ratchet (js 口径，与 G27 同一判据)
         env:
-          COV_WARN_THRESHOLD: "85"
-          COV_ENFORCE: "0"
+          COV_SUMMARY: coverage-summary.txt
+          COV_BASELINE: assets/coverage-baseline-js.json
         run: |
-          LINE=$(grep -E '^Total:' coverage-summary.txt | tail -1)
-          FRAC=$(printf '%s' "$LINE" | grep -oE '[0-9]+/[0-9]+' | head -1)
-          if [ -z "$FRAC" ]; then
-            echo "::error::无法从 coverage-summary.txt 解析 Total 行"
-            exit 1
-          fi
-          PCT=$(awk -F/ '{ printf "%.1f", $1 * 100 / $2; exit }' <<< "$FRAC")
-          echo "覆盖率 ${PCT}%（js 口径），告警线 ${COV_WARN_THRESHOLD}%"
-          if awk "BEGIN { exit !($PCT < $COV_WARN_THRESHOLD) }"; then
-            echo "::warning::覆盖率 ${PCT}% 低于告警线 ${COV_WARN_THRESHOLD}%"
-            if [ "$COV_ENFORCE" = "1" ]; then
-              echo "::error::覆盖率阻断已开启（COV_ENFORCE=1）"
-              exit 1
-            fi
-          else
-            echo "覆盖率 ${PCT}% ≥ 告警线 ${COV_WARN_THRESHOLD}% ✓"
-          fi
+          bash scripts/coverage_ratchet.sh
 
       # T048：`moon coverage analyze` 只认 native 的覆盖率运行时（js trace 下它直接报
       # `error: no coverage runtime data`，退出码 255——这就是它一直在红的原因）。

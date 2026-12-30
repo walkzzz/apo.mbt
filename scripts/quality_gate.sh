@@ -22,6 +22,7 @@
 #   / G25 收件箱闭环（scripts/inbox_check.sh：issue/PR 每条都要有出口；修好的必须带 fixedIn+verify；T096）
 #   / G26 上游与出站账本（scripts/upstream_check.sh：behind=0 / 依赖版本漂移必须登记 / 开着的缺口带 against+repro；T097）
 #   / G27 覆盖率棘轮（scripts/coverage_ratchet.sh：数字只许升，掉超过容差即红；涨了要重钉；T098）
+#   / G28 覆盖率读数一致（scripts/check_coverage_consistency.sh：两份基线自洽 / CI 跑同一把尺子 / README 只许抄基线；T099）
 #
 # 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
 # 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
@@ -266,6 +267,22 @@ if [ "$NO_COV" -eq 0 ]; then
     && pass "$(grep -m1 '^  ✓ 覆盖率' _build/gate_coverage.log | sed 's/^  ✓ //')" \
     || fail "覆盖率棘轮不通过（见 _build/gate_coverage.log）：掉了先补测试，涨了用 --update --reason 重钉"
 fi
+
+# G28（T099）：G27 给本机 native 那份基线装了牙，可 CI 里那段覆盖率还站着老样子——
+# 步名写死「基线 86.9%」、代码里只有一个 85% 告警线、`COV_ENFORCE: "0"`。实测早就是
+# 2501/2897 = 86.33%（stable_check #124 的日志），差 0.57 点没人发现，因为它只打黄字。
+# 登记 D155：**同一个常量抄了两份，两份都烂了**。G28 不新增判据实现，它只判三件事：
+#   1. 两份基线各自自洽（pct 与 covered/all 对得上、有理由）；
+#   2. CI 的 coverage job 真的在跑**同一把尺子**（G27 的脚本 + js 基线 + 本 job 摘要），
+#      且 `COV_ENFORCE` 不再复活（覆盖率在 CI 不再是「可关的告警」）；
+#   3. README 里的覆盖率读数**只许从基线文件来**（正面页抄数字 = 抄了一份会腐烂的账）。
+step "G28 覆盖率读数一致（check_coverage_consistency.sh：两份基线自洽 / CI 跑同一把尺子 / README 只抄基线）"
+bash scripts/check_coverage_consistency.sh --selftest > _build/gate_covconsistency_selftest.log 2>&1 \
+  && pass "覆盖率读数判据自检 $(grep -m1 '^SELFTEST: coverage-consistency' _build/gate_covconsistency_selftest.log | sed 's/^SELFTEST: coverage-consistency //')条" \
+  || fail "覆盖率读数判据自检不过（见 _build/gate_covconsistency_selftest.log）"
+bash scripts/check_coverage_consistency.sh > _build/gate_covconsistency.log 2>&1 \
+  && pass "覆盖率读数一致（native/js 两份基线自洽、CI 跑同一把尺子、README 只抄基线；判据在同一形状上能判假）" \
+  || fail "覆盖率读数不一致（见 _build/gate_covconsistency.log）：读数只许从基线文件来"
 
 step "G8 需求—实现—用例三点对齐（trace_matrix.sh --enforce）"
 # 覆盖率回答「代码有没有被执行」，回答不了「每条 FR/SC 有没有人守着」。

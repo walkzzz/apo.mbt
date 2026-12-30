@@ -47,9 +47,9 @@ MoonBit「目录=包」，测试内嵌于生产包，无独立测试包。
 | `moon test --target all --release` | 失败数 = 0 | 发布态一致 |
 | `moon fmt` 后 `git diff` | 无差异 | 格式单一真值 |
 | `moon info` 后 `.mbti` diff | 已审阅且符合预期 | 公共接口变更可见 |
-| 覆盖率 | 基线 93.9%（2026-12-07），告警线 90% | 默认只告警；`COV_ENFORCE=1` 时阻断（见 §4） |
+| 覆盖率 | 基线由文件判别：`assets/coverage-baseline.json`（native）与 `assets/coverage-baseline-js.json`（CI/js）各一条 | 判据由 G27 棘轮执行（掉超过容差即红），黄字的 90% 告警线只是观测（见 §4.1） |
 
-覆盖率是「必要不充分」（L3）：高覆盖不等于无 Bug，低覆盖必然高风险。基线数字化后采用**渐进收紧**（L4 门禁适配定律）：默认告警不阻断，确认稳定后以 `COV_ENFORCE=1` 切换为阻断。当前基线 93.9%，告警线 90%，留 3.9pt 波动余量，避免噪声误报。采集前须清理 `_build/moonbit_coverage_*.txt`（陈旧 trace 的 counter 长度与新代码不符会导致假失败）。
+覆盖率是「必要不充分」（L3）：高覆盖不等于无 Bug，低覆盖必然高风险。基线数字化后采用**渐进收紧**（L4 门禁适配定律）：默认告警不阻断，确认稳定后以 `COV_ENFORCE=1` 切换为阻断。当前基线**写在文件里**（`assets/coverage-baseline.json`，T099 起 CI 那份是 `assets/coverage-baseline-js.json`），由 G27 棘轮带 ±0.3 点容差判；90% 那条告警线只剩观测意义——它只打黄字，不阻断。采集前须清理 `_build/moonbit_coverage_*.txt`（陈旧 trace 的 counter 长度与新代码不符会导致假失败）。
 
 ## 4. 观测：状态向量 S(t)
 
@@ -60,7 +60,7 @@ S(t) = ( 测试总数, 通过率 p, 变更覆盖率 cΔ, 缺陷密度 d, 逃逸�
 ```
 
 - **测试总数 / 通过率**：`moon test --target all` 输出汇总。
-- **覆盖率 c**：`moon test --enable-coverage` + `moon coverage report -f summary` 得全量比值。基线 93.9%（1956/2084），告警线 90%（可用 `COV_WARN_THRESHOLD` 调整）。采集前清旧 trace；优先关注改动热点，避免被历史低覆盖拖累；源码标注「不可达」的防御兜底不追数字。
+- **覆盖率 c**：`moon test --enable-coverage` + `moon coverage report -f summary` 得全量比值。基线**只从文件读**（`assets/coverage-baseline.json`），由 G27 棘轮判（掉超过 0.3 点即红）；告警线 90%（可用 `COV_WARN_THRESHOLD` 调整）只作观测。采集前清旧 trace；优先关注改动热点，避免被历史低覆盖拖累；源码标注「不可达」的防御兜底不追数字。
 - **缺陷逃逸率 e**：上线后暴露缺陷 / 全部缺陷（衡量测试系统有效性的核心）。回写通道见 `quality-log.md`「逃逸缺陷回写通道」——发现即登记、归因到层、补强才闭环、迭代回算。当前 `e = 0`。外环监控由 `scripts/escape_watch.sh` 自动判读回写表（ID 形如 `E-001`），默认 ≥3 条才告警、非阻断；`ESCAPE_ENFORCE=1` 可切为阻断。已接入 CI `escape-watch` job。
 - **警告数 w**：`moon check --deny-warn` 的拦截量，目标恒为 0；四目标均须为零（空占位包勿留未用 import）。
 
@@ -136,7 +136,8 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | mtest 验收套件（T095） | G24 `mtest_suite.sh`（`moon run cmd/mtest_runner --target native` 真编译真跑；判 `total` == 基线 12、`failed=0`、`passed==total`、日志里 `[PASSED]` 行数与计数一致；再跑空执行探针 `APO_MTEST_EMPTY=1`，必须被 `summary.gate()` BLOCK 即退出码非 0；`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符） | **不进 CI**（要 native 编译 mtest 的依赖链；与 `moon test` 并行，手工跑，见 §6.56） |
 | 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **不进 CI**（要 gh 与网络；本地开工第一步跑 `--refresh`，门禁只判快照，见 §6.57） |
 | 上游与出站账本（T097） | G26 `upstream_check.sh`（判 `spec/apo-orchestrator/upstream-snapshot.json` 与 `assets/upstream.json`；`--refresh` 走 `csiv upstream watch` + `csiv upstream audit` + 读上游 `moon.mod` 的 version 对齐依赖；判九条：快照 7 天内、配置非空、声明的上游都有读数、`behind=0`、`head` 读得到、版本漂移必须登记 `drift.why`+`drift.waitFor`、开着的带 `against`+`repro`、已关的带 `fixedIn`；`--selftest` 10 条） | **不进 CI**（watch/audit 要网络与本地上游工作树；门禁只判快照，见 §6.58） |
-| 覆盖率棘轮（T098） | G27 `coverage_ratchet.sh`（判 `assets/coverage-baseline.json` 与 `_build/coverage-summary.txt`；判据：基线存在且有理由、摘要可解析、当期 ≥ 基线 −0.3 点、当期 ≤ 基线 +0.3 点（涨了要重钉）；`--update --reason` 只许抬高；`--selftest` 11 条） | **不进 CI**（CI 的覆盖率是 **js 口径**、另有 86.9% 基线，跑法与本机 `native` + `moon coverage report` 不同；G27 判的是本机 native 摘要，**两套口径不许混用**，见 §6.59） |
+| 覆盖率棘轮（T098） | G27 `coverage_ratchet.sh`（判 `assets/coverage-baseline.json` 与 `_build/coverage-summary.txt`；判据：基线存在且有理由、摘要可解析、当期 ≥ 基线 −0.3 点、当期 ≤ 基线 +0.3 点（涨了要重钉）；`--update --reason` 只许抬高；`--selftest` 11 条） | **进 CI**（T099 起：CI 的 coverage job 用**同一把尺子、第二份基线** `assets/coverage-baseline-js.json`；两套口径仍然不许互相引用，见 §6.60） |
+| 覆盖率读数一致（T099） | G28 `check_coverage_consistency.sh`（判：两份基线各自自洽（pct 与 covered/all 对不上、没理由、负容差都红）；CI 的 coverage job 真的在跑 G27 那把尺子（`COV_BASELINE`→js 基线、`COV_SUMMARY`→本 job 摘要）且 `COV_ENFORCE` 没复活；job 的 name/run 里没有硬编码百分比；README 里的 `A/B` 必须等于基线里的数；`--selftest` 9 条） | **进 CI 的形状由它守**（不联网、不跑测试：只读文件 + 拿 G27 在 fixture 上复算一次） |
 
 **这张表只登记「本地有、CI 也要有对应」的项**，所以 G18（需本机 Lean，CI 无 Lean）与 G19（本地文案对照）从来不在表里——不是漏登。G20 例外地列在这里，只是因为 T086 加它时想顺带说清一件事：**「不进 CI」是一个决定，不是一次遗忘**；上面几行（G16/G17/G20/G21）的 CI 列都写这句，就是为了让下一个读表的人不必再去猜。
 
@@ -322,10 +323,10 @@ bash scripts/ci_status.sh --require-green    # 供流水线用：任一 workflow
 
 | 口径 | 命令 | 基线 | 告警线 | 归属 |
 | --- | --- | --- | --- | --- |
-| native | `moon test --enable-coverage`（默认）+ `moon coverage analyze` | 93.1%（2469/2657） | 90% | 本机 G7；**只有它能出未覆盖行清单** |
-| js | `moon test --enable-coverage --target js` | 86.9%（2404/2766） | 85% | CI coverage job |
+| native | `moon test --enable-coverage`（默认）+ `moon coverage analyze` | `assets/coverage-baseline.json`（93.08% = 2489/2674） | 90%（只观测） | 本机 G7 + G27 棘轮；**只有它能出未覆盖行清单** |
+| js | `moon test --enable-coverage --target js` | `assets/coverage-baseline-js.json`（86.33% = 2501/2897） | 无（硬线已由棘轮取代） | CI coverage job，跑的是**同一把尺子** |
 
-两者分母不同（js 多 4 个 js-only 包，其代码大量是浏览器/DOM 胶水），**禁止互相引用**：拿 90% 去卡 js 会永久告警，拿 86.9% 去说本机「退步」同样是误读。
+两者分母不同（js 多 4 个 js-only 包，其代码大量是浏览器/DOM 胶水），**禁止互相引用**：拿 90% 去卡 js 会永久告警，拿 js 那份基线去说本机「退步」同样是误读。T099 之前这里各写着一个会腐烂的读数（`93.1%（2469/2657）` / `86.9%（2404/2766）`），而真实值早已是 `93.08%（2489/2674）` / `86.33%（2501/2897）`——现在两边的数都只从基线文件来，G28 判它们自洽。
 
 **远端演进**：`ui_gate` 连续五次 success（#11 `894dd6b` 首次，1m52s）；三平台 `moon test (CI-safe targets)` 全过（#13 `643230d`）；coverage 按 D48 修正（#14 `ade29c9`）。**唯一未解**：`pages-deploy` 的 `Deploy` 步骤要仓库 Settings → Pages 把 Source 设为「GitHub Actions」，属用户侧设置，脚本与凭据都改不了。
 
@@ -1994,6 +1995,30 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **读数**：`--selftest` **11/11**；正跑 `rc=0`（`✓ 覆盖率 93.08%（2489/2674）在基线 93.08% 的 ±0.3 点内`）；真形状负向：摘要改 `2400/2674` → `✗ 覆盖率 89.75%（2400/2674）比基线 93.08% 掉了 3.33 点（容差 0.3）—— 掉了就得说，不许只打黄字`，`NEG_RC=1`，恢复 `BACK_RC=0`。四份清单升 **27 道**、G23 判绿；G7 的黄字改成指向基线文件。
 
 **边界**：① 只判总量比例，判不了「哪几行没测到」（G7 的 caret 清单管）；② 不跑测试，只读 G7 的摘要，所以必须排在 G7 之后；③ `tolerance=0.3` 是抗抖动带宽，设 0 会把门禁变成掷骰子；④ **不进 CI**——CI 的覆盖率是 js 口径（基线 86.9%）、本机是 native 口径，两套数字不许混用（D142 的教训）。
+
+
+### 6.60 T099 · 同一个常量抄了两份，两份都烂了（D155）
+
+**起因**：T098 给本机的覆盖率装了棘轮（G27）。可 CI 里那段覆盖率还站着老样子——`stable_check.yml` 的 coverage job 里，步名写着「js 口径基线 86.9%」，注释写着「实测 2404/2766 = 86.9%」，代码里只有一个 `85%` 的告警线加 `COV_ENFORCE: "0"`。去翻 `stable_check #124` 的日志：**真实读数是 `Total: 2501/2897` = 86.33%**。分母从 2766 长到 2897，步名那句 86.9% 已经烂了 0.57 点——**没人发现，因为它只打黄字**。
+
+登记 **D155：「同一个常量抄了两份，两份都烂了」**。D154 说「计了也可能没人看」，D155 说得更具体：同一个读数在三个地方各写一遍（步名、注释、告警线），三份都会随时间腐烂，而且**腐烂是无声的**——因为它不参与判决。
+
+**修法**：不新写判据，而是把 G27 那把尺子搬过去。
+
+| 判据 | 红/绿 |
+| --- | --- |
+| 两份基线各自自洽：`assets/coverage-baseline.json`（native）与 `assets/coverage-baseline-js.json`（js）都有理由（≥8 字）、`pct` 在 (0,100]、`tolerance` ≥0、且 `pct` 与 `covered/all` 差 ≤0.06 点 | 任一不成立 → 红（一个文件里两个数，就是下一个 D155） |
+| CI 的 coverage job 真的在跑 G27：`COV_BASELINE` → js 基线、`COV_SUMMARY` → 本 job 的 `coverage-summary.txt` | 指错基线/没调用 → 红（又变回只打黄字） |
+| `COV_ENFORCE` 不许在 coverage job 里复活 | 复活 → 红（覆盖率在 CI 不该再是「可关的告警」） |
+| coverage job 的 `name:` / `run:` 里没有硬编码百分比（注释行不算） | 写死 → 红（基线数字只许活在基线文件里） |
+| README 里出现的 `A/B` 覆盖率读数等于某份基线 | 不等 → 红（正面页抄数字=抄一份会腐烂的账） |
+| **同一把尺子在 CI 形状上能判假**：js 基线 + `Total: 2501/2897` → 0；`2400/2897` → 1 | 后者为 0 → 红（判不了假就不叫判据） |
+
+**读数**：`--selftest` **9/9**；正跑 `rc=0`（7 行全绿：native 93.08%（2489/2674）、js 86.33%（2501/2897）、接线在、无硬编码、README 只抄基线、CI 形状判绿、掉 101 行即红）；真形状负向：往 README 加一行「覆盖率 native 93.9%（2469/2657）」→ `✗ README 里的覆盖率读数不是基线里的数：L441 的 2469/2657`，`NEG_RC=1`，删掉恢复 `BACK_RC=0`。
+
+**一个跨平台的坑（记下来，别再踩）**：G28 要在 fixture 上调用 G27，最初写的是 `subprocess.run(["bash", 脚本])`。在 Windows 上 python 找到的 `bash` 是 **WSL 那一个**，它看不见 `D:\…` 这一侧的路径，于是「同一把尺子」以 `No such file or directory` 的方式**假红**。改成**把 G27 脚本里那段 python（`<<'PY' … PY`）取出来，用当前解释器直接执行**：既跨平台，又保证判据只有一份实现——不是把规则抄一遍（抄一遍就又是一个 D155）。
+
+**边界四条**：① 不联网、不跑测试：只读文件 + 在 fixture 上复算一次，判得了「接线在不在」，判不了「这次 CI 的读数是不是真的」（那由 CI 自己那一跑背书）；② 只认 `coverage:` 这个 job 段，别的 job 里的百分比不归它管（那是 G17 的疆域）；③ 禁的是**硬编码百分比**，`${PCT}%` 这种从摘要算出来的照打；④ 两套口径仍然**禁止互相引用**——同一把尺子不等于同一个数字。
 
 
 ## 7. 规范漂移迁移说明

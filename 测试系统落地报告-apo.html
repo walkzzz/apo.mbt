@@ -788,10 +788,10 @@
     </table>
     <table>
       <tr><th>口径</th><th>命令</th><th>基线</th><th>告警线</th><th>归属</th></tr>
-      <tr><td>native</td><td><code>moon test --enable-coverage</code> + <code>moon coverage analyze</code></td><td><b>93.1%</b>（2469/2657）</td><td>90%</td><td>本机 G7；<b>只有它能出未覆盖行清单</b></td></tr>
-      <tr><td>js</td><td><code>moon test --enable-coverage --target js</code></td><td><b>86.9%</b>（2404/2766）</td><td>85%</td><td>CI coverage job</td></tr>
+      <tr><td>native</td><td><code>moon test --enable-coverage</code> + <code>moon coverage analyze</code></td><td><b>93.08%</b>（2489/2674，<code>assets/coverage-baseline.json</code>）</td><td>90%（只观测）</td><td>本机 G7 + G27 棘轮；<b>只有它能出未覆盖行清单</b></td></tr>
+      <tr><td>js</td><td><code>moon test --enable-coverage --target js</code></td><td><b>86.33%</b>（2501/2897，<code>assets/coverage-baseline-js.json</code>）</td><td>无（硬线已由棘轮取代）</td><td>CI coverage job，跑的是<b>同一把尺子</b></td></tr>
     </table>
-    <p>两个分母不同，<b>禁止互相引用</b>：拿 90% 去卡 js 会永久告警，拿 86.9% 说本机「退步」同样是误读。这是本轮最容易被后人踩错的一处，所以把它写成表而不是一句话。</p>
+    <p>两个分母不同，<b>禁止互相引用</b>：拿 90% 去卡 js 会永久告警，拿 js 那份基线说本机「退步」同样是误读。这是最容易被后人踩错的一处，所以写成表而不是一句话。表里这两个数在 T099 之前各是一句会腐烂的常量（<code>93.1%（2469/2657）</code>/<code>86.9%（2404/2766）</code>），而真实值早已变成现在这两个——所以 T099 起它们都只从基线文件来，由 G28 判自洽。</p>
     <table>
       <tr><th>run</th><th>提交</th><th>远端结果</th></tr>
       <tr><td>#11</td><td><code>894dd6b</code></td><td><code>ui_gate</code> <b>success（1m52s，项目史上第一个绿的 workflow）</b>；<code>pages-deploy</code> 从此越过 build，红在 <code>Deploy</code>；<code>stable_check</code> 红在 2 个 check job + coverage</td></tr>
@@ -4181,6 +4181,40 @@ SELFTEST: docstruct 13</code></pre>
     <p>CI 的覆盖率是 <strong>js 口径</strong>（基线 86.9%、线 85%、同样只 <code>::warning::</code>），本机是 <strong>native 口径 + <code>moon coverage report</code></strong>。两个数字不是同一件事——把其中一个的基线拿去判另一个，就是「同一地址两个含义」（D142 的教训）。所以 G27 只在本地全量门禁里跑，<code>TESTING.md</code> §5 的 CI 列写「不进 CI」，并写明理由。</p>
 
     <p><strong>边界四条</strong>：① 只判总量比例，判不了「哪几行没测到」（G7 的 caret 清单管）；② 不跑测试、只读 G7 的摘要，所以必须排在 G7 之后；③ <code>tolerance=0.3</code> 是抗抖动带宽，设 0 会把门禁变成掷骰子；④ 四份清单升到 <strong>27 道</strong>。</p>
+    </section>
+
+    <section>
+    <h2><span class="n">84</span>第八十三轮：同一个常量抄了两份，两份都烂了</h2>
+
+    <p>T098 给本机的覆盖率装了牙（G27 + <code>assets/coverage-baseline.json</code>）。可 CI 里那段覆盖率还站着老样子：<code>stable_check.yml</code> 的 coverage job 里，步名写着「js 口径基线 86.9%」，注释写着「实测 2404/2766 = 86.9%」，代码只有一个 85% 的告警线加 <code>COV_ENFORCE: "0"</code>。</p>
+
+    <p>翻 <code>stable_check #124</code> 的日志：真实读数是 <code>Total: 2501/2897</code> = <strong>86.33%</strong>。分母从 2766 长到 2897，步名那句 86.9% 已经烂了 0.57 点——<strong>没人发现，因为它不参与判决</strong>。</p>
+
+    <div class="callout">
+      <p><strong>D155：「同一个常量抄了两份，两份都烂了」</strong>。D154 说「计了也可能没人看」，D155 更具体：同一个读数在三个地方各写一遍（步名、注释、告警线），三份都会随时间腐烂，而且腐烂是<strong>无声的</strong>。</p>
+    </div>
+
+    <h3>84.1 修法：不新写判据，把同一把尺子搬过去</h3>
+
+    <table>
+      <tr><th>判据（G28）</th><th>为什么</th></tr>
+      <tr><td>两份基线各自自洽：有理由、<code>pct</code> ∈ (0,100]、<code>tolerance</code> ≥ 0、<code>pct</code> 与 <code>covered/all</code> 差 ≤0.06 点</td><td>一个文件里两个数，就是下一个 D155</td></tr>
+      <tr><td>CI 的 coverage job 真的在跑 G27：<code>COV_BASELINE</code> → js 基线、<code>COV_SUMMARY</code> → 本 job 的摘要</td><td>指错基线或没调用，等于又变回「只打黄字」</td></tr>
+      <tr><td><code>COV_ENFORCE</code> 不许复活</td><td>覆盖率在 CI 不该再是「可关的告警」</td></tr>
+      <tr><td>job 的 <code>name:</code>/<code>run:</code> 里没有硬编码百分比（注释行不算）</td><td>基线数字只许活在基线文件里</td></tr>
+      <tr><td>README 里的 <code>A/B</code> 读数等于某份基线</td><td>正面页抄数字＝抄一份会腐烂的账</td></tr>
+      <tr><td>同一把尺子在 CI 形状上能判假：<code>2501/2897</code> → 0，<code>2400/2897</code> → 1</td><td>判不了假就不叫判据</td></tr>
+    </table>
+
+    <p>读数：<code>--selftest</code> <strong>9/9</strong>；正跑 <code>rc=0</code>（七行全绿）；真形状负向：往 README 加一行「覆盖率 native 93.9%（2469/2657）」→ <code>✗ README 里的覆盖率读数不是基线里的数：L441 的 2469/2657</code>，<code>NEG_RC=1</code>，删掉恢复 <code>BACK_RC=0</code>。</p>
+
+    <h3>84.2 一个跨平台的坑：python 找到的 bash 可能是 WSL 的</h3>
+
+    <p>G28 要在 fixture 上调用 G27，最初写的是 <code>subprocess.run(["bash", 脚本])</code>。在 Windows 上 python 找到的 <code>bash</code> 是 <strong>WSL 那一个</strong>，它看不见 <code>D:\…</code> 这一侧的路径，于是「同一把尺子」以 <code>No such file or directory</code> 的方式<strong>假红</strong>。</p>
+
+    <p>改成把 G27 脚本里那段 python（<code>&lt;&lt;'PY' … PY</code>）取出来、用当前解释器直接执行：既跨平台，又保证判据只有一份实现——<strong>把规则抄一遍，就又是一个 D155</strong>。</p>
+
+    <p><strong>边界四条</strong>：① 不联网、不跑测试，判得了「接线在不在」，判不了「这次 CI 的读数是不是真的」（那由 CI 自己那一跑背书）；② 只认 <code>coverage:</code> 这个 job 段；③ 禁的是硬编码百分比，<code>${PCT}%</code> 照打；④ 同一把尺子不等于同一个数字——两套口径仍然禁止互相引用。</p>
     </section>
 
 </main>

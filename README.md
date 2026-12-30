@@ -187,6 +187,7 @@ bash scripts/quality_gate.sh
 | G25 | `scripts/inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`，`--refresh` 才联网） | **别人报的 issue/PR 悬着没人接**：开发一个项目，第一件事应该是「有没有人找我们」。原先这条流程只写在文档里，没人读它，于是三件事都能悄悄发生——新 issue 挂着没人分诊、修好了一句话都不回、快照是上个月的（**读不到就记「没看」，不记「没有」**）。判据：快照必须在且 7 天内刷新、每条要有出口（`fix-on-branch`/`review-then-merge`/`review-with-owner`/`ask-owner`/`clarify`）、已关的必须同时有 `fixedIn` 与 `verify` 且 `verify` 是一条能贴进终端的命令、零条也必须带采集时间。门禁本身不联网：拉数据是开工第一步的 `--refresh`（T096） |
 | G26 | `scripts/upstream_check.sh`（判快照 `spec/apo-orchestrator/upstream-snapshot.json` + 配置 `assets/upstream.json`；`--refresh` 才联网） | **我依赖的上游前进了没有、交出去的缺口还开着吗**：这两件事原先只在 `csiv` 命令行里「谁想起来谁跑」，没人核。三种假绿——`assets/upstream.json` 空着被读成「全部最新」（其实是没人看）、落后 2 个提交但没人 sync、交出去的缺口在账本里开着而依赖还钉在旧版本却一句解释都没有。判据：快照 7 天内、声明的每个上游都有读数且 `behind=0`（**红在动手之前**）、依赖钉的版本 ≠ 上游版本时必须登记漂移（`drift.why` ≥8 字 + `drift.waitFor`）、开着的条目带 `against`+`repro`、已关的带 `fixedIn`（T097） |
 | G27 | `scripts/coverage_ratchet.sh`（判 `assets/coverage-baseline.json` + `_build/coverage-summary.txt`；`--update --reason` 才重钉） | **覆盖率掉下来，门禁会红吗**：G7 一直在测、一直在打印，却只告警（低于 90% 打一行 `!`，`COV_ENFORCE=1` 才阻断）——T095 从 93.3% 掉到 87.5%，全量门禁照样 `rc=0`。这是「判据打印了但没人必须读」的典型。G27 把数字变成棘轮：低于基线 −0.3 点即红；**高于基线 +0.3 点也红**（涨了得重钉，否则基线腐烂成低值，下次掉回去没人发现）；基线缺理由、摘要缺失、`Total` 读不出，全红（T098） |
+| G28 | `scripts/check_coverage_consistency.sh`（两份基线各自自洽 + 判 CI 的 coverage job 是否真的在跑 G27 那把尺子 + README 的读数只许来自基线） | **同一个数字抄了两份，两份都烂了**：T098 给本机装了棘轮，CI 里却还是「步名写死 86.9% + 85% 告警线 + `COV_ENFORCE: "0"`」——实测 2501/2897 = 86.33%，差 0.57 点没人发现，因为它只打黄字（D155）。G28 把「读数只有一个出处」变成判据：CI 用**同一把尺子、第二份基线**（`assets/coverage-baseline-js.json`），`COV_ENFORCE` 不许复活，README 里贴的 `A/B` 必须等于基线里的数（T099） |
 
 这张表**按编号升序**写，执行顺序另记在「脚本」列的括注里（G11 在 G10 之前跑、G13 在 G11 之后）：
 两种信息分开表达，插一行时才不会看不出插错。清单本身由 **G23** 对表——头部注释、这张表、
@@ -406,8 +407,10 @@ bash scripts/check_proof.sh            # 顺带比对代码与模型的十三态
      拆模块之后这条不再成立；但「这台机器能跑 ≠ runner 能跑」这句判断本身仍然有效，所以留着它。
      判据用的是更硬的一条：干净 clone 里 `rm -rf .mooncakes _build` 再 `moon check --target native`，
      `.mooncakes/` 下**一个 proton 包都不出现**（只有 rabbita），46 个任务就跑完了。
-  4. **覆盖率是两个口径**：native 93.1%（2469/2657，本机 G7，只有它能出未覆盖行清单）与 js 86.9%（2404/2766，CI），
-     分母差了 4 个 js-only 包。CI 的告警线是 85%，90% 那条线只对 native 成立——两个数字**不可互相引用**。
+  4. **覆盖率是两个口径**：native（本机 G7，只有它能出未覆盖行清单）与 js（CI coverage job），
+     分母差了 4 个 js-only 包。两边的读数都**只从基线文件来**：`assets/coverage-baseline.json`
+     与 `assets/coverage-baseline-js.json`（T099 起，CI 也由同一把尺子 `coverage_ratchet.sh` 判）。
+     两个数字**不可互相引用**：拿本机那条 90% 告警线去卡 js 会永久误报，拿 js 那个数说本机「退步」同样是误读。
   5. 于是「什么红」有了结论：**本机全绿是因为这台机器有 `.mooncakes`、CEF 和 gtk/x11，不是因为 CI 上那份代码更好**。
      拆完模块后，CI 的四目标（含 native）已经能跑；剩下的唯一空白是**桌面壳自己的编译**——
      `desktop/app` 目前 0 条用例，且它的 native 构建要 CEF，只由本机 G4 与 G11 的桌面产物覆盖。
