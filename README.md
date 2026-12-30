@@ -167,11 +167,12 @@ bash scripts/quality_gate.sh
 | G5 | `moon test --target all --release` | 任一失败 |
 | G6 | `moon info` | 接口文件未同步（人工审阅 diff） |
 | G7 | `scripts/` 覆盖率采集 | `COV_ENFORCE=1` 时低于 90% 阻断，否则告警 |
-| G22 | `scripts/check_toolchain_pin.sh`（纯本地读 `moon-toolchain.txt` + 三个 workflow + 本机 `moon version`；CI 里以 `--ci` 跑同一脚本） | **本机与 CI 的 formatter 不是同一版**：CI 装的是 `latest`（当时 0.1.20261218），本机停在 0.1.20261126，于是三个平台同时红在 CI 的**第一步** `format diff`（T093/#106：7 个文件），而本机 `moon fmt --check` 是绿的；远端一红又把后面所有步骤的证据一起遮住。官方 CDN 只发通道别名（`binaries/0.1.20261218/…` 403，`binaries/latest/…` 200），**钉不住版本**（`MOONBIT_INSTALL_VERSION` 装不出指定版本，D139）——所以改成盯漂移：workflow 装通道后紧跟 `check_toolchain_pin.sh --ci`，runner 版本与文件不符就红并打印「升这一行 + 跑 moon fmt 看 diff」。判据：版本行像 `0.1.YYYYMMDD`、composite 不许复活、装了工具链的 workflow 必须紧跟比对步且顺序在后、本机版本与文件一致 |
 | G8 | `scripts/trace_matrix.sh --enforce` | missing / orphaned / untested 非零 |
 | G9 | `scripts/check_edge_matrix.sh --enforce` | Edge 矩阵与 spec 不一致、或用例名不存在 |
-| G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动，`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过数超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
+| G11 | `scripts/check_distribution.sh`（G10 之前执行） | 分发形态契约不成立（Pages 产物 / proton 工程 / native 入口 / CDP 脚本）；CI 用 `DIST_ARTIFACT_EXPECT=absent` 声明桌面产物缺席 |
+| G12 | `scripts/check_multibyte_var.sh` | 多字节字符紧邻变量展开（`$x中文` 却没写成 `${x}`）：bash 3.2 会把多字节字符的首字节并入变量名，`set -u` 下直接退出——**只在 macOS 暴露**，本地跑一万遍也发现不了（T034/D51） |
+| G13 | `scripts/check_desktop_contract.sh`（G11 之后执行） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对（只证明契约写在代码里，不证明窗口开得起来——后者归 G14） |
 | G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物**内容指纹**与当前源码不一致（T083 起用 `build-fingerprint.txt`，不再用 mtime；老产物无指纹才退回 mtime；T084 起指纹按行尾归一后算，`git checkout` 把工作区写成 CRLF 不算陈旧）、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0）；T069 起 deep 还会提交一条「评审方案」让**研讨轮次**也进证据（`-CollabProbe`：进过研讨 + 往返 + 计数三重读数）；T086 起探针**等首屏成立**（默认 12s）再看判据——`CDP 端口就绪` 与 `readyState 不 loading` 都会被应用自己的「正在加载…」占位符满足，早读一次就会把 2 秒后的正常页面报成红（D126，实测第二遍全量门禁偶发红在「缺顶栏计数」） |
 | G15 | `scripts/ci_status.sh --selftest`（纯本地，不联网） | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
 | G16 | `scripts/check_sync_llm_paths.sh`（纯本地静态扫描） | 引擎里新增了一处同步 LLM 调用却没记进 `sync_llm_calls`（读数漏出口），或扫描本身失效（扫不到调用点） |
@@ -180,6 +181,13 @@ bash scripts/quality_gate.sh
 | G19 | `scripts/check_status_wording.sh`（纯本地，读两处源文件 + 登记表 + 全仓扫描） | 状态文案出现**未登记**的分叉（如命令层「初始化」vs 界面「待接收」）；或登记表里那条差异已经消失（这张表不许腐烂）；或全仓冒出**未登记的中文状态文案映射**（第三张表，T082） |
 | G20 | `scripts/check_doc_structure.sh`（纯本地，读 6 份文档 + 报告 HTML + 登记基线 `spec/apo-orchestrator/doc-structure.tsv`） | 文档**结构**被无声改动：二级标题少了一条（正文还在、标题被吃掉——D123 的原始症状，T085 一轮撞三次）、标题改名、中间插了一节导致后面全部错位；或 `TESTING.md` 的 `### 6.N` 小节编号重复/倒序/跳号区间变了（T088：删掉一整节时序列仍然递增，只有跳号区间会变，所以区间也进基线——跳号本身不判红，那是历史事实，见 TESTING §6.12 断口登记）；或 **`quality-log.md` 的轮次顺序变了**（T089：轮次标题被删/被合并/被改写轮次号——只判「第 N 轮首次出现的顺序」，不判次数，因为小节标题里重复轮次名是合法的）；或报告 HTML 有标签不闭合（19 类成对标签开闭必须相等，且 `<section>` 数 == `<h2>` 数）；或**报告小节的编号顺序乱了**（T090：74 个小节是手工编号 `<span class="n">N</span>`，必须 1..N 连续——取证时发现 §23 被插在 §22 前面，读者会先看到结论再看到它的前因，而当时三条判据全绿，没有一条会问「顺序」）。结构确实变了要跑 `--update` 重新登记并在提交信息里说明原因 |
 | G21 | `scripts/check_command_table.sh`（纯本地，读 `engine.mbt` + `README.md` + `spec.md` + 登记基线 `spec/apo-orchestrator/command-table.tsv`） | 16 条命令有**四份拷贝**（`/help` 打的表、parse 分支、README 表格、规范 FR-002 + 正文示例），谁也不知道别人改没改：命令集合不一致（能敲出来却打不出来）、README 表格与 `/help` 不逐字一致、`/help` 文案自称的条数与实际条数不符、**散文里的参数名指错**（T091：规范把 `/escalate` 的参数写成「组」、把 `/humanjoin` 的参数写成「会话」，实现收的是任务与协同组——照着文档敲会敲到别人身上）。`/help` 文案被改也要 `--update` 并说明原因 |
+| G22 | `scripts/check_toolchain_pin.sh`（纯本地读 `moon-toolchain.txt` + 三个 workflow + 本机 `moon version`；CI 里以 `--ci` 跑同一脚本） | **本机与 CI 的 formatter 不是同一版**：CI 装的是 `latest`（当时 0.1.20261218），本机停在 0.1.20261126，于是三个平台同时红在 CI 的**第一步** `format diff`（T093/#106：7 个文件），而本机 `moon fmt --check` 是绿的；远端一红又把后面所有步骤的证据一起遮住。官方 CDN 只发通道别名（`binaries/0.1.20261218/…` 403，`binaries/latest/…` 200），**钉不住版本**（`MOONBIT_INSTALL_VERSION` 装不出指定版本，D139）——所以改成盯漂移：workflow 装通道后紧跟 `check_toolchain_pin.sh --ci`，runner 版本与文件不符就红并打印「升这一行 + 跑 moon fmt 看 diff」。判据：版本行像 `0.1.YYYYMMDD`、composite 不许复活、装了工具链的 workflow 必须紧跟比对步且顺序在后、本机版本与文件一致 |
+| G23 | `scripts/check_gate_table.sh`（纯本地，读 `quality_gate.sh` 头部注释 + `README.md` + `dev-workflow.md` + `TESTING.md` §5） | 门禁**清单**与脚本不一致：头部漏一条（T094 之前漏了 G16）、清单多一条不存在的门、少行或不是升序、散文自称的条数写错（或写成中文数字，读不出）、一张表被空行劈成两张。真值取脚本里每个 `step "G…"` 行且**吃任意缩进**——G7 长在 `if` 里、G10 长在函数里，顶格正则只能数到 20 道（D141） |
+
+这张表**按编号升序**写，执行顺序另记在「脚本」列的括注里（G11 在 G10 之前跑、G13 在 G11 之后）：
+两种信息分开表达，插一行时才不会看不出插错。清单本身由 **G23** 对表——头部注释、这张表、
+`dev-workflow.md` §2 表、`TESTING.md` §5 表四份，谁少了/多了/乱了都会红（T094 之前：脚本实跑 22 道、
+头部 21、这张表 20、`dev-workflow` 13，谁也不知道别的三份写着什么）。
 
 其它可单独跑的脚本：
 

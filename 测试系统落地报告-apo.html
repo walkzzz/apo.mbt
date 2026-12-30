@@ -3790,7 +3790,7 @@ SELFTEST: docstruct 13</code></pre>
   <p>远端读数见 <code>quality-log.md</code> 第七十四轮末尾（<code>spec/apo-orchestrator/quality-log.md</code>）。</p>
 </section>
 <section>
-  <h2><span class="n">77</span>第七十五轮：排队 15 分钟不是没有结论，是我读得太早</h2>
+  <h2><span class="n">77</span>第七十六轮：排队 15 分钟不是没有结论，是我读得太早</h2>
 
   <p>上一轮末尾自己登记了一句话：「同一 workflow 连续两次卡在 queued，不像偶发——下一轮可以查它是排队策略（并发组塞住）还是仓库里那个 workflow 自己的问题」。本轮先去查这两个猜测，结果两个都不成立，抓到的是第三种东西。</p>
 
@@ -3913,6 +3913,98 @@ SELFTEST: docstruct 13</code></pre>
 
   <p>1m52s 这个数字本身就是证据：装工具链、<code>--ci</code> 比对、<code>moon fmt</code> 与后面所有步骤都过了，<strong>7 个文件的 <code>format diff</code> 不再出现</strong>。这一轮学到的不是「怎么钉版本」（钉不了），而是：判据的输入不在自己手里时，先把输入摆到明面上——<code>--ci</code> 那一步只做一件事，把「runner 以为自己在跑哪一版」写成一行会红会绿的事实。</p>
 </section>
+  <section>
+    <h2><span class="n">79</span>第七十八轮：一共几道门禁，四个地方说四个数</h2>
+
+    <p>清待办时问了一句最朴素的话——<strong>我们一共几道门禁</strong>。四处答案各不相同：<code>quality_gate.sh</code> 真正打印的 <code>step "G…"</code> 行是 <strong>22</strong> 道，同一文件头部的「门禁清单」注释块是 <strong>21</strong> 道，<code>README.md</code> §5 表格 <strong>20</strong> 行，<code>dev-workflow.md</code> §2 表格 <strong>13</strong> 行、而 §1 第 4 步的散文写「<strong>十一道</strong>门禁一次跑完（G1–G11）」。</p>
+
+    <div class="callout">
+      <p><strong>D140</strong>：这不是排版问题。<strong>没有一道门禁读这四份清单里的任何一份</strong>，所以四个数可以永远各不相同；照着 <code>dev-workflow.md</code> 做的人会在 G11 停下来，并以为自己跑完了——而 G12、G13、G16 每一轮都在跑。</p>
+    </div>
+
+    <h3>79.1 四个数分别差在哪</h3>
+
+    <table>
+      <tr><th>位置</th><th>数</th><th>差在哪</th></tr>
+      <tr><td><code>quality_gate.sh</code> 实跑 <code>step "G…"</code>（任意缩进）</td><td><strong>22</strong></td><td>真值</td></tr>
+      <tr><td>同文件头部「门禁清单」注释块</td><td>21</td><td>缺 <strong>G16</strong>——每轮都在跑，自家目录里却没有</td></tr>
+      <tr><td><code>README.md</code> §5 表格</td><td>20</td><td>缺 <strong>G12 / G13</strong>；且 <strong>G22 那一行被插在 G7 与 G8 之间</strong></td></tr>
+      <tr><td><code>dev-workflow.md</code> §2 表格 / §1 散文</td><td>13 / 「十一」</td><td>只到 G13 附近；散文照着它做会提前收工</td></tr>
+    </table>
+
+    <h3>79.2 不是一个笔误，是一串形状缺陷</h3>
+
+    <p>四个数只是症状。往下查，发现每一个数都是被一种<strong>可复现的形状</strong>数错的：</p>
+
+    <table>
+      <tr><th>编号</th><th>形状</th></tr>
+      <tr><td>D141</td><td>取样正则 <code>^step "G</code> <strong>顶格</strong>，只能数到 20——G7 长在 <code>if</code> 里、G10 长在函数 <code>ui_gate()</code> 里，都缩进；<code>TESTING.md</code> 的门禁号在<strong>第二列</strong>，同一条正则读成 <strong>0</strong>（假绿）</td></tr>
+      <tr><td>D142</td><td><code>--fast</code> 的 <code>step "G3 快速测试：moon test native"</code> 与完整模式的 <code>G3 四目标静态检查</code> <strong>撞号</strong>：同一编号两个含义，而真正跑测试那一步在完整模式里叫 G4</td></tr>
+      <tr><td>D143</td><td><code>TESTING.md</code> §5 第 133 行的<strong>空行</strong>把一张表劈成两张，G21 那行被劈进第二张（渲染出两个表头）</td></tr>
+      <tr><td>D144</td><td>G22 的 step 标题与注释仍写「workflow 全走 composite」，而 composite 上一轮已被 <code>git rm -r</code>（D139）</td></tr>
+      <tr><td>D145</td><td><code>pass "$(grep -m1 '^✓ 工具链版本三处一致' …)"</code>，而脚本现在的成功行是 <code>✓ 工具链对齐：…</code> → grep 无命中，<code>pass ""</code> 打出一个<strong>没有内容的绿勾</strong></td></tr>
+    </table>
+
+    <p>D141 与 D130 同族（数数的方式决定了数出来的东西）；D145 更值得记住：<strong>一个绿勾的「勾」是有的，内容是空的</strong>——读日志的人不会去核对勾后面有没有字。</p>
+
+    <h3>79.3 修法：给清单派一个读者（G23）</h3>
+
+    <p>真值只有一个：脚本里每个 <code>step "G&lt;n&gt;"</code> 行（<strong>任意缩进</strong>），按编号升序去重。新门禁 <code>scripts/check_gate_table.sh</code> 拿这一份真值去对四处：</p>
+
+    <table>
+      <tr><th>#</th><th>判什么</th><th>红时说什么</th></tr>
+      <tr><td>①</td><td>头部「门禁清单」块 == 真值</td><td>少了 / 多写了哪个号</td></tr>
+      <tr><td>②</td><td>同一编号不许两个 step</td><td>撞号（D142 的正身）</td></tr>
+      <tr><td>③</td><td><code>README.md</code> §5 表 == 真值且升序无重复</td><td>缺行 / 顺序颠倒（两条红因分开）</td></tr>
+      <tr><td>④</td><td><code>dev-workflow.md</code> §2 表 == 真值且升序</td><td>同上</td></tr>
+      <tr><td>⑤</td><td>§1 散文「N 道门禁」的 N == 真值条数</td><td>「说 N 道，实跑 M 道」；中文数字判红并说明读不出</td></tr>
+      <tr><td>⑥</td><td><code>TESTING.md</code> §5 表 ⊆ 真值</td><td>写了脚本里没有的号</td></tr>
+    </table>
+
+    <p><code>TESTING.md</code> §5 只判<strong>子集</strong>不判全量：那一节的自我定位是「本地有、CI 也要有对应」，本来就不必全。空行后跟 <code>| --- |</code> 算另起一张表（合法），空行夹在表中间则算「被劈开」判红（D143）。</p>
+
+    <p>配套改了 <code>quality_gate.sh</code>：头部清单补 G16、补 G23、G22 描述去 composite；<code>--fast</code> 第三步改名为 <code>step "快速模式：moon test native（G4 的 native 子集，不占 G 号）"</code>；G22 的 grep 改为 <code>^✓ 工具链对齐</code>；<code>pass()</code> 加<strong>空读数守卫</strong>——任何 <code>pass ""</code> 直接 fail，并写明「多半是 grep 的文案对不上脚本了」。四份清单补齐到 <strong>23 道</strong>（含新门禁 G23 自己）。</p>
+
+    <h3>79.4 读数</h3>
+
+    <p>自检 <strong>12/12</strong>：一致不报错 / 头部漏一条 / 头部多一条 / README 少一行 / README 顺序颠倒 / 表格夹空行 / dev-workflow 少一行 / 条数不符 / 中文数字 / TESTING 编号 / <strong>缩进的 step 仍可读</strong> / 零输入。第 ⑦ 条刻意把样本里的 G7 <strong>缩进两格</strong>——D141 钉在样本形状里，而不是钉在注释里。</p>
+
+    <p>真形状负向（都在真仓库上做，改坏 → 读数 → 恢复 → 复读）：</p>
+
+    <table>
+      <tr><th>实验</th><th>红因原文</th><th>退出码</th></tr>
+      <tr><td>删 <code>README.md</code> 的 G12 行</td><td><code>✗ README §5 表格：少了「G12」——脚本在跑，清单没写</code></td><td>1（恢复后 0）</td></tr>
+      <tr><td><code>dev-workflow.md</code> 散文条数改 22</td><td><code>✗ dev-workflow 说「22 道门禁」，脚本里实跑 23 道——照着它做的人会以为剩下的不存在</code></td><td>1（恢复后 0）</td></tr>
+      <tr><td>删头部 <code>#   / G16</code> 行</td><td><code>✗ 脚本头部清单少了「G16」——它在脚本里会跑，却在自家目录里没有</code></td><td>1（恢复后 0）</td></tr>
+    </table>
+
+    <p>全量门禁 <code>rc=0</code>，末段：</p>
+
+    <div class="callout">
+      <p><code>▶ G23 门禁清单对照（check_gate_table.sh：头部 / README / dev-workflow / TESTING 与实跑 step 对表）</code></p>
+      <p><code>✓ 门禁清单自检 12条</code></p>
+      <p><code>✓ 门禁清单与脚本一致（23 道；头部 / README / dev-workflow 全量对，TESTING 按子集对）</code></p>
+    </div>
+
+    <h3>79.5 这一轮我自己错了三次</h3>
+
+    <p><strong>把内容当锚点吃掉，又两次</strong>（D123 第 5、6 次）：重排 <code>README.md</code> 表时 <code>drop={"G22"}</code> 却忘了把 G22 行放回 → <strong>整行丢失</strong>；改 <code>TESTING.md</code> 时 <code>new_string</code> 漏带 <strong>G21 行</strong> → 被吃掉。两次都靠紧接着的读写发现，G22 那 602 字符是从 <code>git show HEAD:README.md</code> 取的原文。</p>
+
+    <p><strong>D146</strong>：说明段里原样抄了旧错话「十一道门禁一次跑完（G1–G11）」，G23 把它当<strong>现行声明</strong>判红——判据读不出「这是引用」。改写为「把条数写成了「十一」（G1–G11）」后转绿。<strong>引旧错话必须把「这是旧错话」写在句子里。</strong></p>
+
+    <p><strong>D147</strong>：首版头部判据扫整个头部注释块，而头部说明段里也有「G16」「G23」字样 → <strong>删掉清单行的负向竟然没红</strong>：散文里的提及照样让这个号「出现过」。改成只读「<code># 门禁清单：</code> 那一行 + 连续 <code>#   / </code> 续行」后，负向才正确变红。<strong>「这个号在文件里出现过」不是「这个号在清单里」</strong>——与 T091 第 ① 条同族。</p>
+
+    <div class="callout">
+      <p><strong>边界（五条）</strong></p>
+      <p>① 判「清单与实跑一一对应、且升序」，<strong>判不了括注里的执行顺序是否还与脚本一致</strong>——括注是给人读的，写错不红。</p>
+      <p>② 「按编号升序」是这一轮定下的约定：将来谁想让 README 表按执行顺序排会红，改约定得同时改判据。</p>
+      <p>③ <code>TESTING.md</code> §5 按子集判，允许它少、也允许它用空行 + <code>| --- |</code> 另起表；该节结构再变，判据要同步。</p>
+      <p>④ 头部只认 <code># 门禁清单：</code> + 连续 <code>#   / </code> 续行这一块，散文提及不算——<strong>换个格式写清单会红</strong>，这是刻意的。</p>
+      <p>⑤ 散文条数必须写阿拉伯数字：中文数字判红并说明「读不出」，不猜「十一」是 11 还是 1。</p>
+    </div>
+
+    <p>附带发现 <strong>D148</strong>：本报告 §77 的标题原写「第七十五轮」，而那一节是 T092 = <strong>第七十六轮</strong>——报告的人工标题没人核号。本轮顺手改正，没有新增判据。</p>
+  </section>
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

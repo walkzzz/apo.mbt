@@ -10,12 +10,18 @@
 #   / G10 GUI 故事（UI_GATE=0 关）/ G12 多字节紧邻变量 / G13 桌面壳契约
 #   / G14 桌面壳真实启动（默认含 --deep 真跑一次编排；DESKTOP_DEEP=0 退回只读）
 #   / G15 远端归因分类器自检（纯本地：整 run 服务端故障 vs 真容量）
+#   / G16 引擎同步 LLM 调用记账（每处 match self.llm 都要记进 sync_llm_calls）
 #   / G17 文档读数与代码常量对齐（16 条命令 / 默认 60s / 轮次上限 10）
 #   / G18 形式化模型与代码对表 + Lean 证明编译（13 态出边 / lake build）
 #   / G19 状态文案对照（13 态 × 两套出口的差异必须登记 + 全仓没有第三张中文文案表）
 #   / G20 文档结构（二级标题清单对齐 / 报告 HTML 配平 / 一节一标题；D123 的护栏）
 #   / G21 命令表四方对照（help 表 + parse 分支 + README + 规范 FR-002；D132 的护栏）
-#   / G22 工具链版本对照（moon-toolchain.txt / workflow 全走 composite / 本机 moon；D138 的护栏）
+#   / G22 工具链版本对照（moon-toolchain.txt / 装完即比对 / composite 不许复活 / 本机 moon；D138 的护栏）
+#   / G23 门禁清单对照（本文件头部 + README + dev-workflow + TESTING 与实跑 step 对表；D140 的护栏）
+#
+# 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
+# 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
+# 它以前叫「G3 快速测试」，与完整模式的「G3 四目标静态检查」共用一个号，同一地址两个含义（D142）。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -32,7 +38,17 @@ for arg in "$@"; do
   esac
 done
 
-pass() { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+pass() {
+  # 空读数不许算通过（D145）：`pass "$(grep … | sed …)"` 这种写法在 grep 无命中时
+  # 会打出一个**什么都没有的绿勾**——T093 改了 check_toolchain_pin.sh 的收尾文案，
+  # quality_gate 还在 grep 旧文案，于是 G22 每轮都「通过」而日志里只剩一个 `✓ `。
+  # 判据：绿勾必须带内容；没内容就是「没读到」，不是「没问题」。
+  if [ -z "${1:-}" ]; then
+    printf '  \033[31m✗\033[0m 空读数：这道门禁说通过了，却一个读数都没打出来（多半是 grep 的文案对不上脚本了）\n' >&2
+    exit 1
+  fi
+  printf '  \033[32m✓\033[0m %s\n' "$1"
+}
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; exit 1; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
 step() { printf '\n\033[1m▶ %s\033[0m\n' "$1"; }
@@ -148,7 +164,10 @@ run_retry _build/check_native.log moon check --target native --deny-warn \
   || fail "native check --deny-warn 未通过（见 _build/check_native.log）"
 
 if [ "$FAST" -eq 1 ]; then
-  step "G3 快速测试：moon test native"
+  # 不占 G 号：这是 G4 的 native 子集，不是一道独立判据。以前它写「G3 快速测试」，
+  # 而 G3 在完整模式里是「四目标静态检查」——同一编号两个含义，读 `--fast` 日志的人
+  # 会把 G3 记成「测试」（D142，T094 改）。
+  step "快速模式：moon test native（G4 的 native 子集，不占 G 号）"
   if run_retry _build/test_native.log moon test --target native; then
     grep -E "Total tests" _build/test_native.log | tail -1 || true
     grep -qE "failed: 0" _build/test_native.log \
@@ -412,15 +431,27 @@ bash scripts/check_command_table.sh > _build/gate_cmdtable.log 2>&1 \
 
 # G22（T093）：CI 与本机的 formatter 不是同一版时，`moon fmt` 结果就不同——远端三个平台
 # 同时红在第一步 `format diff`（#106，7 个文件），而本机 `moon fmt --check` 是绿的。
-# 版本真值源是 moon-toolchain.txt，CI 走 .github/actions/moonbit；本机与它不一致就红，
-# 否则「本机绿」永远推不出「远端绿」。
-step "G22 工具链版本对照（check_toolchain_pin.sh：moon-toolchain.txt / workflow 全走 composite / 本机 moon）"
+# 版本真值源是 moon-toolchain.txt，CI 用 setup-moonbit 装完紧跟 `--ci` 比对（composite 装不出
+# 版本号，D139 已删）；本机与文件不一致就红，否则「本机绿」永远推不出「远端绿」。
+step "G22 工具链版本对照（check_toolchain_pin.sh：moon-toolchain.txt / 装完即比对 / composite 不许复活 / 本机 moon）"
 bash scripts/check_toolchain_pin.sh --selftest > _build/gate_toolchain_selftest.log 2>&1 \
   && pass "工具链自检 $(grep -m1 '^自检六条' _build/gate_toolchain_selftest.log | sed 's/^自检六条：//')" \
   || fail "工具链自检不过（见 _build/gate_toolchain_selftest.log）"
 bash scripts/check_toolchain_pin.sh > _build/gate_toolchain.log 2>&1 \
-  && pass "$(grep -m1 '^✓ 工具链版本三处一致' _build/gate_toolchain.log | sed 's/^✓ //')" \
+  && pass "$(grep -m1 '^✓ 工具链对齐' _build/gate_toolchain.log | sed 's/^✓ //')" \
   || fail "工具链版本不一致（见 _build/gate_toolchain.log）"
+
+# G23（T094）：门禁清单被写了四遍，四遍四个数——脚本实跑 22 道，头部注释 21 道（缺 G16），
+# README §5 表格 20 行（缺 G12/G13，且 G22 插在 G7 与 G8 之间），dev-workflow §2 表格 13 行而
+# 散文写「十一道门禁一次跑完」。四份拷贝各自演进，没有一道门禁读过它们：照着 dev-workflow
+# 做的人会停在 G11 收工并以为自己跑完了。判据与边界写在 check_gate_table.sh 头部。
+step "G23 门禁清单对照（check_gate_table.sh：头部 / README / dev-workflow / TESTING 与实跑 step 对表）"
+bash scripts/check_gate_table.sh --selftest > _build/gate_gatetable_selftest.log 2>&1 \
+  && pass "门禁清单自检 $(grep -m1 '^SELFTEST: gatetable' _build/gate_gatetable_selftest.log | sed 's/^SELFTEST: gatetable //')条" \
+  || fail "门禁清单自检不过（见 _build/gate_gatetable_selftest.log）"
+bash scripts/check_gate_table.sh > _build/gate_gatetable.log 2>&1 \
+  && pass "$(grep -m1 '^✓ 门禁清单与脚本一致' _build/gate_gatetable.log | sed 's/^✓ //')" \
+  || fail "门禁清单有漂移（见 _build/gate_gatetable.log；清单确实变了要同步改四处，别只改一处）"
 
 echo ""
 echo "============================================"

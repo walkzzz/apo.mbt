@@ -23,7 +23,7 @@
    （UI 纯函数与装配层用例只在那里编得过），差异要能解释，不能「反正多了几个」。
 3. **UI 逐故事验收**：`scripts/ui_story_check.ps1 -All`（16 条）/ `-Edge`（13 条边界）/
    `-Overlap`（异步不阻塞）。这一层依赖真浏览器与静态服务，见第 4 节。
-4. **`bash scripts/quality_gate.sh`**：十一道门禁一次跑完（G1–G11；G10 环境齐时默认自己跑，`UI_GATE=0` 跳过），任何一道红都别往下走。
+4. **`bash scripts/quality_gate.sh`**：23 道门禁一次跑完（G1–G23；`--no-coverage` 不跑 G7，G10 环境齐时默认自己跑、`UI_GATE=0` 跳过），任何一道红都别往下走。
 5. **回写文档**：`spec/apo-orchestrator/tasks.md` 登记任务、`quality-log.md` 记判断与缺陷、
    `TESTING.md §8` 改「待补齐」、`README.md` 改使用语义、`测试系统落地报告-apo.html` 加一节。
    文档不回写等于这轮没做完——下一轮会照着旧边界做错决定。
@@ -44,10 +44,22 @@
 | G9 | `scripts/check_edge_matrix.sh --enforce` | spec 的 10 条 Edge 与真实用例不一一对应 |
 | G10 | `scripts/ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认自动；`UI_GATE=0` 关闭） | `UI_GATE_ENFORCE=1` 时断言有失败；跳过超过 `-MaxSkip` 预算即 `exit 4`；默认只告警 |
 | G11 | `scripts/check_distribution.sh`（G10 之前） | 分发形态契约不成立（Pages 产物 / proton 工程 / **桌面壳模块边界** / native 与 Web 两个入口 / CDP 脚本）；桌面产物缺席要显式声明为预期 |
+| G12 | `scripts/check_multibyte_var.sh` | 多字节字符紧邻变量展开（bash 3.2 会读串变量名、`set -u` 下静默退出；只在 macOS 暴露） |
 | G13 | `scripts/check_desktop_contract.sh`（G11 之后） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失（SC-007 的 profile）、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对 |
 | G14 | `scripts/check_desktop_runtime.sh`（G13 之后） | 桌面壳真的开不起来：产物在位但 CDP 40s 内不通、只读探针非零退出、或首屏/持久层读不到。**另三条**：产物比源码旧（`cond=stale-artifact`）也判红；默认 `--deep` 会真提交一次任务，`编排闭环` 没出现同样判红；deep 前先问 Ollama 放不放行本页起源（`llm_origin_check.ps1`，blocked 时打印修复命令）。产物不在时如实缺席（`cond=expected-absent`），不算通过 |
+| G15 | `scripts/ci_status.sh --selftest` | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
+| G16 | `scripts/check_sync_llm_paths.sh` | 引擎新增一处同步 LLM 调用却没记进 `sync_llm_calls`；或扫描失效（一处调用点都没扫到） |
+| G17 | `scripts/check_doc_constants.sh` | 改了常量没改文档（或反过来）：命令条数 / 默认心跳秒数 / 轮次上限 |
+| G18 | `scripts/check_proof.sh` | 代码与 Lean 模型对不上（十三态出边 / 规范过渡表 / 终态集合 / 死状态）、定理条数变化、`lake build` 失败 |
+| G19 | `scripts/check_status_wording.sh` | 状态文案有未登记的分叉，或登记表里那条差异已经消失，或全仓冒出第三张中文文案表 |
+| G20 | `scripts/check_doc_structure.sh` | 文档结构被无声改动：二级标题少一条 / 改名 / 错位，报告 HTML 标签不配平，报告小节编号不连续；结构确实变了要 `--update` 并说明 |
+| G21 | `scripts/check_command_table.sh` | 16 条命令的四份拷贝不一致（help 表 / parse 分支 / README / 规范 FR-002），或散文里参数名指错 |
+| G22 | `scripts/check_toolchain_pin.sh` | 本机与 CI 的 formatter 不是同一版（远端 `format diff` 红而本机绿）；版本行不像 `0.1.YYYYMMDD`、composite 复活、装完没紧跟比对 |
+| G23 | `scripts/check_gate_table.sh` | 门禁清单与脚本不一致：头部漏一条、清单多一条、少行或乱序、条数写错、表格被空行劈成两张 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
+
+**这张表不再是孤本**（T094）：它和 `README.md` §5 表、`quality_gate.sh` 头部清单、`TESTING.md` §5 表由 **G23**（`scripts/check_gate_table.sh`）对表——真值取脚本里每个 `step "G…"` 行。少一行、多一行不存在的门、不是升序、本节的条数写错，都会红。T094 之前的真实状态是：脚本实跑 22 道、头部 21 道（漏 G16）、README 20 行、这张表 13 行，而本节第 4 步把条数写成了「十一」（G1–G11）——**照着它做的人会停在 G11 收工，并以为自己跑完了**。表格按编号升序，执行顺序写在「脚本」列的括注里（G11 在 G10 之前跑、G13 在 G11 之后）；`--fast` 的第三步不占 G 号（它是 G4 的 native 子集，以前叫「G3 快速测试」，与完整模式的「G3 四目标静态检查」撞号，D142）。
 
 **G10/G11 也在 CI 上**：`.github/workflows/ui_gate.yml`——G11 跑 ubuntu（先 `build_web.sh`，`DIST_ARTIFACT_EXPECT=absent`），G10 跑 windows-latest（自带 Edge，与本地同一份脚本）。本地绿而远端红，说明证据依赖了本机状态；那种绿不能算绿。别把新门禁只挂本地，也别在 CI 上换一套实现去「跑通」。
 
