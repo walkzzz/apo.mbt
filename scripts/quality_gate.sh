@@ -23,6 +23,7 @@
 #   / G26 上游与出站账本（scripts/upstream_check.sh：behind=0 / 依赖版本漂移必须登记 / 开着的缺口带 against+repro；T097）
 #   / G27 覆盖率棘轮（scripts/coverage_ratchet.sh：数字只许升，掉超过容差即红；涨了要重钉；T098）
 #   / G28 覆盖率读数一致（scripts/check_coverage_consistency.sh：两份基线自洽 / CI 跑同一把尺子 / README 只许抄基线；T099）
+#   / G29 门禁运行账（scripts/check_ci_gates.sh：assets/ci-gates.json 与本文件 29 道、与 CI 的 step 三方对得上；T100）
 #
 # 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
 # 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
@@ -283,6 +284,20 @@ bash scripts/check_coverage_consistency.sh --selftest > _build/gate_covconsisten
 bash scripts/check_coverage_consistency.sh > _build/gate_covconsistency.log 2>&1 \
   && pass "覆盖率读数一致（native/js 两份基线自洽、CI 跑同一把尺子、README 只抄基线；判据在同一形状上能判假）" \
   || fail "覆盖率读数不一致（见 _build/gate_covconsistency.log）：读数只许从基线文件来"
+
+# G29（T100）：G23 管住了「28 道门禁都在四份清单里」，可它管的是**本地那一次**。
+# CI 上到底跑了几道？此前没人算过：`stable_check.yml` 里 11 道、另 17 道只在本地跑——
+# 而「只在本地跑」的实际含义是**没有人必须跑**（本机可以忘，忘了也没人红）。
+# 登记 D156。G29 把这件事变成账：`assets/ci-gates.json` 逐道写明在不在 CI、凭什么，
+# 两边不许对不上——说进 CI 的在 workflow 里要找到 needle，说不进的 needle 不许出现
+# （防「偷偷进了 CI 而账没改」）。
+step "G29 门禁运行账（check_ci_gates.sh：assets/ci-gates.json 与本文件 29 道、与 CI 的 step 三方对得上）"
+bash scripts/check_ci_gates.sh --selftest > _build/gate_cigates_selftest.log 2>&1 \
+  && pass "门禁运行账判据自检 $(grep -m1 '^SELFTEST: ci-gates' _build/gate_cigates_selftest.log | sed 's/^SELFTEST: ci-gates //')条" \
+  || fail "门禁运行账判据自检不过（见 _build/gate_cigates_selftest.log）"
+bash scripts/check_ci_gates.sh > _build/gate_cigates.log 2>&1 \
+  && pass "$(grep -m1 '^  ✓ 账说得对' _build/gate_cigates.log | sed 's/^  ✓ //')；本地独有那几道都写了为什么" \
+  || fail "门禁运行账对不上（见 _build/gate_cigates.log）：说的与 CI 里做的必须一致"
 
 step "G8 需求—实现—用例三点对齐（trace_matrix.sh --enforce）"
 # 覆盖率回答「代码有没有被执行」，回答不了「每条 FR/SC 有没有人守着」。

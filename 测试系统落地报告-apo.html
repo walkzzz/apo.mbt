@@ -4217,6 +4217,47 @@ SELFTEST: docstruct 13</code></pre>
     <p><strong>边界四条</strong>：① 不联网、不跑测试，判得了「接线在不在」，判不了「这次 CI 的读数是不是真的」（那由 CI 自己那一跑背书）；② 只认 <code>coverage:</code> 这个 job 段；③ 禁的是硬编码百分比，<code>${PCT}%</code> 照打；④ 同一把尺子不等于同一个数字——两套口径仍然禁止互相引用。</p>
     </section>
 
+    <section>
+    <h2><span class="n">85</span>第八十四轮：门禁只在本地跑，等于没有人必须跑</h2>
+
+    <p>T099 收尾时顺手把 <code>stable_check.yml</code> 的 job 与 <code>quality_gate.sh</code> 里 28 条 <code>step "G…"</code> 行对了一遍表，数出：<strong>CI 上只跑 11 道</strong>（G1/G2/G3/G4/G6/G8/G9/G12/G13/G22/G27），另 17 道只在本地。而 <code>TESTING.md</code> §5 里几行的 CI 列，此前写的理由是「判据是形状，本机与 CI 读同一份仓库，进 CI 也不冲突，只是多一步无用功」。</p>
+
+    <p>这句话省掉的主语才是问题：<strong>谁来跑这一步</strong>。G23 一直在核「28 道是否都写在四份清单里」——它核的是<strong>本地那一次</strong> <code>quality_gate.sh</code>。清单齐不齐、编号连不连续、散文条数对不对，全都能绿，而 CI 上那 17 道一道都没跑过。「门禁存在」与「门禁会被执行」之间隔着一个人：<strong>我</strong>。我会忘；忘了不会有任何人红。</p>
+
+    <div class="callout">
+      <p><strong>D156：「只在本地跑，等于没有人必须跑」</strong>。这是 D154（计了也未必有人读）、D155（同一个数抄了两份）的第三次同形：判据本身没问题，缺的是<strong>执行位置的必然性</strong>。</p>
+    </div>
+
+    <h3>85.1 先记账：29 条门禁，一条一条写明在不在 CI</h3>
+
+    <p><code>assets/ci-gates.json</code> 每条四个字段：<code>id</code>、<code>ci</code>（在不在 CI 上跑）、<code>needle</code>（若进 CI 会在 workflow 正文里出现的那串字）、<code>why</code>（≥8 字，凭什么）。结论 <strong>19 道进 CI / 10 道只在本机</strong>——留下的十道不是「忘了」，是代价明确的不做：G5（发布态 <code>--release</code> 全量）、G7（native 覆盖率采集，CI 只有 js 口径）、G10（GUI 故事要真浏览器 + 本地模型）、G11（分发形态，已在 <code>ui_gate.yml</code>）、G14（桌面壳要真产物真启动）、G15（读远端 CI 的分类器自检，不该依赖 Actions 当时的状态）、G18（Lean 要 elan/lake + Mathlib）、G24（mtest 要 native 编译整条链）、G25（收件箱要 <code>gh</code> + 网络）、G26（上游账本要网络与本地工作树）。</p>
+
+    <h3>85.2 新门禁 G29：把账钉在两头</h3>
+
+    <table>
+      <tr><th>判据（G29 <code>check_ci_gates.sh</code>）</th><th>为什么</th></tr>
+      <tr><td>账的 id 集合与 <code>quality_gate.sh</code> 里每个 <code>step "G…"</code> 行完全一致（<strong>吃任意缩进</strong>：G7 在 <code>if</code> 里、G10 在函数里）</td><td>空账不是「都进 CI 了」，是「没人在看」</td></tr>
+      <tr><td>每条 <code>ci</code> 是布尔、<code>needle</code> 非空、<code>why</code> ≥8 字</td><td>写成「是/否」这种人话，判不了；说不出为什么，就不是账、是名单</td></tr>
+      <tr><td><code>ci: true</code> 的 needle 必须在 <code>stable_check.yml</code> 里找得到</td><td><strong>说进 CI 却没接上</strong></td></tr>
+      <tr><td><code>ci: false</code> 的 needle 不许出现在 workflow 里</td><td><strong>偷偷搬进 CI 而账没改</strong></td></tr>
+      <tr><td>账自己也进 CI</td><td>不然它就成了「只在本地盯着 CI 的人」</td></tr>
+    </table>
+
+    <p>读数：<code>--selftest</code> <strong>8/8</strong>（一致为绿 / 账里漏一道红 / <code>ci</code> 写成字符串红 / 理由太短红 / 说进 CI 却没接上红 / 偷偷进 CI 而账没改红 / workflow 少一步红 / 补回即绿）；正跑 <code>rc=0</code>，两行：<code>✓ 账说得对：CI 上跑 19 道（…）</code> / <code>✓ 本地独有 10 道（…），每条都写了为什么</code>。</p>
+
+    <h3>85.3 真搬：<code>doc-gates</code> job</h3>
+
+    <p><code>stable_check.yml</code> 新增 <code>doc-gates</code>（ubuntu-latest，一步一道门禁，step 名就是 G 号），跑 <strong>G16/G17/G19/G20/G21/G23/G28/G29</strong> 八道——全都不碰 native、不碰 CEF、不联 <code>gh</code>、不联网，只读仓库里的文件，单跑三秒级。job 级 <code>env: PYTHONUTF8: "1"</code>：这几道打印中文，runner 的 locale 若是 <code>C</code>，python 的 stdout 会退化成 ASCII。</p>
+
+    <p>两条反向用例才是重点：把某条 needle 改成不存在的串（说进 CI、workflow 里找不到）→ 红，防「嘴上说接了」；把某条 <code>ci</code> 改成 <code>false</code>（它其实就在 workflow 里）→ 红，防「手上接了、账上还说没接」。<strong>两种漂移都会让下一个人做错决定。</strong></p>
+
+    <h3>85.4 一个真踩到的边界：needle 挑宽了会误红</h3>
+
+    <p>G7 的 needle 最初写 <code>moon coverage report -f summary</code>，而 coverage job 里就有这串（那是 js 口径那条）——G29 立刻以「偷偷进了 CI」判红。改成 <code>moon coverage report -f caret</code>（native 的未覆盖清单命令，CI 上没有）才成立。needle 必须挑<strong>只属于那道门禁</strong>的那串字。</p>
+
+    <p><strong>边界四条</strong>：① 判得了「说的与做的对不对」，判不了「needle 挑得准不准」（所以每条 why 写明对应哪一步供人复核）；② 不联网、不跑 CI：CI 上到底绿不绿，只有 CI 自己那一跑算数；③ 比集合不比顺序（G7/G10/G27 物理插在 <code>if</code>/函数里）；④ 账是<strong>唯一</strong>记录运行地的地方——改「谁在 CI 上跑」必须账 + workflow 一起动，G29 拦得住只动一处的。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

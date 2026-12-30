@@ -4721,3 +4721,22 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 |---|---|---|---|
 | `88f6b44`（T099 G28 本体） | #125 success 2m 5s | #118 success 1m 58s | #125 success 38s |
 
+### 第八十四轮（T100）：门禁只在本地跑，等于没有人必须跑（D156）
+
+**触发**：T099 刚把 CI 的覆盖率接上同一把尺子，顺手把 `stable_check.yml` 的 job 与 `quality_gate.sh` 的 28 条 `step "G…"` 行对了一遍表——**CI 上只有 11 道**（G1/G2/G3/G4/G6/G8/G9/G12/G13/G22/G27），另 17 道只在本地。而 TESTING §5 里那几行的 CI 列，此前写的理由是「判据是形状，本机与 CI 读同一份仓库，进 CI 也不冲突，只是多一步无用功」。
+
+**这句话里省掉的主语才是问题：谁来跑这一步。** G23 一直在核「28 道是否都写在四份清单里」——它核的是**本地那一次** `quality_gate.sh`。清单齐不齐、编号连不连续、散文条数对不对，全都能绿，而 CI 上那 17 道一道都没跑过。「门禁存在」与「门禁会被执行」之间隔着一个人：**我**。我会忘；忘了不会有任何人红。登记 **D156**——D154（计了也未必有人读）、D155（同一个数抄了两份）的第三次同形：判据本身没问题，缺的是**执行位置的必然性**。
+
+1. **先记账**：`assets/ci-gates.json`，29 条 `{id, ci, needle, why}`。`ci` = 在不在 CI 上跑；`needle` = 若进 CI 会在 workflow 正文里出现的那串字；`why`（≥8 字）= 凭什么。结论：**19 道进 CI / 10 道只在本机**，每条不进的都写了代价（G5 发布态全量、G7 native 覆盖率、G10 GUI 故事、G11 分发形态、G14 桌面壳真启动、G15 远端归因自检、G18 Lean、G24 mtest、G25 收件箱、G26 上游账本）。
+2. **新门禁 G29 = `scripts/check_ci_gates.sh`**：账的 id 集合与 `quality_gate.sh` 里每个 `step "G…"` 行（**吃任意缩进**：G7 在 `if` 里、G10 在函数里）完全一致；每条 `ci` 是布尔、`needle` 非空、`why` ≥8 字；`ci: true` 的 needle 必须在 `stable_check.yml` 里找得到；`ci: false` 的 needle **不许**出现（防「偷偷搬进 CI 而账没改」）；账自己也进 CI（不然它就成了「只在本地盯着 CI 的人」）。
+3. **真搬**：`stable_check.yml` 新增 `doc-gates` job（ubuntu-latest，一步一道门禁，step 名就是 G 号），跑 **G16/G17/G19/G20/G21/G23/G28/G29** 八道——全都不碰 native、不碰 CEF、不联 `gh`、不联网，只读仓库文件。job 级 `env: PYTHONUTF8: "1"`（这几道打印中文，runner 的 locale 若是 `C`，python 的 stdout 会退化成 ASCII）。
+
+**读数**：`--selftest` **8/8**（一致为绿 / 账里漏一道红 / `ci` 写成字符串红 / 理由太短红 / 说进 CI 却没接上红 / 偷偷进 CI 而账没改红 / workflow 少一步红 / 补回即绿）；正跑 `rc=0`：`✓ 账说得对：CI 上跑 19 道（…）` / `✓ 本地独有 10 道（…），每条都写了为什么`。
+
+**两条反向用例才是重点**：① 把某条 needle 改成 `no-such-gate-command`（说进 CI，workflow 里找不到）→ 红，防「嘴上说接了」；② 把某条 `ci` 改成 `false`（它其实就在 workflow 里）→ 红，防「手上接了、账上还说没接」。两种漂移都会让下一个人做错决定。
+
+**真踩到的边界**：G7 的 needle 最初写 `moon coverage report -f summary`，而 coverage job 里就有这串（js 口径那条）——G29 立刻以「偷偷进了 CI」判红。改成 `moon coverage report -f caret`（native 未覆盖清单命令，CI 上没有）才成立：needle 必须挑**只属于那道门禁**的那串字。
+
+**边界（四条）**：① 判得了「说的与做的对不对」，判不了「needle 挑得准不准」（所以每条 why 写明对应哪一步，供人复核）；② 不联网、不跑 CI：CI 上到底绿不绿，只有 CI 自己那一跑算数；③ 比集合不比顺序（G7/G10/G27 物理插在 `if`/函数里）；④ 账是**唯一**记录运行地的地方：改「谁在 CI 上跑」必须改账 + 改 workflow 两处，G29 拦得住只改一处的。
+
+**未决**：① G24（要真编译）与 G25/G26（要 `gh`+网络 / 本地上游工作树）是否也搬进 CI；② 两份覆盖率基线的 `tolerance` 是否都收到 0.1；③ D106（`AUDIT_PERSIST`）仍悬，改动面波及 Lean 13 态与 33 条定理、`check_proof.sh` 12 条自检 fixture、`mtest_suite` 的 `BASE_CASES`。

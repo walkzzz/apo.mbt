@@ -222,3 +222,56 @@ jobs:
           name: coverage-report
           path: |
             coverage-summary.txt
+
+  # T100：这一组只读仓库里的文件（源码形状 / 文档与基线 / 双口径接线），不碰 native、
+  # 不碰 CEF、不联 gh。它们以前只在本地跑——而「只在本地跑」的实际含义是**没有人必须跑**
+  # （D156：本机可以忘，忘了也没人红）。搬进 CI：本机可以忘，CI 不会。
+  # 一步一个门禁：红在哪一道，看 step 名就知道，不用翻日志正文。
+  doc-gates:
+    name: doc-gates (G16/G17/G19/G20/G21/G23/G28/G29)
+    runs-on: ubuntu-latest
+    env:
+      # 这几道脚本会打印中文；runner 的 locale 若是 C，python 的 stdout 会变成 ASCII。
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      # G16：每处 `match self.llm` 之后 6 行内必须有行首赋值 self.sync_llm_calls = …
+      - name: G16 sync llm ledger
+        shell: bash
+        run: bash scripts/check_sync_llm_paths.sh
+
+      # G17：文档里写死的读数必须与代码常量一致（命令条数 / 默认心跳 / 轮次上限）
+      - name: G17 doc constants
+        shell: bash
+        run: bash scripts/check_doc_constants.sh
+
+      # G19：13 态 × 两套出口的文案差异必须登记，且全仓没有第三张中文文案表
+      - name: G19 status wording
+        shell: bash
+        run: bash scripts/check_status_wording.sh
+
+      # G20：二级标题清单与基线逐条对齐 + 报告 HTML 配平 + 一节一标题
+      - name: G20 doc structure
+        shell: bash
+        run: bash scripts/check_doc_structure.sh
+
+      # G21：help 表 / parse 分支 / README / 规范 FR-002 四方对照
+      - name: G21 command table
+        shell: bash
+        run: bash scripts/check_command_table.sh
+
+      # G23：本文件头部 / README / dev-workflow / TESTING 与实跑 step 对表
+      - name: G23 gate table
+        shell: bash
+        run: bash scripts/check_gate_table.sh
+
+      # G28：两份覆盖率基线自洽 + 本文件 coverage job 真在跑 G27 那把尺子 + README 只抄基线
+      - name: G28 coverage consistency
+        shell: bash
+        run: bash scripts/check_coverage_consistency.sh
+
+      # G29：每道门禁在哪台机器上跑，账（assets/ci-gates.json）与这份文件逐条对得上
+      - name: G29 ci gates ledger
+        shell: bash
+        run: bash scripts/check_ci_gates.sh

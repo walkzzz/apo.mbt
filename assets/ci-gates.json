@@ -1,0 +1,183 @@
+{
+  "note": "G29 的账：28 道门禁各自在哪台机器上跑、为什么。真值有两处——本文件（谁进 CI、凭什么）与 .github/workflows/stable_check.yml（真的进了没有）。G29 判两边不许对不上：说进 CI 的在 workflow 里必须找得到 needle，说不进 CI 的 needle 不许出现在 workflow 里（防「偷偷进了 CI 而账没改」）。",
+  "asOf": "2026-12-30",
+  "workflows": [
+    ".github/workflows/stable_check.yml"
+  ],
+  "gates": [
+    {
+      "id": "G1",
+      "ci": true,
+      "needle": "moon fmt",
+      "why": "check job 的 format diff 就是它（moon fmt + git diff --exit-code）"
+    },
+    {
+      "id": "G2",
+      "ci": true,
+      "needle": "moon check --target native --deny-warn",
+      "why": "check job 的四目标 check 第一行就是它"
+    },
+    {
+      "id": "G3",
+      "ci": true,
+      "needle": "moon check --target js --deny-warn",
+      "why": "check job 把 js / wasm / wasm-gc 也 check 一遍，四目标同在本机与 CI"
+    },
+    {
+      "id": "G4",
+      "ci": true,
+      "needle": "scripts/ci_step_wrapper.sh",
+      "why": "check job 用 ci_step_wrapper.sh 三平台分段跑测试（Linux 含 native）"
+    },
+    {
+      "id": "G5",
+      "ci": false,
+      "needle": "moon test --target all --release",
+      "why": "发布态四目标要在本机完整工具链上跑，且它与「打 tag 前必跑」的发布流程绑在一起；CI 三步 debug 已 6–11 分钟，再翻一倍 release 不值"
+    },
+    {
+      "id": "G6",
+      "ci": true,
+      "needle": "moon info",
+      "why": "check job 的 interface gate 是它（moon info + git diff --exit-code）"
+    },
+    {
+      "id": "G7",
+      "ci": false,
+      "needle": "moon coverage report -f caret",
+      "why": "native 口径覆盖率采集与未覆盖清单（moon coverage report -f caret）；CI 只有 js 口径，两套不许混用（D142/D48）"
+    },
+    {
+      "id": "G8",
+      "ci": true,
+      "needle": "trace_matrix.sh",
+      "why": "traceability job 跑同一个脚本（--enforce）"
+    },
+    {
+      "id": "G9",
+      "ci": true,
+      "needle": "check_edge_matrix.sh",
+      "why": "traceability job 跑同一个脚本（--enforce）"
+    },
+    {
+      "id": "G10",
+      "ci": false,
+      "needle": "check_gui",
+      "why": "GUI 故事要真实窗口与 CDP，只有本机有 CEF"
+    },
+    {
+      "id": "G11",
+      "ci": false,
+      "needle": "check_distribution.sh",
+      "why": "分发形态校验要 desktop 的打包产物，本机才有 CEF 构建出来的 dist"
+    },
+    {
+      "id": "G12",
+      "ci": true,
+      "needle": "check_multibyte_var.sh",
+      "why": "check job 在 Linux 上跑一遍就够（缺陷只在 macOS 的 bash 3.2 现形，检查与平台无关）"
+    },
+    {
+      "id": "G13",
+      "ci": true,
+      "needle": "check_desktop_contract.sh",
+      "why": "check job 的 desktop shell contract：纯 grep，不需要 CEF"
+    },
+    {
+      "id": "G14",
+      "ci": false,
+      "needle": "check_desktop_runtime.sh",
+      "why": "桌面壳真实启动要 CEF + CDP + 一次真实编排，runner 上没有 CEF"
+    },
+    {
+      "id": "G15",
+      "ci": false,
+      "needle": "ci_status.sh --selftest",
+      "why": "它验的是「读 CI 的那个分类器」本身；在 CI 里跑会受 Actions 当时状态影响（D135），留本机单独跑"
+    },
+    {
+      "id": "G16",
+      "ci": true,
+      "needle": "check_sync_llm_paths.sh",
+      "why": "T100 起进 CI：判据是源码形状，本机与 CI 读同一份仓库；此前「不进」的真实含义是「没有人必须跑」（D156）"
+    },
+    {
+      "id": "G17",
+      "ci": true,
+      "needle": "check_doc_constants.sh",
+      "why": "T100 起进 CI：文档里的读数与代码常量对齐，纯文件判据，没有理由只留本机"
+    },
+    {
+      "id": "G18",
+      "ci": false,
+      "needle": "check_proof.sh",
+      "why": "Lean 模型与 22 处证明自检要 elan/lake 与整套 Mathlib 缓存；把 Lean 塞进 ubuntu-latest 的一跑里，等它编译就是十几分钟，且和 apo 本体无关"
+    },
+    {
+      "id": "G19",
+      "ci": true,
+      "needle": "check_status_wording.sh",
+      "why": "T100 起进 CI：13 态文案的两套出口与「第三张表」扫描都是文本判据"
+    },
+    {
+      "id": "G20",
+      "ci": true,
+      "needle": "check_doc_structure.sh",
+      "why": "T100 起进 CI：标题清单与基线、报告 HTML 配平都是文件形状判据"
+    },
+    {
+      "id": "G21",
+      "ci": true,
+      "needle": "check_command_table.sh",
+      "why": "T100 起进 CI：命令表四方对照读的全是仓库里的文件"
+    },
+    {
+      "id": "G22",
+      "ci": true,
+      "needle": "check_toolchain_pin.sh",
+      "why": "check / coverage 两个 job 都以 --ci 跑同一脚本（装完即自证版本就是文件里那版）"
+    },
+    {
+      "id": "G23",
+      "ci": true,
+      "needle": "check_gate_table.sh",
+      "why": "T100 起进 CI：门禁清单四方对照，纯文件判据；它进 CI 之后「清单漂移」就不再只靠人记得跑"
+    },
+    {
+      "id": "G24",
+      "ci": false,
+      "needle": "mtest_suite.sh",
+      "why": "要 moon run 真编译 cmd/mtest_runner（native），本机有编译缓存；CI 再多一份编译预算不划算"
+    },
+    {
+      "id": "G25",
+      "ci": false,
+      "needle": "inbox_check.sh",
+      "why": "要 gh + 网络读 issue/PR（读不到就记「没看」，D151 的口径），runner 上的 token 读到的是另一套权限面"
+    },
+    {
+      "id": "G26",
+      "ci": false,
+      "needle": "upstream_check.sh",
+      "why": "要 gh + 本地那份上游工作树（D:\\forMoonbit365\\MTestFramework），runner 上没有"
+    },
+    {
+      "id": "G27",
+      "ci": true,
+      "needle": "coverage_ratchet.sh",
+      "why": "coverage job 以同一把尺子判 js 那份基线（T099）"
+    },
+    {
+      "id": "G28",
+      "ci": true,
+      "needle": "check_coverage_consistency.sh",
+      "why": "T100 起进 CI：它守的正是「CI 侧的接线」，自己不进 CI 就成了「只在本地盯着 CI 的人」"
+    },
+    {
+      "id": "G29",
+      "ci": true,
+      "needle": "check_ci_gates.sh",
+      "why": "T100 起进 CI：它守的正是「哪几道在 CI 上跑」，自己不进 CI 又成了一个「只在本地盯着 CI 的人」"
+    }
+  ]
+}

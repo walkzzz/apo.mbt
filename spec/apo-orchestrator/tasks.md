@@ -615,3 +615,8 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 全量门禁两遍 `rc=0`（`_build/gate_t099_run1.log` / `_build/gate_t099_run2.log`），G28 读数一致；`check_gate_table.sh` 判绿（28 道）
   - 远端：`88f6b44` → stable #125 success 2m 5s / ui #118 success 1m 58s / pages #125 success 38s（退出码 0）；coverage job 日志实测 `✓ 覆盖率 86.33%（2501/2897）在基线 86.33% 的 ±0.3 点内` —— 同一把尺子在 CI 上真的跑起来了
 
+- [x] **T100 · 门禁只在本地跑，等于没有人必须跑——G29 + doc-gates job**（第八十四轮，2026-12-30）：新建账 `assets/ci-gates.json`（29 条，19 进 CI / 10 仅本机，每条带 `needle` + 理由）、`scripts/check_ci_gates.sh`（G29，`--selftest` 8 条）、`stable_check.yml` 新增 `doc-gates` job 跑 G16/G17/G19/G20/G21/G23/G28/G29、四份清单升 29 道、TESTING §5 七行 CI 列改写 + §6.61、报告 §85
+  - 起因：把 `stable_check.yml` 的 job 与 `quality_gate.sh` 的 28 条 `step` 行对表，发现 **CI 上只跑 11 道**，另 17 道只在本地；而 G23 核的是「本地那一次」的清单齐不齐。登记 **D156**（D154/D155 的第三次同形：判据没问题，缺的是执行位置的必然性）
+  - 读数：G29 `--selftest` 8/8、正跑 `rc=0`（CI 上 19 道 / 本地独有 10 道，每条写了为什么）；反向两条：needle 改成不存在的串 → 红（嘴上说接了）、`ci` 改成 `false` 而它就在 workflow 里 → 红（偷偷进了 CI）
+  - 踩到的边界：G7 的 needle 初版 `moon coverage report -f summary` 与 coverage job 的 js 口径撞车 → 被 G29 判成「偷偷进 CI」，改成 `moon coverage report -f caret` 才成立
+  - 全量门禁两遍 `rc=0`（`_build/gate_t100_run1.log` / `_build/gate_t100_run2.log`）；`check_gate_table.sh` 判绿（29 道）

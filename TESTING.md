@@ -127,19 +127,22 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
 | 远端归因分类器（T064/T092） | G15 `ci_status.sh --selftest`（纯本地 16 条：整 run 服务端故障 / 真容量 / 局部 / 真红优先 / 「要判哪个 run」5 条 / 时间戳年龄 2 条 / 抖动重试 / 404 不重试） | **不进 CI**（它验的是读 CI 的那个分类器本身，不需要网络，也不该依赖 Actions 当时的状态） |
-| 同步 LLM 调用记账（T067） | G16 `check_sync_llm_paths.sh`（纯本地静态扫描：每处 `match self.llm {` 之后 6 行内必须有行首赋值 `self.sync_llm_calls = …`；扫不到任何调用点也判红） | **不进 CI**（判据是源码形状，CI 与本机读同一份源码，但它是「本地读数门禁」，留着单跑即可；真进 CI 也不冲突） |
-| 文档读数与代码常量（T073） | G17 `check_doc_constants.sh`（读 `engine.mbt` 的 `/help` 文案与两个常量、读 README 的复述，三者对齐；`--selftest` 三条：一致 / 心跳漂移 / 命令数漂移） | **不进 CI**（同 G16：判据是源码与文档的形状，本机与 CI 读同一份仓库；进 CI 也不冲突，只是多一步无用功） |
-| 文档结构（T086/T088/T089/T090） | G20 `check_doc_structure.sh`（6 份登记文档的二级标题清单与基线 `doc-structure.tsv` 逐条对齐 + 报告 HTML 19 类成对标签开闭相等 + `<section>` 数 == `<h2>` 数 + `TESTING.md` 的 `### 6.N` 严格递增/无重复/**跳号区间与基线一致** + `quality-log.md` 的**轮次首次出现顺序**严格递增且与基线序列一致 + 报告 `<span class="n">N</span>` 小节编号 **1..N 连续**；`--selftest` 十五条：一致 / 删节 / 改名 / 插节 / 少 `</div>` / `<p class=…>` 计数 / 补回为绿 / 编号重复 / 编号倒序 / 跳号区间变化 / 跳号登记后为绿 / 删一轮标题 / 轮次倒序 / 报告小节顺序颠倒 / 报告漏编号） | **不进 CI**（同 G16/G17：判据是文档与基线文件的形状，本机与 CI 读同一份仓库；且它要读根目录那份报告 HTML，CI 上也没有意义） |
-| 命令表四方对照（T091） | G21 `check_command_table.sh`（真值取 `engine.mbt` 的 `/help` 文案，对照 parse 分支集合 / README §3 表格逐字 / `spec.md` FR-002 清单；另判 `/help` 自称条数、以及散文里带占位符的命令参数名；基线 `command-table.tsv`；`--selftest` 九条：一致 / README 多命令 / README 占位符 / 规范正文参数名 / help 表漂移 / parse 少分支 / FR-002 漏项 / 重建为绿 / 基线缺失） | **不进 CI**（同 G16/G17/G20：判据是源码与文档的形状，本机与 CI 读同一份仓库） |
+| 同步 LLM 调用记账（T067） | G16 `check_sync_llm_paths.sh`（纯本地静态扫描：每处 `match self.llm {` 之后 6 行内必须有行首赋值 `self.sync_llm_calls = …`；扫不到任何调用点也判红） | **进 CI**（T100 起 `doc-gates` job：判据只读源码形状，零外部依赖；原先写「留着单跑即可」，而单跑的真问题是**本机可以忘**，见 §6.61） |
+| 文档读数与代码常量（T073） | G17 `check_doc_constants.sh`（读 `engine.mbt` 的 `/help` 文案与两个常量、读 README 的复述，三者对齐；`--selftest` 三条：一致 / 心跳漂移 / 命令数漂移） | **进 CI**（T100 起 `doc-gates` job：读源码 + README，零外部依赖；原先算作「多一步无用功」，实测这一步 3 秒，而本机忘跑的代价是文档与常量悄悄分叉） |
+| 文档结构（T086/T088/T089/T090） | G20 `check_doc_structure.sh`（6 份登记文档的二级标题清单与基线 `doc-structure.tsv` 逐条对齐 + 报告 HTML 19 类成对标签开闭相等 + `<section>` 数 == `<h2>` 数 + `TESTING.md` 的 `### 6.N` 严格递增/无重复/**跳号区间与基线一致** + `quality-log.md` 的**轮次首次出现顺序**严格递增且与基线序列一致 + 报告 `<span class="n">N</span>` 小节编号 **1..N 连续**；`--selftest` 十五条：一致 / 删节 / 改名 / 插节 / 少 `</div>` / `<p class=…>` 计数 / 补回为绿 / 编号重复 / 编号倒序 / 跳号区间变化 / 跳号登记后为绿 / 删一轮标题 / 轮次倒序 / 报告小节顺序颠倒 / 报告漏编号） | **进 CI**（T100 起 `doc-gates` job：读 6 份文档 + 基线与根目录那份报告 HTML，全在仓库里；原先担心「读报告 HTML 在 CI 上没意义」，而报告本来就在库里，它判的正是那份 HTML 的配平） |
+| 命令表四方对照（T091） | G21 `check_command_table.sh`（真值取 `engine.mbt` 的 `/help` 文案，对照 parse 分支集合 / README §3 表格逐字 / `spec.md` FR-002 清单；另判 `/help` 自称条数、以及散文里带占位符的命令参数名；基线 `command-table.tsv`；`--selftest` 九条：一致 / README 多命令 / README 占位符 / 规范正文参数名 / help 表漂移 / parse 少分支 / FR-002 漏项 / 重建为绿 / 基线缺失） | **进 CI**（T100 起 `doc-gates` job：读 `engine.mbt` + 三个文档 + 基线，零外部依赖） |
 | 工具链版本（T093） | G22 `check_toolchain_pin.sh`（本机模式：`moon-toolchain.txt` 的版本行必须像 `0.1.YYYYMMDD`；composite `.github/actions/moonbit` 不许复活（CDN 不给版本号路径，D139）；装了 `setup-moonbit` 的 workflow 必须**紧跟**一步 `check_toolchain_pin.sh --ci` 且顺序在安装之后；本机 `moon version` 与文件一致；`--selftest` 六条：一致 / latest / 装了不比对 / composite 复活 / 本机版本不符 / 缺文件） | **CI 里以 `--ci` 跑同一脚本**（runner 装完立刻自证「装出来的版本就是文件里那版」；不符就红并打印升级两步，漂移从此红在比对步而不是红在 7 个文件的 `format diff`） |
-| 门禁清单四方对照（T094） | G23 `check_gate_table.sh`（真值取 `quality_gate.sh` 里每个 `step "G…"` 行，**吃任意缩进**——G7 在 `if` 里、G10 在函数里，顶格正则只能数到 20 道；对照头部注释清单 / `README.md` §5 表（全量 + 升序 + 无重复）/ `dev-workflow.md` §2 表（全量 + 散文条数）/ 本节 §5 表（子集，按它自己写明的用途）；另判「一张表被空行劈成两张」；`--selftest` 十二条：一致 / 头部漏一条 / 头部多一条 / README 少一行 / README 顺序颠倒 / 表格夹空行 / dev-workflow 少一行 / 条数不符 / 中文数字 / TESTING 编号 / 缩进仍可读 / 零输入） | **不进 CI**（同 G16/G17/G20/G21：判据是源码与文档的形状，本机与 CI 读同一份仓库） |
+| 门禁清单四方对照（T094） | G23 `check_gate_table.sh`（真值取 `quality_gate.sh` 里每个 `step "G…"` 行，**吃任意缩进**——G7 在 `if` 里、G10 在函数里，顶格正则只能数到 20 道；对照头部注释清单 / `README.md` §5 表（全量 + 升序 + 无重复）/ `dev-workflow.md` §2 表（全量 + 散文条数）/ 本节 §5 表（子集，按它自己写明的用途）；另判「一张表被空行劈成两张」；`--selftest` 十二条：一致 / 头部漏一条 / 头部多一条 / README 少一行 / README 顺序颠倒 / 表格夹空行 / dev-workflow 少一行 / 条数不符 / 中文数字 / TESTING 编号 / 缩进仍可读 / 零输入） | **进 CI**（T100 起 `doc-gates` job：读 `quality_gate.sh` + 三份清单，零外部依赖；它守的「清单与实跑对表」只有 CI 上也跑过，才轮到「没人能绕」） |
 | mtest 验收套件（T095） | G24 `mtest_suite.sh`（`moon run cmd/mtest_runner --target native` 真编译真跑；判 `total` == 基线 12、`failed=0`、`passed==total`、日志里 `[PASSED]` 行数与计数一致；再跑空执行探针 `APO_MTEST_EMPTY=1`，必须被 `summary.gate()` BLOCK 即退出码非 0；`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符） | **不进 CI**（要 native 编译 mtest 的依赖链；与 `moon test` 并行，手工跑，见 §6.56） |
 | 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **不进 CI**（要 gh 与网络；本地开工第一步跑 `--refresh`，门禁只判快照，见 §6.57） |
 | 上游与出站账本（T097） | G26 `upstream_check.sh`（判 `spec/apo-orchestrator/upstream-snapshot.json` 与 `assets/upstream.json`；`--refresh` 走 `csiv upstream watch` + `csiv upstream audit` + 读上游 `moon.mod` 的 version 对齐依赖；判九条：快照 7 天内、配置非空、声明的上游都有读数、`behind=0`、`head` 读得到、版本漂移必须登记 `drift.why`+`drift.waitFor`、开着的带 `against`+`repro`、已关的带 `fixedIn`；`--selftest` 10 条） | **不进 CI**（watch/audit 要网络与本地上游工作树；门禁只判快照，见 §6.58） |
 | 覆盖率棘轮（T098） | G27 `coverage_ratchet.sh`（判 `assets/coverage-baseline.json` 与 `_build/coverage-summary.txt`；判据：基线存在且有理由、摘要可解析、当期 ≥ 基线 −0.3 点、当期 ≤ 基线 +0.3 点（涨了要重钉）；`--update --reason` 只许抬高；`--selftest` 11 条） | **进 CI**（T099 起：CI 的 coverage job 用**同一把尺子、第二份基线** `assets/coverage-baseline-js.json`；两套口径仍然不许互相引用，见 §6.60） |
-| 覆盖率读数一致（T099） | G28 `check_coverage_consistency.sh`（判：两份基线各自自洽（pct 与 covered/all 对不上、没理由、负容差都红）；CI 的 coverage job 真的在跑 G27 那把尺子（`COV_BASELINE`→js 基线、`COV_SUMMARY`→本 job 摘要）且 `COV_ENFORCE` 没复活；job 的 name/run 里没有硬编码百分比；README 里的 `A/B` 必须等于基线里的数；`--selftest` 9 条） | **进 CI 的形状由它守**（不联网、不跑测试：只读文件 + 拿 G27 在 fixture 上复算一次） |
+| 覆盖率读数一致（T099） | G28 `check_coverage_consistency.sh`（判：两份基线各自自洽（pct 与 covered/all 对不上、没理由、负容差都红）；CI 的 coverage job 真的在跑 G27 那把尺子（`COV_BASELINE`→js 基线、`COV_SUMMARY`→本 job 摘要）且 `COV_ENFORCE` 没复活；job 的 name/run 里没有硬编码百分比；README 里的 `A/B` 必须等于基线里的数；`--selftest` 9 条） | **进 CI**（T099 起守 CI 的形状，T100 起本道也进 `doc-gates` job：不联网、不跑测试，只读文件 + 拿 G27 在 fixture 上复算一次） |
+| 门禁运行账（T100） | G29 `check_ci_gates.sh`（读 `assets/ci-gates.json` 的 29 条 + `quality_gate.sh` 里每个 `step "G…"` 行 + `stable_check.yml` 正文；判：账的 id 集合与实跑一致、每条 `ci` 是布尔且有 `needle`、`why` ≥8 字、`ci:true` 的 needle 在 workflow 里找得到、`ci:false` 的 needle 不许出现；`--selftest` 8 条：一致 / 漏一道 / `ci` 写成人话 / 理由太短 / 说进 CI 却没接上 / 偷偷进 CI 而账没改 / workflow 少一步 / 补回即绿） | **进 CI**（T100 起 `doc-gates` job：它守的就是「哪几道在 CI 上跑」，自己不进 CI 又成了「只在本地盯着 CI 的人」） |
 
-**这张表只登记「本地有、CI 也要有对应」的项**，所以 G18（需本机 Lean，CI 无 Lean）与 G19（本地文案对照）从来不在表里——不是漏登。G20 例外地列在这里，只是因为 T086 加它时想顺带说清一件事：**「不进 CI」是一个决定，不是一次遗忘**；上面几行（G16/G17/G20/G21）的 CI 列都写这句，就是为了让下一个读表的人不必再去猜。
+**这张表只登记「本地有、CI 也要有对应」的项**。G18（需本机 Lean，CI 无 Lean）不在表里——不是漏登。
+
+**T100 之后这条线的结论变了**：G16/G17/G19/G20/G21/G23/G28/G29 全部搬进了 `stable_check.yml` 的 `doc-gates` job。原先它们被写成「判据是形状，进 CI 也不冲突，只是多一步无用功」——这句话里省掉的主语正是问题所在：**谁来跑这一步**。判据不联网、不占编译，跑一次三秒；可它只在本地，就意味着本机可以忘了跑，而忘了不会有任何人红。「**不进 CI」因此不是一次遗忘，却常常是一次误判**：判据便宜、只读仓库、结果确定性高，那么它就该在有人必须跑的地方（D156）。现在账在 `assets/ci-gates.json`：19 道进 CI、10 道仍只在本机，每条都写了为什么——而这份账本身由 G29 对表（说不进 CI 的那几道，needle 不许出现在 workflow 里）。
 
 覆盖率摘要在 CI 中紧邻采集步骤输出，阈值解析逻辑与 G7 一致（默认告警、`COV_ENFORCE=1` 阻断）。
 
@@ -2019,6 +2022,42 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **一个跨平台的坑（记下来，别再踩）**：G28 要在 fixture 上调用 G27，最初写的是 `subprocess.run(["bash", 脚本])`。在 Windows 上 python 找到的 `bash` 是 **WSL 那一个**，它看不见 `D:\…` 这一侧的路径，于是「同一把尺子」以 `No such file or directory` 的方式**假红**。改成**把 G27 脚本里那段 python（`<<'PY' … PY`）取出来，用当前解释器直接执行**：既跨平台，又保证判据只有一份实现——不是把规则抄一遍（抄一遍就又是一个 D155）。
 
 **边界四条**：① 不联网、不跑测试：只读文件 + 在 fixture 上复算一次，判得了「接线在不在」，判不了「这次 CI 的读数是不是真的」（那由 CI 自己那一跑背书）；② 只认 `coverage:` 这个 job 段，别的 job 里的百分比不归它管（那是 G17 的疆域）；③ 禁的是**硬编码百分比**，`${PCT}%` 这种从摘要算出来的照打；④ 两套口径仍然**禁止互相引用**——同一把尺子不等于同一个数字。
+
+
+### 6.61 T100 · 门禁只在本地跑，等于没有人必须跑（D156）
+
+**起因**：T099 收尾时 `stable_check.yml` 里有 coverage / traceability / escape-watch / check 四个 job。数了一下才发现：`quality_gate.sh` 里 28 道门禁，**CI 上只跑 11 道**（G1/G2/G3/G4/G6/G8/G9/G12/G13/G22/G27），另 17 道只在本地。而 TESTING §5 里那几行的 CI 列，此前写的理由是「判据是形状，本机与 CI 读同一份仓库，进 CI 也不冲突，只是多一步无用功」。
+
+这句话省掉的主语才是问题：**谁来跑这一步**。G23 一直在核「28 道是否都写在四份清单里」——它核的是**本地那一次 `quality_gate.sh`**。清单齐不齐、编号连不连续、散文条数对不对，全都可以是绿的，而 CI 上那 17 道一道都没跑过。于是「门禁存在」与「门禁会被执行」之间隔着一个人：**我**。我会忘。忘了不会有任何人红。
+
+登记 **D156：「只在本地跑，等于没有人必须跑」**。这是 D154（计了也未必有人读）、D155（同一个数抄了两份）的第三次同形：判据本身没问题，**缺的是执行位置的必然性**。
+
+**修法两步：先记账，再搬。**
+
+① 账落盘 `assets/ci-gates.json`：29 条，每条 `{id, ci, needle, why}`。`ci` 是在不在 CI 上跑，`needle` 是「若进 CI 会在 workflow 正文里出现的那串字」，`why`（≥8 字）是为什么。最终 **19 道进 CI / 10 道只在本机**。
+
+② 新门禁 **G29 `scripts/check_ci_gates.sh`**，把账钉在两头：
+
+| 判据 | 红/绿 |
+| --- | --- |
+| 账的 id 集合与 `quality_gate.sh` 里每个 `step "G…"` 行（**吃任意缩进**，G7 在 `if` 里、G10 在函数里）完全一致 | 缺一道 / 多一道 / 重复 → 红（空账不是「都进 CI 了」，是「没人在看」） |
+| 每条 `ci` 是布尔、`needle` 非空 | 写成「是/否」这种话 → 红（判不了人话） |
+| 每条 `why` ≥8 字 | 太短 → 红（说不出为什么，就不是账，是名单） |
+| `ci: true` 的 `needle` 必须出现在 `stable_check.yml` 正文里 | 找不到 → 红（**说进 CI 却没接上**） |
+| `ci: false` 的 `needle` 不许出现在 workflow 里 | 出现 → 红（**偷偷搬进 CI 而账没改**） |
+| 账自己也进 CI（G29 的 `ci: true`） | 不进 → 它就成了「只在本地盯着 CI 的人」 |
+
+③ 真搬：`stable_check.yml` 新增 **`doc-gates`** job（ubuntu-latest，一步一道门禁，step 名就是 G 号），跑 **G16 / G17 / G19 / G20 / G21 / G23 / G28 / G29** 八道——它们全都不碰 native、不碰 CEF、不联 `gh`、不联网，只读仓库里的文件，单跑三秒级。job 级 `env: PYTHONUTF8: "1"`：这几道会打印中文，runner 的 locale 若是 `C`，python 的 stdout 会退化成 ASCII。
+
+**留下的 10 道只在本机，每条都写了为什么**：G5（发布态 `moon test --release` 全量，CI 只跑 debug）、G7（native 覆盖率采集 `/ G7`，CI 只有 js 口径，两套不许混用）、G10（GUI 故事要真浏览器 + 本地模型）、G11（分发形态要先 `build_web.sh` 产出、且已在 `ui_gate.yml`）、G14（桌面壳要真产物真启动）、G15（读远端 CI 的分类器自检，不该依赖 Actions 当时的状态）、G18（Lean 模型与 22 处证明自检要 elan/lake + Mathlib 缓存）、G24（mtest 套件要 native 编译整条依赖链）、G25（收件箱要 `gh` + 网络）、G26（上游账本要网络与本地上游工作树）。这十道不是「忘了」，是**代价明确的不做**——账上写着代价。
+
+**读数**：G29 `--selftest` **8/8**（一致为绿 / 账里漏一道红 / `ci` 写成字符串红 / 理由太短红 / 说进 CI 却没接上红 / 偷偷进 CI 而账没改红 / workflow 少一步红 / 补回即绿）；正跑 `rc=0`，两行：`✓ 账说得对：CI 上跑 19 道（G1、G2、G3、G4、G6、G8、G9、G12、G13、G16、G17、G19、G20、G21、G22、G23、G27、G28、G29）` / `✓ 本地独有 10 道（G5、G7、G10、G11、G14、G15、G18、G24、G25、G26），每条都写了为什么`。
+
+**自检里那两条反向用例才是重点**：一是把账里某条 `needle` 改成 `no-such-gate-command`（说进 CI，workflow 里却找不到）→ 红；二是把某条 `ci` 改成 `false`（它其实就在 workflow 里）→ 红。前者防「嘴上说接了」，后者防「手上接了、账上还说没接」——**两种漂移都会让下一个人做错决定**。
+
+**一个真踩到的边界**：G7 的 `needle` 最初写的是 `moon coverage report -f summary`，而 coverage job 里就有这串（它是 js 口径那条）——G29 立刻以「偷偷进了 CI」判红。改成 `moon coverage report -f caret`（native 的未覆盖清单命令，CI 上没有）才成立。这也说明 `needle` 必须挑**只属于那道门禁**的那串字，挑宽了会误绿、误红。
+
+**边界四条**：① 它判「说了什么就做了什么」，判不了「needle 挑得准不准」——所以每条 `why` 都写明对应 workflow 里的哪一步，供人复核；② 不联网、不跑 CI：**CI 上到底绿不绿，只有 CI 自己那一跑算数**，G29 只保证「该跑的都接上了」；③ 比集合不比顺序：G7/G10/G27 缩进在 `if` 或函数里，物理插入位置本就是为了「插在哪儿方便」；④ 账是**唯一**记录运行地的地方——要改「谁在 CI 上跑」，改账 + 改 workflow，两处必须一起动，G29 会拦住只动一处的。
 
 
 ## 7. 规范漂移迁移说明
