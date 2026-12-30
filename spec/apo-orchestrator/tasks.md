@@ -591,3 +591,4 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 接线：`quality_gate.sh` 头 +1 行、末尾 +2 块（`--selftest` 后正跑，**不联网**）；四份清单升 **26 道**（TESTING §5 子集 25 道），`check_gate_table.sh` 判绿；`dev-workflow §1` 第 **0** 步扩成「先看两本账（入站 T096 / 上游与出站 T097）」。
   - 边界：判不了「上游会怎么处理那条 issue」；**不自动回上游**（回「已修」要上游新版本 + `fixedIn`，走 csiv 关单口径）；`behind=0` 只是「读得到且没落后」，读不到本地工作树判红；7 天过期是刻意的。
   - 未决：G24/G25/G26 是否进 CI；7 条参数化用例是否归 `state-machine` suite（MT-001 动机）；**D106**（`AUDIT_PERSIST` 该接线还是该删）待人拍板；csiv 零条时 `asOf` 为空要不要作第三条缺口。
+  - 全量门禁两遍：第一遍打印 `全部质量门禁通过`（分离进程，退出码未截到），第二遍 **`rc=0`**；两遍均无 `✗`。提交 `195c9a8` 后 `ci_status.sh --expect-sha 195c9a8 --wait 900` 读到 `stable_check #116` success 6m11s / `ui_gate #109` success 1m59s / `pages-deploy #116` success 39s，三条 success、退出码 0（`stable_check` 6m11s 是冷缓存变慢，不是变红）。
