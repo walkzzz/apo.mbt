@@ -598,6 +598,7 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 全量门禁两遍 `rc=0`（`_build/gate_t098_run1.log` / `_build/gate_t098_run2.log`），G27 读数一致；`check_gate_table.sh` 判绿（27 道）
   - 远端：`9830e5a` → stable #120 success 2m 1s / ui #113 success 1m 55s / pages #120 success 41s（`ci_status.sh --expect-sha 9830e5a --wait 900` 退出码 0）
   - 远端（读数回写提交）：`f4bb1a0` → stable #121 success 6m 12s / ui #114 success 1m 47s / pages #121 success 36s（同样退出码 0）
+  - 远端（第三次回写）：`75f869d` → stable #122 success 2m 13s / ui #115 success 1m 55s / pages #122 success 56s（退出码 0）
   - 起因：用户「全权交给你」，本轮自选题目。翻 G7 看到 `COV_ENFORCE` 默认 0，低于告警线只打一行黄字，而黄字里**连基线都是写死的常量**（`（基线 93.9%，见 quality-log.md）`）。
   - 登记 **D154：「判据打印了，但没人必须读」**。两处证据：本机 G7 只告警（90% 告警线、93.9% 基线都是 printf 文案）；CI `stable_check` 的覆盖率步骤同样只 `::warning::`（js 口径、线 85%）。这解释了 T095 的 93.3%→87.5% 全量门禁仍然 `rc=0`：不是没人测，是测了没人必须读。D150 说「跑过了也可能不计」，D154 说「计了也可能没人看」。
   - 修法：新建 `scripts/coverage_ratchet.sh`（**G27**）——基线落盘 `assets/coverage-baseline.json`（`pct`/`covered`/`all`/`tolerance`/`reason`/`measuredAt`，理由 ≥8 字）；低于基线 −0.3 点红；**高于 +0.3 点也红**（涨了要重钉，否则基线腐烂成低值）；基线缺/坏、摘要缺、`Total` 读不出、分母 0 全红；`--update --reason` 只许抬高（降着重钉被拒）。
