@@ -1,0 +1,93 @@
+{
+  "runId": 52753622322,
+  "workflow": "stable_check.yml",
+  "runNumber": 131,
+  "attempt": 1,
+  "headSha": "4a394168f639d1e4944eba95303f51a3fab78012",
+  "note": "T103 录制：run #131（4a39416）第一次尝试的真实 job 记录。macos 15 分钟没被 runner 领走，其余 6 个 job 全 success。",
+  "jobs": [
+    {
+      "id": 163276492964,
+      "name": "check (macos-latest)",
+      "conclusion": "cancelled",
+      "startedAt": "2026-12-30T12:50:46Z",
+      "completedAt": "2026-12-30T13:05:48Z",
+      "steps": 0,
+      "failedSteps": [],
+      "annotations": [
+        {
+          "level": "failure",
+          "message": "The job was not acquired by Runner of type hosted even after multiple attempts"
+        },
+        {
+          "level": "notice",
+          "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."
+        }
+      ]
+    },
+    {
+      "id": 163276493406,
+      "name": "check (ubuntu-latest)",
+      "conclusion": "success",
+      "startedAt": "2026-12-30T12:50:54Z",
+      "completedAt": "2026-12-30T12:53:06Z",
+      "steps": 17,
+      "failedSteps": [],
+      "annotations": []
+    },
+    {
+      "id": 163276492548,
+      "name": "check (windows-latest)",
+      "conclusion": "success",
+      "startedAt": "2026-12-30T12:50:49Z",
+      "completedAt": "2026-12-30T12:52:49Z",
+      "steps": 17,
+      "failedSteps": [],
+      "annotations": []
+    },
+    {
+      "id": 163276492993,
+      "name": "coverage",
+      "conclusion": "success",
+      "startedAt": "2026-12-30T12:50:53Z",
+      "completedAt": "2026-12-30T12:51:11Z",
+      "steps": 13,
+      "failedSteps": [],
+      "annotations": []
+    },
+    {
+      "id": 163276493056,
+      "name": "doc-gates (G16/G17/G19/G20/G21/G23/G25/G26/G28/G29)",
+      "conclusion": "success",
+      "startedAt": "2026-12-30T12:50:54Z",
+      "completedAt": "2026-12-30T12:51:01Z",
+      "steps": 14,
+      "failedSteps": [],
+      "annotations": []
+    },
+    {
+      "id": 163276493007,
+      "name": "escape-rate (outer loop)",
+      "conclusion": "success",
+      "startedAt": "2026-12-30T12:50:53Z",
+      "completedAt": "2026-12-30T12:50:57Z",
+      "steps": 5,
+      "failedSteps": [],
+      "annotations": []
+    },
+    {
+      "id": 163276493015,
+      "name": "requirement-trace (three-point alignment)",
+      "conclusion": "success",
+      "startedAt": "2026-12-30T12:50:54Z",
+      "completedAt": "2026-12-30T12:50:58Z",
+      "steps": 6,
+      "failedSteps": [],
+      "annotations": []
+    }
+  ],
+  "expect": {
+    "kind": "not-acquired",
+    "why": "6 个 job 全 success、macos 一个 step 都没跑就被取消，重跑 6m11s 即绿"
+  }
+}

@@ -4325,6 +4325,47 @@ SELFTEST: docstruct 13</code></pre>
     <p><strong>边界三条</strong>：① 判「说的与做的对不对」，判不了 needle 挑得准不准（G10 就是挑错的那个，所以每条 <code>why</code> 都写明对应哪一步）；② <code>when</code> 只判长度与不许抄 <code>why</code>，判不了那个条件值不值得等；③ 7 天保质期是 G25/G26 判据的一部分，不是 G29 的疆域。</p>
     </section>
 
+    <section>
+    <h2><span class="n">88</span>第八十七轮：归因读的证据，读不出第二遍</h2>
+
+    <p>上一轮收尾我留了一句：「<code>ci_status.sh</code> 把『runner 没领走』读成 <code>internal-server-error</code>，方向对但处置不同。」这一轮去查它到底怎么读的，先撞上一条更硬的事实——<strong>它读的那份证据，一小时后重读就对不上了。</strong></p>
+
+    <p><code>4a39416</code> 的 <code>stable_check.yml</code> #131 首读原文：<code>平台侧 · 服务端故障（整 run：7/7 个 job 都报 Internal server error）</code>，处置「等平台恢复后用同一提交重跑」，7 行明细里每个 job 都标 <code>internal-server-error</code>。</p>
+
+    <p>现场（<code>gh api …/attempts/1/jobs</code>，权威）：<strong>6 个 job success</strong>（17/17/13/14/5/6 步），只有 <code>check (macos-latest)</code> 是 <code>cancelled</code> 且 <strong><code>steps=0</code></strong>（12:50:46→13:05:48，整 15 分钟在排队），注解是 <code>The job was not acquired by Runner of type hosted even after multiple attempts</code> 与 <code>Due to capacity constraints…</code>。一小时后重读同一个 URL：run 页只剩 5 个 job id、5 个 job 页 0 条注解、连 job 名都配不到。</p>
+
+    <div class="callout">
+      <p><strong>D159：「归因读的证据，读不出第二遍」</strong>。D156「没人必须跑」→ D157「网破了读成没鱼」→ D158「账写错了没人能发现」→ D159：连「读到的那个东西」本身都不稳定时，前面三条修的判据全都建在流沙上。</p>
+    </div>
+
+    <h3>88.1 三件事叠起来才是病</h3>
+
+    <table>
+      <tr><th>病灶</th><th>后果</th></tr>
+      <tr><td>判据读 <strong>HTML 页面</strong>，页面随 attempt 重跑而变</td><td>同一份输入第二次读不出同样的结论——这句话既不可复现，也不可审计</td></tr>
+      <tr><td><code>covered &gt;= total</code> 只数「带注解的 job 有几个」</td><td>不查「是不是每个都带 Internal server error」；一条容量注解配几条别的注解，就能凑出「7/7 服务端故障」</td></tr>
+      <tr><td>处置方向反了</td><td>真相是「机器没派下来」，该重跑（重跑 6m11s 即绿）；输出却让人去等平台，差一次 15 分钟的无效等待</td></tr>
+    </table>
+
+    <h3>88.2 修法：把判据从页面搬到录制</h3>
+
+    <p>新增 <code>assets/ci-runs/stable-131-attempt1.json</code>——由 <code>gh api …/attempts/1/jobs</code> 与 <code>check-runs/&lt;id&gt;/annotations</code> 录下 7 个 job 的 <code>name/conclusion/steps/failedSteps/annotations</code>，并写明 <code>expect.kind</code>。再新增 <code>classify_records(recs)</code> 作为<strong>唯一</strong>判据（页面那条路也改成「先读成记录、再交给它」），并加一条新归因：</p>
+
+    <table>
+      <tr><th>修法</th><th>为什么</th></tr>
+      <tr><td><code>not-acquired</code>：某 job <strong><code>steps=0</code> 且 cancelled</strong> → 机器压根没派下来，处置「用同一提交重跑这个 job」</td><td>这个事实<strong>不依赖注解</strong>（#131 一小时后注解就没了），而它决定的动作与「服务端故障」正好相反</td></tr>
+      <tr><td><code>server-all</code> 收紧：<code>covered &gt;= total</code> <strong>且每个 job 都带 Internal server error</strong></td><td>「整 run 都挂了」是强断言，不能靠数条数凑出来</td></tr>
+      <tr><td>新增 <code>--replay &lt;json&gt;</code>：只判录制，断网、不碰 gh、不需要 <code>origin</code>；与 <code>expect.kind</code> 不符即退 1</td><td>判据进 CI 的前提是它不依赖「Actions 当时的状态」——G15 的 <code>when</code> 原文就是这么写的</td></tr>
+      <tr><td><code>--selftest</code> 16 → <strong>22 条</strong>（含「若干杂注解凑不出 server-all」= 本轮误读的原形）</td><td>反例比正例重要：它错了不会报错，只会把人送去等平台</td></tr>
+    </table>
+
+    <p><strong>G15 搬家</strong>：账里那条 <code>when</code>（「分类器不再依赖 Actions 当时的状态（改成对录制好的 run JSON 判）」）这一轮兑现了 → <code>ci: false → true</code>，needle 改成 <code>ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json</code>，<code>doc-gates</code> 多一步 <code>G15 remote attribution</code>。CI 上 <strong>23 → 24 道</strong>，本机独有 <strong>6 → 5 道</strong>（G5、G7、G14、G18、G24）。</p>
+
+    <p><strong>读数</strong>：<code>--selftest</code> <strong>22/22</strong>；<code>--replay</code> 退 0，回放 <code>归因：not-acquired —— runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）</code>、处置 <code>用同一提交重跑这个 job</code>；<strong>负向</strong>：把 <code>expect.kind</code> 改回上一轮的口径 <code>server-all</code>，立刻 <code>✗ 录制的期望是 server-all，判出来是 not-acquired——分类器与现场对不上（退出码 1）</code>。</p>
+
+    <p><strong>边界三条</strong>：① 录制只钉住「这一次现场」，钉不住「没录过的形状对不对」（22 条里 16 条仍是构造用例）；② <code>not-acquired</code> 判「0 步 + cancelled」，判不了「为什么没派下来」——容量、出账、标签写错都长这样，处置都是先重跑一次再看；③ 录制会腐烂：改 <code>expect</code> 或改 <code>classify_records</code> 任一边，回放都会红——这是刻意的。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

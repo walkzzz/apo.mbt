@@ -228,13 +228,20 @@ jobs:
   # （D156：本机可以忘，忘了也没人红）。搬进 CI：本机可以忘，CI 不会。
   # 一步一个门禁：红在哪一道，看 step 名就知道，不用翻日志正文。
   doc-gates:
-    name: doc-gates (G16/G17/G19/G20/G21/G23/G25/G26/G28/G29)
+    name: doc-gates (G15/G16/G17/G19/G20/G21/G23/G25/G26/G28/G29)
     runs-on: ubuntu-latest
     env:
       # 这几道脚本会打印中文；runner 的 locale 若是 C，python 的 stdout 会变成 ASCII。
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
+
+      # G15：远端归因分类器对**录制**的 run 判（assets/ci-runs/*.json）。
+      # 这条以前写的是「留本机跑，因为在 CI 里跑会受 Actions 当时状态影响」——那是 D135 时的事；
+      # T103 起判据读的是录制文件，不读页面、不碰网络，所以在 CI 里跑与在本机跑是同一件事。
+      - name: G15 remote attribution
+        shell: bash
+        run: bash scripts/ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json
 
       # G16：每处 `match self.llm` 之后 6 行内必须有行首赋值 self.sync_llm_calls = …
       - name: G16 sync llm ledger

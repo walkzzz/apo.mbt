@@ -4811,3 +4811,32 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 - 首读（`bda170e`）：`stable_check.yml #130` 判定平台侧故障——7/7 个 job 全报 `Internal server error`（其中 macos 还带 `runner-not-acquired` / `capacity`），`ci_status.sh` 退出码 3、归因 `server-all`，不构成门禁结论。同一提交 `ui_gate.yml #123` 与 `pages-deploy.yml #130` 当时已是 success。
 - 处置：`gh run rerun 52748507918 --failed` 重跑同一提交，不新增提交。重跑后 `stable_check.yml #130` success 6m34s、`ui_gate.yml #123` success 1m50s、`pages-deploy.yml #130` success 37s，`ci_status.sh --expect-sha bda170e --wait 1500` 退出码 0。
 - `doc-gates` job（163270681419，success）实测：新增的 `G25 inbox snapshot` 与 `G26 upstream ledger` 两步在 CI 上跑起来了——`✓ 收件箱 0 条，每条都有出口；已关的都有 fixedIn+verify`、`✓ 上游 1 个都最新（behind=0），3 条开着的缺口都带 against+repro，0 条已关`；G29 在 CI 上读出 `CI 上跑 23 道（…G10、G11、… G25、G26…）` 与 `本地独有 6 道（G5、G7、G14、G15、G18、G24），每条都写了为什么、也写了什么条件下该搬进 CI`——本机与 CI 首次读出同一个分布。
+
+### 第八十七轮（T103）：归因读的证据，读不出第二遍（D159）
+
+**题目是上一轮自己交出来的**：收尾时留了一句「`ci_status.sh` 把『runner 没领走』读成 `internal-server-error`，方向对但处置不同」。这一轮去查它怎么读的，先撞上一条更硬的事实——**它读的那份证据，一小时后重读就对不上了**。
+
+`4a39416` 的 `stable_check.yml` #131 首读原文：`平台侧 · 服务端故障（整 run：7/7 个 job 都报 Internal server error）`，处置「等平台恢复后用同一提交重跑」，7 行明细里每个 job 都标 `internal-server-error`。
+
+现场（`gh api …/runs/52753622322/attempts/1/jobs`）：**6 个 job success**（17/17/13/14/5/6 步），只有 `check (macos-latest)` 是 `cancelled` 且 **`steps=0`**（12:50:46→13:05:48，整 15 分钟排队），注解是 `The job was not acquired by Runner of type hosted even after multiple attempts` + `Due to capacity constraints…`。一小时后重读同一个 URL：run 页只剩 5 个 job id、5 个 job 页 0 条注解、连 job 名都配不到。
+
+**三件事叠起来才是病**：① 判据读 HTML 页面，页面随 attempt 重跑而变（不可复现、不可审计）；② `classify_infra` 的 `covered >= total` 只数「带注解的 job 有几个」，不查「是不是每个都带 Internal server error」；③ 处置反了——真相是「机器没派下来」，该重跑（重跑 6m11s 即绿），输出却让人去等平台。
+
+**修法**：
+1. 新增 `assets/ci-runs/stable-131-attempt1.json`（`gh api attempts/1/jobs` + `check-runs/<id>/annotations` 录制，7 个 job + `expect.kind`）。
+2. 新增 `classify_records(recs)`，页面那条路也改成「先读成记录再交给它」——判据只有一份。
+3. 新增归因 `not-acquired`（`steps=0` + `cancelled`），处置「用同一提交重跑这个 job」；它**不依赖注解**（#131 一小时后注解就没了）。
+4. `server-all` 收紧：`covered >= total` **且每个 job 都带 Internal server error**。
+5. 新增 `--replay <json>`：只判录制、断网、不碰 gh、不需要 origin；与 `expect.kind` 不符即退 1。
+6. `--selftest` 16 → **22 条**（含「若干杂注解凑不出 server-all」= 本轮误读的原形）。
+7. **G15 搬家**：`when` 兑现（分类器改为对录制判）→ `ci:false → true`，needle `ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`；`doc-gates` 加一步 `G15 remote attribution`。CI 上 **23 → 24 道**，本机独有 **6 → 5 道**（G5、G7、G14、G18、G24）。
+
+**读数**：`--selftest` 22/22；`--replay` 退 0（`归因：not-acquired … runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）`）；负向把 `expect.kind` 改成 `server-all` → 立刻 `✗ … 分类器与现场对不上（退出码 1）`；G29 正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`。
+
+**边界三条**：① 录制只钉住这一次现场，钉不住没录过的形状（构造用例仍在：22 条里 16 条是构造的）；② `not-acquired` 判「0 步 + cancelled」，判不了「为什么没派下来」；③ 录制会腐烂——改 `expect` 或改 `classify_records` 任一边，回放都会红，这是刻意的。
+
+### 门禁与远端（T103）
+
+- 快门禁逐个判绿：G23、G29（正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`）、G20（`--update` 后 6 文件 / 80 个二级标题 / 轮次序列 82 项 / 报告 1..88 连续）、G19、G16、G17、G21、G28；G15 自身两条都绿（`--replay` 退 0 / `--selftest` 22/22）。
+- 全量 `scripts/quality_gate.sh` 跑两遍，都 `rc=0`、49 个 `✓`、0 个 `✗`（`_build/gate_t103_run1.log` / `gate_t103_run2.log`）；`_build/gate_ci_classify.log` 里先是回放（`run #131（4a39416）attempt 1：7 个 job`，`check (macos-latest)：cancelled，steps=0`），再是 `自检：全部通过`。
+- 门禁分布本轮再变一次：CI 上 23 → **24 道**（G15 进 `doc-gates`），本机独有 6 → **5 道**（G5、G7、G14、G18、G24）。

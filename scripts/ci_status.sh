@@ -18,13 +18,24 @@
 #      `Due to capacity constraints`。这些出现在 job 层，不经任何 `run:` 步骤，
 #      改代码无用——把它读成红会让人去改本来没坏的代码，读成绿门禁就失去意义。
 #
-# T064：退出码 3 内部再细分三种，因为「平台侧」的处置方向完全不同：
-#   server-all   整 run 的 job 全都报 Internal server error → **等平台恢复后重跑**，
+# T064：退出码 3 内部再细分四种，因为「平台侧」的处置方向完全不同：
+#   server-all   整 run 的 job **每一个**都报 Internal server error → 等平台恢复后重跑，
 #                与 runner 标签、矩阵无关（#55/#56 就是这种：连 ubuntu 的 job 一起挂）。
 #                把它读成「macOS 拿不到机器」会让人去换 macos-15-intel，白费功夫。
-#   capacity     只有部分 job 带 `capacity` / `runner-not-acquired` → 这才是机器没给到，
-#                处置方向是换标签或把该 job 降级（T051 ①②）。
+#   not-acquired 某个 job **一个 step 都没跑**（steps=0）且结论是 cancelled → 机器压根没
+#                派下来，处置方向是「用同一提交重跑这个 job」（T103：#131 就是这样，
+#                重跑 6m11s 即绿）。它与 capacity 的区别是「还有没有别的机器可用」：
+#                容量紧张时其余 job 也慢，但只有这一个被扔掉。
+#   capacity     只有部分 job 带 `capacity` / `runner-not-acquired`、且它跑过 step →
+#                这是机器跑不动/被挤掉，处置方向是换标签或把该 job 降级（T051 ①②）。
 #   server-part  部分 job 报 Internal server error、且无容量注解 → 重跑那些 job。
+#
+# T103（D159）：判据读的证据必须**读得出第二遍**。原先归因靠抓 job 页 HTML 的
+# <job-annotations>，而页面随 attempt 重跑而变：同一个 #131 页面在 13:06 读出 7 个 job、
+# 7 条 internal-server-error，一小时后重读只剩 5 个 job、0 条注解、连 job 名都配不到。
+# 于是「红了但归因平台」这句话既不可复现也不可审计。现在有第二条路：
+#   --replay assets/ci-runs/<rec>.json  对**录制好的 run JSON** 判（离线、无 gh、无网络），
+# 它既是判据（kind 与录制里的 expect 不符即退 1），也是自检与 CI 共用的同一把尺子。
 set -euo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
@@ -35,6 +46,7 @@ ONLY_RUN=""
 STEPS=0
 SELFTEST=0
 WAIT_SEC=0
+REPLAY=""
 WFS=()
 
 while [ $# -gt 0 ]; do
@@ -93,6 +105,13 @@ while [ $# -gt 0 ]; do
       SELFTEST=1
       shift
       ;;
+    --replay)
+      # T103（D159）：对录制好的 run JSON 判。离线、不碰 gh、不碰网络。
+      REPLAY="${2:-}"
+      [ -n "$REPLAY" ] || { echo "✗ --replay 需要一份录制文件（assets/ci-runs/*.json）" >&2; exit 2; }
+      [ -f "$REPLAY" ] || { echo "✗ 录制文件不存在：$REPLAY" >&2; exit 2; }
+      shift 2
+      ;;
     -h | --help)
       # 用「从第 2 行到 set -euo 那行之前」而不是固定行号：这一段的长度随注释增长，
       # 写死行号的结果是帮助文本一半是代码、或者新加的说明永远帮不到人。
@@ -117,25 +136,28 @@ fi
 # 仓库从 origin 推，避免在这里写死一次、后来又漂移。
 # 先剥掉 `.git` 再取 owner/repo：origin 是 SSH 形态（git@github.com:walkzzz/apo.mbt.git），
 # 若把 `.git` 交给同一个正则去可选匹配，非贪婪那一段会把它一起吞进 repo 名（实测踩过）。
+# --replay 只看本地录制文件：它不该需要 origin、不需要 workflow 清单、不碰网络（T103）。
 ORIGIN=$(git remote get-url origin 2>/dev/null || true)
 REPO=$(printf '%s' "$ORIGIN" | sed -E 's#\.git$##' | sed -E 's#.*github\.com[:/]([^/]+/[^/]+)$#\1#')
-if [ -z "$REPO" ] || [ "$REPO" = "$ORIGIN" ]; then
-  echo "✗ 无法从 origin 推出 owner/repo（origin=${ORIGIN}）" >&2
-  exit 2
-fi
+if [ -z "$REPLAY" ]; then
+  if [ -z "$REPO" ] || [ "$REPO" = "$ORIGIN" ]; then
+    echo "✗ 无法从 origin 推出 owner/repo（origin=${ORIGIN}）" >&2
+    exit 2
+  fi
 
-# 默认把仓库里所有 workflow 都查一遍：漏查一个，就等于给它留了「反正没人看」的口子。
-if [ ${#WFS[@]} -eq 0 ]; then
-  while IFS= read -r f; do WFS+=("$(basename "$f")"); done \
-    < <(ls -1 .github/workflows/*.yml .github/workflows/*.yaml 2>/dev/null | sort)
+  # 默认把仓库里所有 workflow 都查一遍：漏查一个，就等于给它留了「反正没人看」的口子。
+  if [ ${#WFS[@]} -eq 0 ]; then
+    while IFS= read -r f; do WFS+=("$(basename "$f")"); done \
+      < <(ls -1 .github/workflows/*.yml .github/workflows/*.yaml 2>/dev/null | sort)
+  fi
+  [ ${#WFS[@]} -gt 0 ] || { echo "✗ .github/workflows 下没有 workflow" >&2; exit 2; }
 fi
-[ ${#WFS[@]} -gt 0 ] || { echo "✗ .github/workflows 下没有 workflow" >&2; exit 2; }
 
 command -v python3 >/dev/null 2>&1 \
   || { echo "✗ 需要 python3 解析页面内嵌 JSON" >&2; exit 2; }
 
 REPO="$REPO" LIMIT="$LIMIT" WFS="${WFS[*]}" EXPECT_SHA="$EXPECT_SHA" STEPS="$STEPS" \
-  ONLY_RUN="$ONLY_RUN" SELFTEST="$SELFTEST" WAIT_SEC="$WAIT_SEC" \
+  ONLY_RUN="$ONLY_RUN" SELFTEST="$SELFTEST" WAIT_SEC="$WAIT_SEC" REPLAY="$REPLAY" \
   python3 - <<'PY'
 import json, os, re, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
@@ -147,6 +169,7 @@ expect = os.environ.get("EXPECT_SHA", "").strip()
 want_steps = os.environ.get("STEPS", "0") == "1"
 only_run = os.environ.get("ONLY_RUN", "").strip()
 wait_sec = int(os.environ.get("WAIT_SEC", "0"))
+replay_path = os.environ.get("REPLAY", "").strip()
 
 def fetch(url, tries=3):
     """读一个公开页面。T092（D136）：一次传输层抖动不该被读成「证据不足」。
@@ -307,7 +330,11 @@ def classify_infra(notes, total):
     for _, ns in notes:
         tags.update(ns)
     covered = len(notes)
-    if covered and covered >= total:
+    # D159（T103）：`covered >= total` 只说明「有 total 个 job 带了**某种**平台注解」，
+    # 不说明「每个 job 都带 Internal server error」。必须逐条查注解名——否则一条容量注解
+    # 配上若干条别的注解，也能凑成「整 run 服务端故障 7/7」。#131 就是这么被读错的。
+    all_server = covered >= total and all("internal-server-error" in ns for _, ns in notes)
+    if all_server:
         return "server-all", f"服务端故障（整 run：{covered}/{total} 个 job 都报 Internal server error）"
     if "capacity" in tags or "runner-not-acquired" in tags:
         return "capacity", f"runner 未分配（容量：{covered}/{total} 个 job 带 capacity / not-acquired）"
@@ -315,9 +342,59 @@ def classify_infra(notes, total):
 
 INFRA_NEXT = {
     "server-all": "等平台恢复后用同一提交重跑；与 runner 标签、矩阵无关",
+    "not-acquired": "用同一提交重跑这个 job（`gh run rerun <run-id> --failed`）；机器没派下来不是门禁红",
     "capacity": "换标签或把该 job 降级为非阻塞（T051 ①②）",
     "server-part": "重跑那些 job；若同一 job 反复复现再查是否与机器有关",
 }
+
+NOTE_TAGS = [
+    ("internal-server-error", "Internal server error"),
+    ("runner-not-acquired", "was not acquired by Runner"),
+    ("capacity", "Due to capacity constraints"),
+]
+
+def tag_annotations(anns):
+    """把一条 job 的注解折成 tag 名（录制与页面两条路共用同一张表）。
+
+    三种输入都要认：录制里是 `{level, message}` 字典、页面那条路（`infra_notes`）给的是
+    已折好的 tag 名、自检里是原文。只认一边，就等于给两条路各留一份判据（D159 的老毛病）。
+    """
+    parts = []
+    for a in anns or []:
+        if isinstance(a, dict):
+            parts.append(a.get("message") or "")
+        else:
+            parts.append(a or "")
+    txt = " ".join(parts).lower()
+    return [name for name, pat in NOTE_TAGS if pat.lower() in txt or name in txt]
+
+def classify_records(recs):
+    """对**录制的 run 记录**判归因（T103 的主路径）。
+
+    recs 每项至少要有 `name` / `conclusion` / `steps`（跑了几步）/ `annotations`（文本列表）。
+    返回 (kind, why)。kind 取值 real-bad / not-acquired / server-all / capacity / server-part / unknown。
+
+    为什么单独一路：把「证据」从页面里抠出来这件事本身不可复现（D159），而分类只需要
+    「每个 job 跑了几步、结论是什么、带什么注解」这三件事。抽出来之后，录制回放、自检、
+    CI 用的都是同一个函数。
+    """
+    total = len(recs)
+    if not total:
+        return "unknown", "录制里一个 job 都没有——没有证据可判"
+    if any(r.get("failedSteps") for r in recs):
+        return "real-bad", f"{sum(1 for r in recs if r.get('failedSteps'))}/{total} 个 job 在 step 级失败——这是门禁红，不是平台侧"
+    # 一个 step 都没跑就被取消：机器压根没派下来。这个判断必须先于注解——
+    # 注解可能缺席（#131 一小时后重读就什么都没有），但「0 步 + cancelled」这个事实一直在。
+    idle = [r["name"] for r in recs if r.get("steps") == 0 and r.get("conclusion") in ("cancelled", "failure")]
+    if idle:
+        annotated = [n for n in idle if tag_annotations(next(r for r in recs if r["name"] == n).get("annotations"))]
+        tail = f"其中 {len(annotated)} 个带平台注解" if annotated else "没有注解，但一个 step 都没跑"
+        return "not-acquired", f"runner 没派下来（{len(idle)}/{total} 个 job 一个 step 都没跑就被取消，{tail}）"
+    notes = [(r["name"], tag_annotations(r.get("annotations"))) for r in recs]
+    notes = [(n, ns) for n, ns in notes if ns]
+    if not notes:
+        return "unknown", "没有 step 失败、也没有平台注解——红了但读不出原因"
+    return classify_infra(notes, total)
 
 def attribution_verdict(rows):
     """「结论已是 failure、但归因读不到」这一类的判定文案（D115）。
@@ -363,6 +440,44 @@ if os.environ.get("SELFTEST", "0") == "1":
     ok = ("结论为 failure" in txt) and ("不能判红也不能判绿" not in txt) and ("退出码 2" in txt)
     bad += 0 if ok else 1
     print(f"  {'✓' if ok else '✗'} 结论红但归因读不到 → 说「已知红」，不说「没有结论」 —— {txt}")
+    # T103（D159）：录制那条路的四条用例。第三条是本轮的真身——「有 N 条平台注解」被当成
+    # 「N 个 job 都报 Internal server error」，7/7 的判定就是这么凭空长出来的。
+    def rec(name, concl, steps, anns=(), fails=()):
+        return {"name": name, "conclusion": concl, "steps": steps,
+                "annotations": list(anns), "failedSteps": list(fails)}
+    rcases = [
+        ("录制回放：#131 真身（macos 0 步被取消）",
+         [rec("check (macos-latest)", "cancelled", 0,
+              ["The job was not acquired by Runner of type hosted even after multiple attempts",
+               "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."]),
+          rec("check (ubuntu-latest)", "success", 17), rec("coverage", "success", 13),
+          rec("doc-gates", "success", 14)], "not-acquired"),
+        ("0 步被取消、连注解都没有 → 仍是没派下来",
+         [rec("check (macos-latest)", "cancelled", 0), rec("coverage", "success", 13)], "not-acquired"),
+        ("若干条别的注解凑不出整 run 服务端故障（#131 的误读）",
+         [rec("job0", "failure", 3, ["Some other annotation"])] * 1
+         + [rec(f"job{i}", "success", 5) for i in range(1, 6)]
+         + [rec("job6", "failure", 2, ["Internal server error"])], "server-part"),
+        ("真·整 run 服务端故障：每个 job 都带 Internal server error",
+         [rec(f"job{i}", "failure", 3, ["Internal server error"]) for i in range(7)], "server-all"),
+        ("有 step 级失败 → 真红优先，哪怕带平台注解",
+         [rec("build", "failure", 5, ["Internal server error"], fails=["moon test"])], "real-bad"),
+    ]
+    for name, recs, want in rcases:
+        got, text = classify_records(recs)
+        ok = got == want
+        bad += 0 if ok else 1
+        print(f"  {'✓' if ok else '✗'} {name}：{got}" + ("" if ok else f"（期望 {want}）") + f" —— {text}")
+    # 录制文件本身也要在场：没有它，「回放」这条路就只是自检里的构造数据，
+    # 而构造数据永远比现实干净（#131 的 7 条注解就是构造不出来的）。
+    rec_path = "assets/ci-runs/stable-131-attempt1.json"
+    ok = os.path.exists(rec_path)
+    if ok:
+        with open(rec_path, encoding="utf-8") as fh:
+            got, _why = classify_records(json.load(fh)["jobs"])
+        ok = got == "not-acquired"
+    bad += 0 if ok else 1
+    print(f"  {'✓' if ok else '✗'} 仓库里存着 #131 的录制并能回放出 not-acquired —— {rec_path}")
     # T092（D135）：--wait 等错对象等于没等。三条分支各钉一次。
     rows = [
         {"n": 103, "sha": "231dada", "st": "queued", "concl": ""},
@@ -431,6 +546,30 @@ if os.environ.get("SELFTEST", "0") == "1":
     print(f"  {'✓' if ok else '✗'} 404 不重试：读了 {seen2['n']} 次就抛（期望 1）")
     print("自检：" + ("全部通过" if bad == 0 else f"{bad} 条不通过"))
     sys.exit(0 if bad == 0 else 1)
+
+# T103（D159）：回放模式。只判录制，不读页面、不碰网络——所以它可以在 CI 里跑，
+# 也不会因为「Actions 当时正坏着」而给出另一种结论（G15 的 when 条件正是这么写的）。
+if replay_path:
+    with open(replay_path, encoding="utf-8") as fh:
+        rec = json.load(fh)
+    recs = rec.get("jobs") or []
+    kind, why = classify_records(recs)
+    want = (rec.get("expect") or {}).get("kind", "")
+    head = (rec.get("headSha") or "")[:7]
+    print(f"▶ 归因回放（录制判据，不读页面）：{replay_path}")
+    print(f"  run #{rec.get('runNumber')}（{head}）attempt {rec.get('attempt')}：{len(recs)} 个 job")
+    for r in recs:
+        tags = tag_annotations(r.get("annotations"))
+        fails = r.get("failedSteps") or []
+        tail = ("step 失败 " + "、".join(fails)) if fails else ("平台注解 " + "、".join(tags) if tags else "—")
+        print(f"    {r['name']}：{r.get('conclusion','')}，steps={r.get('steps')}，{tail}")
+    print(f"  归因：{kind} —— {why}")
+    print(f"  处置方向：{INFRA_NEXT.get(kind, '没有对应处置（不该出现）')}")
+    if want and kind != want:
+        print(f"✗ 录制的期望是 {want}，判出来是 {kind}——分类器与现场对不上（退出码 1）")
+        sys.exit(1)
+    print(f"✓ 与录制的期望一致（{want or '未写 expect，仅回放'}）")
+    sys.exit(0)
 
 print(f"▶ 远端 CI 状态（{repo}）")
 print("")
@@ -567,15 +706,21 @@ if bad:
             print(f"  ✗ {wf} #{r['n']}（{r['sha']}）结论已是 {r['concl']}，"
                   f"读不到的是红在哪一步（{type(e).__name__}）")
             continue
-        any_step_fail = any(d[1] for d in detail)
+        # T103（D159）：页面这条路不再自己判，它只负责把页面读成「记录」，
+        # 然后交给与 --replay / 自检同一个 classify_records。判据只有一份，
+        # 才不会出现「回放说没派下来、实时说平台故障」这种各说一套。
+        recs = [{"name": d[0], "conclusion": "failure", "steps": d[2],
+                 "annotations": list(d[3]), "failedSteps": [f[0] for f in d[1]]} for d in detail]
+        kind, why = classify_records(recs)
         notes = [(d[0], d[3]) for d in detail if d[3]]
-        if (not any_step_fail) and notes:
-            # 分类在收集时就做，把 kind 一路带到输出与最终判定：
-            # 只在打印时现算会让「判定」这句和每行细节有机会各说一套（D63 的老毛病）。
-            kind, why = classify_infra(notes, len(detail))
-            infra_bad.append((wf, r, notes, kind, why))
-        else:
+        if kind == "real-bad":
             real_bad.append((wf, r, detail, ""))
+        elif kind == "unknown":
+            # 读到了页面但读不出原因：仍是「结论红、归因读不到」，走退出码 2（D115）。
+            attribution_unknown.append((wf, r, why))
+            print(f"  ✗ {wf} #{r['n']}（{r['sha']}）结论已是 {r['concl']}，但{why}")
+        else:
+            infra_bad.append((wf, r, notes, kind, why))
     for wf, r, notes, kind, why in infra_bad:
         print(f"  ⚠ {wf} #{r['n']}（{r['sha']}）：平台侧 · {why}")
         print(f"      处置方向：{INFRA_NEXT[kind]}")

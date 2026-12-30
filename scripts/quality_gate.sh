@@ -9,7 +9,7 @@
 #   / G6 moon info / G7 覆盖率 / G8 FR-SC 对齐 / G9 Edge 矩阵 / G11 分发形态
 #   / G10 GUI 故事（UI_GATE=0 关）/ G12 多字节紧邻变量 / G13 桌面壳契约
 #   / G14 桌面壳真实启动（默认含 --deep 真跑一次编排；DESKTOP_DEEP=0 退回只读）
-#   / G15 远端归因分类器自检（纯本地：整 run 服务端故障 vs 真容量）
+#   / G15 远端归因（对录制判 + 构造用例自检：整 run 服务端故障 / 没派下来 / 真容量 / 局部）
 #   / G16 引擎同步 LLM 调用记账（每处 match self.llm 都要记进 sync_llm_calls）
 #   / G17 文档读数与代码常量对齐（16 条命令 / 默认 60s / 轮次上限 10）
 #   / G18 形式化模型与代码对表 + Lean 证明编译（13 态出边 / lake build）
@@ -383,13 +383,14 @@ else
   fail "桌面壳真实启动失败（产物陈旧也算失败；见 _build/gate_desktop_runtime.log）"
 fi
 
-step "G15 远端归因分类器自检（ci_status.sh --selftest：整 run 服务端故障 vs 真容量）"
+step "G15 远端归因（ci_status.sh --replay 对录制判 + --selftest 构造用例：整 run 服务端故障 / 没派下来 / 真容量 / 局部）"
 # 为什么需要它（T064）：退出码 3 原来只有一句「平台侧」，而 #39/#40/#55/#56 这四次红的
 # run 里 6 个 job 全都报 Internal server error——连 4 个 ubuntu job 一起挂了。把它读成
 # 「macOS arm64 拿不到机器」，处置方向就变成换 macos-15-intel 或降级 macOS job，白费功夫；
 # 反过来，真容量被读成整 run 故障，就会一直等一个不会自己好的队列。
 # 这种误读不会让任何命令报错，只能靠用例钉住。自检纯本地：不联网、不依赖 Actions 状态。
-bash scripts/ci_status.sh --selftest > _build/gate_ci_classify.log 2>&1 \
+bash scripts/ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json > _build/gate_ci_classify.log 2>&1 \
+  && bash scripts/ci_status.sh --selftest >> _build/gate_ci_classify.log 2>&1 \
   && pass "远端归因分类器自检 $(grep -m1 '^自检：' _build/gate_ci_classify.log | sed 's/^自检：//')（$(grep -c '^  ✓' _build/gate_ci_classify.log) 条）" \
   || fail "远端归因分类器自检不过（见 _build/gate_ci_classify.log）"
 

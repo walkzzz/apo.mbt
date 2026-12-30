@@ -94,10 +94,10 @@
     },
     {
       "id": "G15",
-      "ci": false,
-      "needle": "ci_status.sh --selftest",
-      "why": "它验的是「读 CI 的那个分类器」本身；在 CI 里跑会受 Actions 当时状态影响（D135），留本机单独跑",
-      "when": "分类器不再依赖 Actions 当时的状态（改成对录制好的 run JSON 判），或有人愿意让「CI 红了」这件事反射进 CI 自己也红"
+      "ci": true,
+      "needle": "ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json",
+      "why": "判定器对录制好的 run JSON 判（doc-gates 的 `G15 remote attribution` 那一步），不读页面、不碰网络；本机另跑 `--selftest` 22 条构造用例",
+      "note": "T103 起针脚指向 `--replay`：判据读录制文件，CI 与本机读到的是同一份证据（旧 needle 是 `--selftest`，那会儿它还离不开页面）"
     },
     {
       "id": "G16",

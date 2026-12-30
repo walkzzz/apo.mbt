@@ -55,7 +55,7 @@
 | G12 | `scripts/check_multibyte_var.sh` | 多字节字符紧邻变量展开（bash 3.2 会读串变量名、`set -u` 下静默退出；只在 macOS 暴露） |
 | G13 | `scripts/check_desktop_contract.sh`（G11 之后） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失（SC-007 的 profile）、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对 |
 | G14 | `scripts/check_desktop_runtime.sh`（G13 之后） | 桌面壳真的开不起来：产物在位但 CDP 40s 内不通、只读探针非零退出、或首屏/持久层读不到。**另三条**：产物比源码旧（`cond=stale-artifact`）也判红；默认 `--deep` 会真提交一次任务，`编排闭环` 没出现同样判红；deep 前先问 Ollama 放不放行本页起源（`llm_origin_check.ps1`，blocked 时打印修复命令）。产物不在时如实缺席（`cond=expected-absent`），不算通过 |
-| G15 | `scripts/ci_status.sh --selftest` | 远端归因分类器把「整 run 全挂」读成「容量」，或反过来 |
+| G15 | `scripts/ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`（+ `--selftest`） | 远端归因把「整 run 全挂」读成「容量」、把「机器没派下来」读成「平台故障」，或证据读不出第二遍（D159） |
 | G16 | `scripts/check_sync_llm_paths.sh` | 引擎新增一处同步 LLM 调用却没记进 `sync_llm_calls`；或扫描失效（一处调用点都没扫到） |
 | G17 | `scripts/check_doc_constants.sh` | 改了常量没改文档（或反过来）：命令条数 / 默认心跳秒数 / 轮次上限 |
 | G18 | `scripts/check_proof.sh` | 代码与 Lean 模型对不上（十三态出边 / 规范过渡表 / 终态集合 / 死状态）、定理条数变化、`lake build` 失败 |
