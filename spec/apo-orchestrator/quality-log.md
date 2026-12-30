@@ -4692,3 +4692,32 @@ G7 的黄字也已改口，指向文件而不是常量（`✓ 覆盖率 93.1% �
 
 **未决**：① G24–G28 是否都进 CI（G28 现在守的是「CI 侧的接线」，自己还只在本地跑；把它加进 CI 等于让 CI 自己检查自己，风险是接线被误删时 CI 才红——正好是它想防的）；② 两份基线的 `tolerance` 是否都收到 0.1（要连续几轮的实测抖动说话）；③ D106（`AUDIT_PERSIST`）仍悬。
 
+### 门禁与远端（T099）
+
+全量门禁 `scripts/quality_gate.sh` 两遍 `rc=0`（`_build/gate_t099_run1.log` / `_build/gate_t099_run2.log`），G28 两遍读数一致：
+
+```
+▶ G28 覆盖率读数一致（check_coverage_consistency.sh：两份基线自洽 / CI 跑同一把尺子 / README 只抄基线）
+  ✓ 覆盖率读数判据自检 9/9条
+  ✓ 覆盖率读数一致（native/js 两份基线自洽、CI 跑同一把尺子、README 只抄基线；判据在同一形状上能判假）
+```
+
+`check_gate_table.sh` 判绿：脚本头部 28 道 / README 28 道 / dev-workflow §2 28 道 / 散文 28 道 / TESTING 子集 27 道。
+
+**这一轮最硬的证据不在本地，在 CI 的日志里**——`88f6b44` 那一跑的 coverage job 打出：
+
+```
+coverage  coverage ratchet (js 口径，与 G27 同一判据)
+  COV_SUMMARY: coverage-summary.txt
+  COV_BASELINE: assets/coverage-baseline-js.json
+  ✓ 覆盖率 86.33%（2501/2897）在基线 86.33% 的 ±0.3 点内
+```
+
+三件事同时被证：① 同一把尺子**真的在 CI 上跑起来**（不是本地自说自话）；② 那份基线钉得准（凑巧等于 CI 自己的读数，误差 0 点）；③ 从此 CI 的覆盖率**掉下来是红的**，不再是 `::warning::`。
+
+远端读数（`ci_status.sh --expect-sha 88f6b44 --wait 900`，退出码 0）：
+
+| 提交 | stable_check | ui_gate | pages-deploy |
+|---|---|---|---|
+| `88f6b44`（T099 G28 本体） | #125 success 2m 5s | #118 success 1m 58s | #125 success 38s |
+

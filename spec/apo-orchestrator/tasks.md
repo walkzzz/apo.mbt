@@ -612,4 +612,6 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
 - [x] **T099 · 同一个常量抄了两份，两份都烂了——G28**（第八十三轮，2026-12-30）：第二份基线 `assets/coverage-baseline-js.json`（86.33% = 2501/2897，取自 `stable_check #124` 的 Total 行）、CI 换成同一把尺子（删掉 `coverage threshold`，改 `coverage ratchet` 调 `coverage_ratchet.sh`，`COV_ENFORCE` 退场）、`scripts/check_coverage_consistency.sh`（G28，`--selftest` 9 条）、四份清单升 28 道、TESTING §6.60、报告 §84、§5 口径表与 §3/§4.1 里会腐烂的读数改成指文件
   - 起因：CI 的 coverage job 步名写死「基线 86.9%」、注释写死「2404/2766」，实测 `Total: 2501/2897` = 86.33%（D155）
   - 读数：G28 `--selftest` 9/9、正跑 `rc=0`（七行全绿）；真形状负向：README 塞 `2469/2657` → `NEG_RC=1`，删除后 `BACK_RC=0`
+  - 全量门禁两遍 `rc=0`（`_build/gate_t099_run1.log` / `_build/gate_t099_run2.log`），G28 读数一致；`check_gate_table.sh` 判绿（28 道）
+  - 远端：`88f6b44` → stable #125 success 2m 5s / ui #118 success 1m 58s / pages #125 success 38s（退出码 0）；coverage job 日志实测 `✓ 覆盖率 86.33%（2501/2897）在基线 86.33% 的 ±0.3 点内` —— 同一把尺子在 CI 上真的跑起来了
 
