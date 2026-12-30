@@ -31,7 +31,7 @@
    （UI 纯函数与装配层用例只在那里编得过），差异要能解释，不能「反正多了几个」。
 3. **UI 逐故事验收**：`scripts/ui_story_check.ps1 -All`（16 条）/ `-Edge`（13 条边界）/
    `-Overlap`（异步不阻塞）。这一层依赖真浏览器与静态服务，见第 4 节。
-4. **`bash scripts/quality_gate.sh`**：26 道门禁一次跑完（G1–G26；`--no-coverage` 不跑 G7，G10 环境齐时默认自己跑、`UI_GATE=0` 跳过），任何一道红都别往下走。
+4. **`bash scripts/quality_gate.sh`**：27 道门禁一次跑完（G1–G27；`--no-coverage` 不跑 G7，G10 环境齐时默认自己跑、`UI_GATE=0` 跳过），任何一道红都别往下走。
 5. **回写文档**：`spec/apo-orchestrator/tasks.md` 登记任务、`quality-log.md` 记判断与缺陷、
    `TESTING.md §8` 改「待补齐」、`README.md` 改使用语义、`测试系统落地报告-apo.html` 加一节。
    文档不回写等于这轮没做完——下一轮会照着旧边界做错决定。
@@ -67,6 +67,7 @@
 | G24 | `scripts/mtest_suite.sh` | mtest 套件没真跑：用例数 ≠ 基线（12）、有失败、`passed≠total`、读不到 `total`，或空注册表没被拦（`APO_MTEST_EMPTY=1` 必须非 0 退出） |
 | G25 | `scripts/inbox_check.sh` | 收件箱悬着：快照缺失或超过 7 天没刷新、有条目没有出口、已关但缺 `fixedIn`/`verify`、`verify` 不是可执行命令、`count` 与条数不符 |
 | G26 | `scripts/upstream_check.sh` | 上游账本不成立：快照缺失或 >7 天、`assets/upstream.json` 空、声明的上游没读数、`behind≠0`、依赖版本漂移未登记、开着的缺口缺 `against`/`repro`、已关的缺 `fixedIn` |
+| G27 | `scripts/coverage_ratchet.sh` | 覆盖率棘轮不成立：基线缺失/无理由、摘要缺失或读不出 `Total`、低于基线 −0.3 点、高于基线 +0.3 点却没重钉 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 

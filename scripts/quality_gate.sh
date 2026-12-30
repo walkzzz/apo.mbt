@@ -21,6 +21,7 @@
 #   / G24 mtest 验收套件（moon run cmd/mtest_runner：用例数对基线 12 / 空注册表必须 BLOCK；T095）
 #   / G25 收件箱闭环（scripts/inbox_check.sh：issue/PR 每条都要有出口；修好的必须带 fixedIn+verify；T096）
 #   / G26 上游与出站账本（scripts/upstream_check.sh：behind=0 / 依赖版本漂移必须登记 / 开着的缺口带 against+repro；T097）
+#   / G27 覆盖率棘轮（scripts/coverage_ratchet.sh：数字只许升，掉超过容差即红；涨了要重钉；T098）
 #
 # 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
 # 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
@@ -238,7 +239,7 @@ if [ "$NO_COV" -eq 0 ]; then
   if [ -n "$COV_FRAC" ]; then
     COV_PCT=$(awk -F/ '{ printf "%.1f", $1 * 100 / $2; exit }' <<< "$COV_FRAC")
     if awk "BEGIN { exit !($COV_PCT < $COV_WARN) }"; then
-      printf '  \033[33m!\033[0m 覆盖率 %s%% 低于告警线 %s%%（基线 93.9%%，见 quality-log.md）\n' \
+      printf '  \033[33m!\033[0m 覆盖率 %s%% 低于告警线 %s%%（真正的判据是 G27 的棘轮基线 assets/coverage-baseline.json）\n' \
         "$COV_PCT" "$COV_WARN"
       if [ "${COV_ENFORCE:-0}" = "1" ]; then
         fail "覆盖率阻断已开启（COV_ENFORCE=1）"
@@ -253,6 +254,17 @@ if [ "$NO_COV" -eq 0 ]; then
   moon coverage report -f caret > _build/coverage-uncovered.log 2>&1 \
     && pass "未覆盖行清单已写入 _build/coverage-uncovered.log（观测项）" \
     || fail "未覆盖行清单生成失败"
+
+  # G27（T098）：上面那段只**告警**——93.3% 掉到 87.5% 时它打一行黄字，全量门禁照样 rc=0
+  # （T095/D150 的证据）。判据要有牙：基线落盘 `assets/coverage-baseline.json`，只许升不许降，
+  # 涨了也必须重钉（否则基线腐烂成低值）。判据写在 scripts/coverage_ratchet.sh 头部。
+  step "G27 覆盖率棘轮（coverage_ratchet.sh：数字只许升，掉超过容差即红，涨了要重钉基线）"
+  bash scripts/coverage_ratchet.sh --selftest > _build/gate_coverage_selftest.log 2>&1 \
+    && pass "覆盖率棘轮判据自检 $(grep -m1 '^SELFTEST: coverage' _build/gate_coverage_selftest.log | sed 's/^SELFTEST: coverage //')条" \
+    || fail "覆盖率棘轮判据自检不过（见 _build/gate_coverage_selftest.log）"
+  bash scripts/coverage_ratchet.sh > _build/gate_coverage.log 2>&1 \
+    && pass "$(grep -m1 '^  ✓ 覆盖率' _build/gate_coverage.log | sed 's/^  ✓ //')" \
+    || fail "覆盖率棘轮不通过（见 _build/gate_coverage.log）：掉了先补测试，涨了用 --update --reason 重钉"
 fi
 
 step "G8 需求—实现—用例三点对齐（trace_matrix.sh --enforce）"

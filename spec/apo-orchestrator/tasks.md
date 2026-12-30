@@ -594,3 +594,12 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 全量门禁两遍：第一遍打印 `全部质量门禁通过`（分离进程，退出码未截到），第二遍 **`rc=0`**；两遍均无 `✗`。提交 `195c9a8` 后 `ci_status.sh --expect-sha 195c9a8 --wait 900` 读到 `stable_check #116` success 6m11s / `ui_gate #109` success 1m59s / `pages-deploy #116` success 39s，三条 success、退出码 0（`stable_check` 6m11s 是冷缓存变慢，不是变红）。
   - 出站第三条（用户「重新把缺口提交」的延续）：`csiv upstream report --upstream walkzzz/MTestFramework --findings _build/findings_mtest2.json --submit` → **MT-003**「仓库根没有 `moon.mod`：模块在 `mtest/` 子目录，下游按仓库根读版本读不到」→ `walkzzz/MTestFramework#15`（复现 `test -f moon.mod || echo ...`；本仓库 G26 首版就是这么红在 upstreamVersion 读成空）。刷新后 `开着 3 条`，`judge rc=0`。
   - 三次提交的远端读数（均 `--expect-sha … --wait 900`、退出码 0）：`195c9a8` → stable #116 6m11s / ui #109 1m59s / pages #116 39s；`5772f1e` → stable #117 11m5s / ui #110 1m45s / pages #117 42s；`fc5cd89` → stable #118 2m17s / ui #111 1m51s / pages #118 46s。均 success；`stable` 的 11m5s 是冷缓存与排队，不是变红。
+- [x] **T098 · 覆盖率只告警，所以掉了也没人管：棘轮 G27**（第八十二轮，2026-12-30）
+  - 起因：用户「全权交给你」，本轮自选题目。翻 G7 看到 `COV_ENFORCE` 默认 0，低于告警线只打一行黄字，而黄字里**连基线都是写死的常量**（`（基线 93.9%，见 quality-log.md）`）。
+  - 登记 **D154：「判据打印了，但没人必须读」**。两处证据：本机 G7 只告警（90% 告警线、93.9% 基线都是 printf 文案）；CI `stable_check` 的覆盖率步骤同样只 `::warning::`（js 口径、线 85%）。这解释了 T095 的 93.3%→87.5% 全量门禁仍然 `rc=0`：不是没人测，是测了没人必须读。D150 说「跑过了也可能不计」，D154 说「计了也可能没人看」。
+  - 修法：新建 `scripts/coverage_ratchet.sh`（**G27**）——基线落盘 `assets/coverage-baseline.json`（`pct`/`covered`/`all`/`tolerance`/`reason`/`measuredAt`，理由 ≥8 字）；低于基线 −0.3 点红；**高于 +0.3 点也红**（涨了要重钉，否则基线腐烂成低值）；基线缺/坏、摘要缺、`Total` 读不出、分母 0 全红；`--update --reason` 只许抬高（降着重钉被拒）。
+  - 读数：`--selftest` **11/11**；正跑 `rc=0`（`✓ 覆盖率 93.08%（2489/2674）在基线 93.08% 的 ±0.3 点内`）；真形状负向：摘要改成 `2400/2674` → `✗ … 掉了 3.33 点（容差 0.3）`，`NEG_RC=1`，恢复 `BACK_RC=0`。
+  - 接线：`quality_gate.sh` 头 +1 行；G7 的黄字改成指向基线文件；G27 放在 `NO_COV=0` 块内、紧跟 G7；四份清单升 **27 道**（TESTING §5 子集 26 道），`check_gate_table.sh` 判绿。
+  - 边界四条：① 只判总量比例，判不了哪几行没测（G7 的 caret 清单管）；② 不跑测试只读摘要，故必须排在 G7 之后；③ `tolerance=0.3` 是抗抖动带宽，设 0 会变掷骰子；④ `--update` 只许抬。
+  - CI 列写 **不进 CI**：CI 的覆盖率是 js 口径（基线 86.9%、线 85%，同样只 `::warning::`），本机是 native + `moon coverage report`；两套口径不许混用（D142 的教训）。
+  - 未决：tolerance 是否收到 0.1（要连续几轮实测抖动说话）；CI 那条 js 口径的告警是否也做棘轮（本轮没动，它是另一套口径、另一份基线）。

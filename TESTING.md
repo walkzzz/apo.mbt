@@ -136,6 +136,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | mtest 验收套件（T095） | G24 `mtest_suite.sh`（`moon run cmd/mtest_runner --target native` 真编译真跑；判 `total` == 基线 12、`failed=0`、`passed==total`、日志里 `[PASSED]` 行数与计数一致；再跑空执行探针 `APO_MTEST_EMPTY=1`，必须被 `summary.gate()` BLOCK 即退出码非 0；`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符） | **不进 CI**（要 native 编译 mtest 的依赖链；与 `moon test` 并行，手工跑，见 §6.56） |
 | 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **不进 CI**（要 gh 与网络；本地开工第一步跑 `--refresh`，门禁只判快照，见 §6.57） |
 | 上游与出站账本（T097） | G26 `upstream_check.sh`（判 `spec/apo-orchestrator/upstream-snapshot.json` 与 `assets/upstream.json`；`--refresh` 走 `csiv upstream watch` + `csiv upstream audit` + 读上游 `moon.mod` 的 version 对齐依赖；判九条：快照 7 天内、配置非空、声明的上游都有读数、`behind=0`、`head` 读得到、版本漂移必须登记 `drift.why`+`drift.waitFor`、开着的带 `against`+`repro`、已关的带 `fixedIn`；`--selftest` 10 条） | **不进 CI**（watch/audit 要网络与本地上游工作树；门禁只判快照，见 §6.58） |
+| 覆盖率棘轮（T098） | G27 `coverage_ratchet.sh`（判 `assets/coverage-baseline.json` 与 `_build/coverage-summary.txt`；判据：基线存在且有理由、摘要可解析、当期 ≥ 基线 −0.3 点、当期 ≤ 基线 +0.3 点（涨了要重钉）；`--update --reason` 只许抬高；`--selftest` 11 条） | **不进 CI**（CI 的覆盖率是 **js 口径**、另有 86.9% 基线，跑法与本机 `native` + `moon coverage report` 不同；G27 判的是本机 native 摘要，**两套口径不许混用**，见 §6.59） |
 
 **这张表只登记「本地有、CI 也要有对应」的项**，所以 G18（需本机 Lean，CI 无 Lean）与 G19（本地文案对照）从来不在表里——不是漏登。G20 例外地列在这里，只是因为 T086 加它时想顺带说清一件事：**「不进 CI」是一个决定，不是一次遗忘**；上面几行（G16/G17/G20/G21）的 CI 列都写这句，就是为了让下一个读表的人不必再去猜。
 
@@ -1973,6 +1974,26 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **两个坑**：① `upstream_version()` 多路径探测（仓库根 → 模块名同名子目录），探不到返回空——**空判红，不判绿**；② `repro` 不在 `audit --json` 里，要从 `.csiv/upstream/ledger.jsonl` 合并（同一条有「草稿」「已发」两条账，已发那条常缺 `repro`，只让非空值覆盖），仍缺则从正文 `### 复现命令` 代码块取。
 
 **边界**：① 判不了「上游会怎么处理那条 issue」；② **不自动回上游**——回「已修」需要上游新版本与 `fixedIn`，走 csiv 的关单口径；③ `behind=0` 只表示「读得到且没落后」，读不到本地工作树会记不可测并判红；④ 7 天过期是刻意的，陈快照等于没看。
+
+
+### 6.59 T098 · 覆盖率只告警，所以掉了也没人管（D154）
+
+**起因**：G7 一直测覆盖率、一直打印它，却只告警——`COV_ENFORCE` 默认 `0`，低于 90% 打一行黄字；更糟的是那行黄字里**基线 93.9% 也是写死在 printf 里的常量**。CI 的 `stable_check` 覆盖率步骤同样只 `::warning::`（js 口径、线 85%）。于是 T095 那次 93.3% → 87.5% 的全量门禁照样 `rc=0`。登记 **D154：「判据打印了，但没人必须读」**——D150 说「跑过了也可能不计」，D154 说「计了也可能没人看」。
+
+**修法**：`scripts/coverage_ratchet.sh`（**G27**），把「一个数字」变成「一条棘轮」。
+
+| 判据 | 红/绿 |
+| --- | --- |
+| 基线 `assets/coverage-baseline.json` 存在且可解析 | 缺失/坏 JSON → 红（没钉基线不是没退化） |
+| 基线带理由（≥8 字） | 缺理由 → 红（说不清为什么钉在这个数） |
+| 摘要可读、`Total: A/B` 可解析、`B > 0` | 缺失/读不出/分母 0 → 红（没看不是没问题） |
+| 当期 ≥ 基线 − `tolerance`（0.3 点） | 掉了 → 红，点名掉了几个点 |
+| 当期 ≤ 基线 + `tolerance` | 涨了没重钉 → 红（基线会腐烂成低值） |
+| `--update --reason` 只许抬高 | 想降着重钉 → 拒绝（自检第 11 条钉住） |
+
+**读数**：`--selftest` **11/11**；正跑 `rc=0`（`✓ 覆盖率 93.08%（2489/2674）在基线 93.08% 的 ±0.3 点内`）；真形状负向：摘要改 `2400/2674` → `✗ 覆盖率 89.75%（2400/2674）比基线 93.08% 掉了 3.33 点（容差 0.3）—— 掉了就得说，不许只打黄字`，`NEG_RC=1`，恢复 `BACK_RC=0`。四份清单升 **27 道**、G23 判绿；G7 的黄字改成指向基线文件。
+
+**边界**：① 只判总量比例，判不了「哪几行没测到」（G7 的 caret 清单管）；② 不跑测试，只读 G7 的摘要，所以必须排在 G7 之后；③ `tolerance=0.3` 是抗抖动带宽，设 0 会把门禁变成掷骰子；④ **不进 CI**——CI 的覆盖率是 js 口径（基线 86.9%）、本机是 native 口径，两套数字不许混用（D142 的教训）。
 
 
 ## 7. 规范漂移迁移说明

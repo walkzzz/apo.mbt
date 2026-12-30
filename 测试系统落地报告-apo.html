@@ -4154,6 +4154,35 @@ SELFTEST: docstruct 13</code></pre>
     <p><strong>边界四条</strong>：① 判不了「上游会怎么处理那条 issue」；② <strong>不自动回上游</strong>——回「已修」要上游新版本与 <code>fixedIn</code>，走 csiv 的关单口径；③ <code>behind=0</code> 只表示「读得到且没落后」，读不到本地工作树会记不可测并判红；④ 7 天过期是刻意的，陈快照等于没看。</p>
     </section>
 
+    <section>
+    <h2><span class="n">83</span>第八十二轮：覆盖率只告警，所以掉了也没人管</h2>
+
+    <p>G7 一直在测覆盖率，也一直在<strong>打印</strong>它。可是它只告警：低于 90% 打一行黄字，<code>COV_ENFORCE=1</code> 才阻断——而那行黄字里连<strong>基线 93.9% 都是写死在 printf 里的常量</strong>。CI 的 <code>stable_check</code> 覆盖率步骤同样只 <code>::warning::</code>（js 口径、线 85%）。</p>
+
+    <div class="callout">
+      <p><strong>D154：「判据打印了，但没人必须读」</strong>。于是 T095 那次 93.3% → 87.5% 的全量门禁照样 <code>rc=0</code>——不是没人测，是测了之后没有人必须读。D150 说「跑过了也可能不计」，D154 说「计了也可能没人看」。</p>
+    </div>
+
+    <h3>83.1 G27：把「一个数字」变成「一条棘轮」</h3>
+
+    <table>
+      <tr><th>判据</th><th>为什么</th></tr>
+      <tr><td>基线落盘 <code>assets/coverage-baseline.json</code>，理由 ≥8 字</td><td>数字住在文件里，不住在 printf 里；说不出为什么钉在这个数，那叫快照</td></tr>
+      <tr><td>低于基线 −0.3 点 → 红</td><td>掉下来就得说，不许只打黄字</td></tr>
+      <tr><td><strong>高于基线 +0.3 点 → 也红</strong></td><td>涨了必须重钉，否则基线腐烂成低值，下次掉回去没人发现</td></tr>
+      <tr><td>基线缺/坏、摘要缺、<code>Total</code> 读不出、分母 0 → 全红</td><td>没钉基线不是没退化，没看不是没问题</td></tr>
+      <tr><td><code>--update --reason</code> 只许抬高</td><td>「掉下来顺手重钉一次就绿了」这条路被自检第 11 条堵住</td></tr>
+    </table>
+
+    <p>读数：<code>--selftest</code> <strong>11/11</strong>；正跑 <code>rc=0</code>（<code>✓ 覆盖率 93.08%（2489/2674）在基线 93.08% 的 ±0.3 点内</code>）；真形状负向：摘要改 <code>2400/2674</code> → <code>✗ 覆盖率 89.75%（2400/2674）比基线 93.08% 掉了 3.33 点（容差 0.3）—— 掉了就得说，不许只打黄字</code>，<code>NEG_RC=1</code>，恢复后 <code>BACK_RC=0</code>。<strong>判据能判假。</strong></p>
+
+    <h3>83.2 一条刻意留的边界：不进 CI</h3>
+
+    <p>CI 的覆盖率是 <strong>js 口径</strong>（基线 86.9%、线 85%、同样只 <code>::warning::</code>），本机是 <strong>native 口径 + <code>moon coverage report</code></strong>。两个数字不是同一件事——把其中一个的基线拿去判另一个，就是「同一地址两个含义」（D142 的教训）。所以 G27 只在本地全量门禁里跑，<code>TESTING.md</code> §5 的 CI 列写「不进 CI」，并写明理由。</p>
+
+    <p><strong>边界四条</strong>：① 只判总量比例，判不了「哪几行没测到」（G7 的 caret 清单管）；② 不跑测试、只读 G7 的摘要，所以必须排在 G7 之后；③ <code>tolerance=0.3</code> 是抗抖动带宽，设 0 会把门禁变成掷骰子；④ 四份清单升到 <strong>27 道</strong>。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
