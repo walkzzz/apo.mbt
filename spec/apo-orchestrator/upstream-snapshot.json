@@ -1,15 +1,15 @@
 {
   "project": "walkzzz/apo.mbt",
-  "collectedAt": "2026-12-30T13:17:08+08:00",
+  "collectedAt": "2026-12-30T14:08:25+08:00",
   "watch": [
     {
       "name": "mtest",
       "behind": 0,
-      "ahead": 2,
-      "head": "abc92b3",
-      "remoteHead": "f394e62",
-      "tagLocal": "v0.1.94",
-      "tagRemote": "v0.1.93",
+      "ahead": 0,
+      "head": "8af22b4",
+      "remoteHead": "8af22b4",
+      "tagLocal": "v0.1.95",
+      "tagRemote": "v0.1.95",
       "path": "D:\\forMoonbit365\\MTestFramework"
     }
   ],
@@ -18,7 +18,7 @@
       "name": "mtest",
       "module": "walkzzz/mtest",
       "pinned": "0.1.91",
-      "upstreamVersion": "0.1.94",
+      "upstreamVersion": "0.1.95",
       "driftWhy": "本仓库钉 0.1.91，上游本地是 0.1.94（领先 2 个提交、tag v0.1.94 未推送）；0.1.94 还没发到 mooncakes——moon add walkzzz/mtest@0.1.94 报 no version，所以钉的只能是已发布的最新",
       "driftWaitFor": "0.1.94 发布到 mooncakes 后升依赖（moon add）+ 重跑 G24（用例数基线可能变）+ 把这条 drift 删掉"
     }
@@ -35,6 +35,12 @@
       "against": "walkzzz/mtest 0.1.91",
       "repro": "mkdir -p cmd/mtest && printf 'fn main { println(\"x\") }' > cmd/mtest/main.mbt && moon check --target native --deny-warn",
       "issue": "https://github.com/walkzzz/MTestFramework/issues/7"
+    },
+    {
+      "id": "MT-003",
+      "against": "walkzzz/mtest 0.1.91",
+      "repro": "test -f moon.mod || echo \"根上没有 moon.mod（模块在 mtest/ 子目录）\"",
+      "issue": "https://github.com/walkzzz/MTestFramework/issues/15"
     }
   ],
   "closedItems": [],

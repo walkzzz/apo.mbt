@@ -4601,3 +4601,11 @@ mtest 没有 `moon test --xxx` 那样的开关，也没有配置文件。它的�
 全量门禁跑了两遍：第一遍跑到末尾打印 `全部质量门禁通过（TESTING.md §3）`，第二遍单独截到 **`rc=0`**；两遍日志里没有一条 `✗`（分离进程下第一遍的退出码没截到，所以这里不写它，只写看到的）。G26 在两遍里都是 `✓ 上游账本判据自检 10/10条` + `✓ 上游 1 个都最新（behind=0），2 条开着的缺口都带 against+repro，0 条已关`。
 
 推送 `195c9a8` 后 `ci_status.sh --expect-sha 195c9a8 --wait 900` 读到：`stable_check.yml #116` success **6m 11s**、`ui_gate.yml #109` success **1m 59s**、`pages-deploy.yml #116` success **39s**，三条 success、退出码 0。`stable_check` 这一条从 2m24s 涨到 6m11s（冷缓存），没有失败——**变慢不是变红**。
+
+### 出站第三条：MT-003 → `walkzzz/MTestFramework#15`
+
+本轮撞出来的第二个读数陷阱（D153 的第二条）本身也是一条**上游缺口**，所以照 csiv 三步的第 3 步交出去：`csiv upstream report --upstream walkzzz/MTestFramework --findings _build/findings_mtest2.json --submit`。
+
+**MT-003**：仓库根没有 `moon.mod`——模块在 `mtest/` 子目录，下游按「仓库根 > `moon.mod` > `version`」取元数据会拿到空串。空串在判据里既可能是「没前进」也可能是「没看过」，两种读法都错；本仓库的 G26 首版就是这么红在 `依赖「mtest」没比出钉的版本/上游版本（钉的=0.1.91 上游='')`，改成「根 → 模块名同名子目录」多路径探测后才比出 `0.1.91 vs 0.1.94`。复现：`test -f moon.mod || echo "根上没有 moon.mod（模块在 mtest/ 子目录）"`。落点 **#15**，账本按 `repo+id` 记账（草稿与已发两条合并，已发那条带 `issue`）。
+
+读数：`upstream_check.sh --refresh` → `上游 1 个 / 依赖 1 条 / 开着 3 条 / 已关 0 条`；`judge` `rc=0`（`✓ 上游 1 个都最新（behind=0），3 条开着的缺口都带 against+repro，0 条已关`）。

@@ -592,3 +592,4 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 边界：判不了「上游会怎么处理那条 issue」；**不自动回上游**（回「已修」要上游新版本 + `fixedIn`，走 csiv 关单口径）；`behind=0` 只是「读得到且没落后」，读不到本地工作树判红；7 天过期是刻意的。
   - 未决：G24/G25/G26 是否进 CI；7 条参数化用例是否归 `state-machine` suite（MT-001 动机）；**D106**（`AUDIT_PERSIST` 该接线还是该删）待人拍板；csiv 零条时 `asOf` 为空要不要作第三条缺口。
   - 全量门禁两遍：第一遍打印 `全部质量门禁通过`（分离进程，退出码未截到），第二遍 **`rc=0`**；两遍均无 `✗`。提交 `195c9a8` 后 `ci_status.sh --expect-sha 195c9a8 --wait 900` 读到 `stable_check #116` success 6m11s / `ui_gate #109` success 1m59s / `pages-deploy #116` success 39s，三条 success、退出码 0（`stable_check` 6m11s 是冷缓存变慢，不是变红）。
+  - 出站第三条（用户「重新把缺口提交」的延续）：`csiv upstream report --upstream walkzzz/MTestFramework --findings _build/findings_mtest2.json --submit` → **MT-003**「仓库根没有 `moon.mod`：模块在 `mtest/` 子目录，下游按仓库根读版本读不到」→ `walkzzz/MTestFramework#15`（复现 `test -f moon.mod || echo ...`；本仓库 G26 首版就是这么红在 upstreamVersion 读成空）。刷新后 `开着 3 条`，`judge rc=0`。
