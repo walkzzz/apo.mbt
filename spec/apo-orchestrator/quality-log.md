@@ -4741,6 +4741,10 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 
 **未决**：① G24（要真编译）与 G25/G26（要 `gh`+网络 / 本地上游工作树）是否也搬进 CI；② 两份覆盖率基线的 `tolerance` 是否都收到 0.1；③ D106（`AUDIT_PERSIST`）仍悬，改动面波及 Lean 13 态与 33 条定理、`check_proof.sh` 12 条自检 fixture、`mtest_suite` 的 `BASE_CASES`。
 
+**远端（`611e295`，`ci_status.sh --expect-sha 611e295 --wait 900` 退出码 0）**：`pages-deploy #127` success 48s / `stable_check #127` success **6m 16s**（比上一轮的 2m 17s 多出的正是新 job）/ `ui_gate #120` success 1m 59s。`doc-gates` job 自己是 **success，9 秒**（10:10:00 → 10:10:09），日志里八道门禁一行一道全绿，末两行就是 G29 的读数（`CI 上跑 19 道` / `本地独有 10 道，每条都写了为什么`）——**账在 CI 上自己对上了**。
+
+**而这一跑同时交出了下一轮的题目**：doc-gates 里 G19 打印的是「✓ 全仓没有第三张状态文案表（**0 条**中文映射）」——本机是 26 条。把它读成「干净」就等于把一张破网当成好网（成为第八十五轮 / D157）。
+
 ### 第八十五轮（T101）：网破了不能读成没鱼（D157）
 
 **这一条不是选题选出来的，是 T100 的 CI 日志自己交出来的。** 第八十四轮把八道只读门禁搬进 `stable_check.yml` 的 `doc-gates` job，`#127` 那一跑的日志里躺着：
@@ -4772,3 +4776,5 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 ```
 
 `check_gate_table.sh` 判绿（29 道），`check_doc_structure.sh` 判绿（79 个二级标题 / 80 个轮次 / 报告 1..86）。
+
+**远端（`99b5ac2`，退出码 0）**：`pages-deploy #128` success 39s / `stable_check #128` success 10m 59s（排队占大头，D135）/ `ui_gate #121` success 1m 44s。`doc-gates` job success，9 秒，日志里 G19 打的是 **`✓ 全仓没有第三张状态文案表（26 条中文映射，全在这两个函数里）`——ubuntu 上终于也数到 26 条**。同一份脚本、同一份仓库：修之前 ubuntu 报 0、本机报 26，两边都绿；修之后两边都 26、都绿。**这就是 D157 关掉的样子**。
