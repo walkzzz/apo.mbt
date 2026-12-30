@@ -4609,3 +4609,13 @@ mtest 没有 `moon test --xxx` 那样的开关，也没有配置文件。它的�
 **MT-003**：仓库根没有 `moon.mod`——模块在 `mtest/` 子目录，下游按「仓库根 > `moon.mod` > `version`」取元数据会拿到空串。空串在判据里既可能是「没前进」也可能是「没看过」，两种读法都错；本仓库的 G26 首版就是这么红在 `依赖「mtest」没比出钉的版本/上游版本（钉的=0.1.91 上游='')`，改成「根 → 模块名同名子目录」多路径探测后才比出 `0.1.91 vs 0.1.94`。复现：`test -f moon.mod || echo "根上没有 moon.mod（模块在 mtest/ 子目录）"`。落点 **#15**，账本按 `repo+id` 记账（草稿与已发两条合并，已发那条带 `issue`）。
 
 读数：`upstream_check.sh --refresh` → `上游 1 个 / 依赖 1 条 / 开着 3 条 / 已关 0 条`；`judge` `rc=0`（`✓ 上游 1 个都最新（behind=0），3 条开着的缺口都带 against+repro，0 条已关`）。
+
+三次提交的远端读数（都是 `ci_status.sh --expect-sha <sha> --wait 900`，退出码均为 0）：
+
+| 提交 | stable_check | ui_gate | pages-deploy |
+|---|---|---|---|
+| `195c9a8`（T097 G26 本体） | #116 success 6m 11s | #109 success 1m 59s | #116 success 39s |
+| `5772f1e`（T097b 读数回写） | #117 success 11m 5s | #110 success 1m 45s | #117 success 42s |
+| `fc5cd89`（T097c 出站 MT-003） | #118 success 2m 17s | #111 success 1m 51s | #118 success 46s |
+
+`stable_check` 那条 11m 5s 是冷缓存 + 排队，下一次同类改动回 2m 17s——**波动看时长没有意义，只看到底 success 还是 failure**。
