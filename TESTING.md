@@ -1905,6 +1905,10 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 
 **附带 D148**：`测试系统落地报告-apo.html` §77 的标题原写「第七十五轮」，而那一节是 T092 = **第七十六轮**。报告的人工标题没人核号，本轮顺手改正——手上看见才改的，没有新增判据。
 
+**远端（`510166f`）**：`stable_check.yml #111` success 1m58s、`ui_gate.yml #104` success 1m52s、`pages-deploy.yml #111` success 40s（`--expect-sha 510166f --wait 900`，退出码 0）——G23 在真实 runner 上也是绿的，本机与远端读的是同一份清单。
+
+**顺手归因了一次旧红**：`9bd7396`（T093c）的 `stable_check.yml #110` failure 15m03s 是**平台侧 server-all**（6/6 job 报 `Internal server error`，macOS 另带 `runner-not-acquired`，903s = 成功中位数的 7.2×），不是门禁结论。**docs-only 提交也会红在平台上，别把那条读成代码回归。**
+
 ## 7. 规范漂移迁移说明
 
 `dev-workflow.md` 描述的是 `image.mbt`（image.codec、PNG 滤波、11 环发版、`scripts/check_*.mjs` 等），与 `walkzzz/apo` 无关，属于「规范层漂移」——团队若照其执行会引用不存在的命令。处理方式：

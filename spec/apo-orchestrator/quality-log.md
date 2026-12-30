@@ -4463,3 +4463,19 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 ### 附带：一处编号写错（D148）
 
 `测试系统落地报告-apo.html` §77 的标题写的是「第七十五轮：排队 15 分钟不是没有结论」，而那一节是 T092 = **第七十六轮**（`quality-log.md` 第七十六轮、`TESTING.md` §6.53）。报告的人工标题没人核过号。本轮顺手改正为第七十六轮——这是**手上看见才改的**，不是新判据；报告标题里的轮次要不要进 G20，未定。
+
+### 收尾：远端三条绿（`510166f`）
+
+推送 `510166f` 后 `scripts/ci_status.sh --expect-sha 510166f --wait 900`：第 1–5 次复查都还在跑（`stable_check` in_progress、`pages-deploy` queued），第 6 次拿到全部结论——
+
+| workflow | run | 结论 | 时长 |
+| --- | --- | --- | --- |
+| `stable_check.yml` | #111 | success | 1m 58s |
+| `ui_gate.yml` | #104 | success | 1m 52s |
+| `pages-deploy.yml` | #111 | success | 40s |
+
+三条都对着 `510166f`，退出码 0。G23 正是这一轮新加的那一道，它在真实 runner 上也跑绿了——本机与远端读的是同一份清单。
+
+**顺手归因了一次旧红**：上一次推送 `9bd7396`（T093c 那句「远端已绿」）的 `stable_check.yml #110` 是 **failure 15m03s**。`--run 110 --workflow stable_check.yml --steps` 给出：**平台侧 server-all**，6/6 job 报 `Internal server error`（macOS 另带 `runner-not-acquired` / `capacity`），903s 是同一 workflow 成功 run 中位数 125s 的 7.2×。也就是说 T093c 那次推送**本身是红的，只是红在平台侧**——上一轮写的「远端三条绿」说的是 `f462367`，对得起它自己的读法，但那之后平台又坏过一次。这条记在这里，免得下次翻 `git log` 把「docs-only 提交也红」读成代码回归。
+
+这一轮真正学到的：**清单是断言，不是备注**。四处都在断言「一共有几道门禁」，四处都没人读，于是四个数各说各的——而每轮真正在跑的永远是第五个数（脚本里的 `step` 行）。
