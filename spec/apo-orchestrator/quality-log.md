@@ -4564,3 +4564,10 @@ mtest 没有 `moon test --xxx` 那样的开关，也没有配置文件。它的�
 **边界（四条）**：① G25 **不联网**，只判快照——拉数据是开工第一步的 `--refresh`，所以 CI 里不进这条（`TESTING.md §5` 的 CI 列写「不进 CI」）；② 判不了「这条 issue 说得对不对」，只判「有没有出口、修了有没有带证据的回复」；③ 判不了「回复发没发出去」——草稿与已发在 csiv 账本里是两种状态，发要显式 `--submit`；④ 7 天过期是刻意的：陈快照等于没看，宁可红。
 
 **未决**：① 零条时 csiv 的 `asOf` 为空，我们用自带的 `collectedAt` 兜底；要不要给 csiv 提这条（作为第三条缺口）未定；② G25 是否进 CI 未定；③ **D106**（`AUDIT_PERSIST` 该接线还是该删）仍待人拍板。
+
+### 远端：两次提交、六条绿（`3361124` / `4eac006`）
+
+- `3361124`（T095，接入 mtest）：`stable_check.yml #113` success 1m55s、`ui_gate.yml #106` success 1m55s、`pages-deploy.yml #113` success 57s。
+- `4eac006`（T096，收件箱闭环）：`stable_check.yml #114` success 1m53s、`ui_gate.yml #107` success 1m53s、`pages-deploy.yml #114` success 49s。
+
+`ci_status.sh --expect-sha <sha> --wait 900` 两次退出码都是 0（G24、G25 标了「不进 CI」，所以远端仍是原来那三条；本机与远端跑的不是同一批门禁，这一点写在 `TESTING.md §5` 的 CI 列里）。
