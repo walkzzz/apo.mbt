@@ -4014,6 +4014,70 @@ SELFTEST: docstruct 13</code></pre>
     <div class="callout">
       <p>这一轮真正学到的：<strong>清单是断言，不是备注</strong>。四处都在断言「一共有几道门禁」，四处都没人读，于是四个数各说各的——而每轮真正在跑的永远是第五个数（脚本里的 <code>step</code> 行）。</p>
     </div>
+    <section>
+    <h2><span class="n">80</span>第七十九轮：把测试框架接进来——「接上了」不等于「跑过了」</h2>
+
+    <p><code>walkzzz/mtest</code> 0.1.91 已在本机仓库发布成功（<code>moon publish</code> 的 zip 打包、解压、二次 <code>moon check</code> 全过，末行 <code>Server status: 200 OK</code>）。这一轮把它接进 apo.mbt。仓库里原有的 <code>moon test</code>（G4）不动——两者不是替代关系：<strong><code>moon test</code> 是编译期快通道，mtest 是一套带注册表、fixture、插件总线与 gate 决策的运行时框架</strong>。</p>
+
+    <h3>80.1 装载协议：mtest 认的不是配置，是一个导出函数</h3>
+
+    <p>mtest 没有 <code>moon test --xxx</code> 那样的开关，也没有配置文件。它的装载方式是约定：<strong>找导出 <code>pub fn mtest_register(registry: TestRegistry, fixtures: FixtureRegistry)</code> 的包</strong>，由 runner 把注册表交过去。所以「接入」= 造一个这样的包 + 一个装配入口。落地共五件：</p>
+
+    <table>
+      <tr><th>#</th><th>东西</th><th>形状</th></tr>
+      <tr><td>①</td><td><code>mtest_suite/</code></td><td><code>supported_targets = "native"</code>；<code>suite.mbt</code> 导出 <code>mtest_register</code>，注册 <strong>12 个用例</strong>——十三态出边表 1 条、迁移真值 7 条参数化、审计 2 条、任务 2 条</td></tr>
+      <tr><td>②</td><td><code>cmd/mtest_runner/</code></td><td><code>pkgtype(kind: "executable")</code> + native；装 <code>TestRegistry</code> / <code>FixtureRegistry</code> / <code>PluginBus</code> / <code>RunOptions</code>，跑完 <code>@env.exit(summary.gate().exit_code())</code>；另留 <code>APO_MTEST_EMPTY=1</code> 空执行探针</td></tr>
+      <tr><td>③</td><td><code>scripts/mtest_suite.sh</code></td><td>新门禁 <strong>G24</strong>：判「真跑过」而不是「编译过」</td></tr>
+      <tr><td>④</td><td><code>quality_gate.sh</code></td><td>头部清单 +1 行，末尾 +2 块（先 <code>--selftest</code> 再正跑）</td></tr>
+      <tr><td>⑤</td><td>四份清单</td><td>升到 <strong>24 道</strong>（README §5 / dev-workflow §1 散文与 §2 表 / TESTING §5 子集 23 道）——接进来就必须同时把 G23 的账对上</td></tr>
+    </table>
+
+    <h3>80.2 四次编译期教训：照着直觉写会失败</h3>
+
+    <table>
+      <tr><th>直觉写法</th><th>实际</th></tr>
+      <tr><td>包叫 <code>cmd/mtest</code></td><td>黑盒测试把本包隐式别名成 <code>@mtest</code>，与框架的 <code>@mtest</code> 撞名 → <strong>0029 warning</strong>，在 <code>--deny-warn</code> 下是红的。改名 <code>cmd/mtest_runner</code></td></tr>
+      <tr><td>普通包里写 <code>fn main</code></td><td><strong>4069</strong>「Unexpected main function in the non-main package」——必须 <code>pkgtype(kind: "executable")</code></td></tr>
+      <tr><td>不写 <code>supported_targets</code></td><td>wasm-gc / js 也去编整条 mtest 依赖链（<code>mizchi/webdriver</code>、<code>hongweifei/lua</code>），白白拖慢 G3</td></tr>
+      <tr><td><code>@test.assert_true</code></td><td><strong>不存在</strong>。core/test 只有 <code>assert_eq</code> / <code>assert_not_eq</code> / <code>assert_raise</code> / <code>expect_error</code> / <code>fail</code> → 自写 <code>check(cond, msg)</code> 走 <code>assert_eq</code></td></tr>
+      <tr><td><code>add_case(meta, fn { … })</code></td><td><code>fn { }</code> 匿名闭包这个版本<strong>解析失败</strong> → 用例体一律写成具名函数，再按名字传</td></tr>
+      <tr><td><code>add_parametrized</code> 想「逐行配对」</td><td>axes 是 <strong>笛卡尔积</strong> <code>Array[(轴名, Array[值])]</code> → 逐行要用 <code>add_parametrized(name, Array[String], (String) -&gt; Unit raise)</code></td></tr>
+    </table>
+
+    <h3>80.3 G24 判什么：数出来的数字，不是「跑起来了」</h3>
+
+    <p><code>judge()</code> 六条红因：读不到 <code>total</code> / runner 非 0 / <code>total ≤ 0</code> / <code>total ≠ 基线 12</code> / <code>failed ≠ 0</code> / <code>passed ≠ total</code>；正跑另加三条实事——日志里 <code>[PASSED]</code> 行数必须等于 12、最后再跑一次空执行探针必须被 <code>summary.gate()</code> BLOCK（退出码非 0）、三目标静态检查不许有新警。自检六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符。</p>
+
+    <div class="callout">
+      <p><strong>D149</strong>：<strong>「接上了」是假绿。</strong>三种病都能让整条链全绿——注册表是空的（<strong>0 个用例</strong>）、用例名过滤写错（<strong>一个都没跑</strong>）、runner 只 <code>println</code> 不 <code>exit</code>（<strong>退出码永远 0</strong>）。三者共同点：编译通过、进程正常结束、日志有字。所以判据必须是「数字对得上基线」，而不是「跑起来了」——这也是先数 <code>total</code>、再数 <code>[PASSED]</code> 行数、最后单跑一次空执行的原因：<strong>零用例不是绿</strong>。</p>
+    </div>
+
+    <h3>80.4 读数与一次真形状负向</h3>
+
+    <table>
+      <tr><th>读数</th><th>值</th></tr>
+      <tr><td><code>moon run cmd/mtest_runner --target native</code></td><td><code>12 run, 0 failed</code>（<code>total=12 passed=12 failed=0</code>）</td></tr>
+      <tr><td><code>APO_MTEST_EMPTY=1</code>（空注册表）</td><td><code>0 run, 0 failed</code>，退出码 <strong>1</strong>（BLOCK）</td></tr>
+      <tr><td>G24 <code>--selftest</code></td><td><strong>6/6</strong></td></tr>
+      <tr><td>三目标 <code>moon check --deny-warn</code></td><td>0 错 0 警</td></tr>
+      <tr><td>四份清单</td><td><strong>24 道</strong>，G23 判绿（TESTING §5 子集 23 道）</td></tr>
+    </table>
+
+    <p><strong>真形状负向</strong>：把真值表里 <code>("COMPLETED-&gt;ABORTED", …, false)</code> 改成 <code>true</code>，再跑——退出码 <strong>1</strong>，日志点名 <code>FAILED default::迁移合法性[COMPLETED-&gt;ABORTED]</code> 与「应合法，却被判非法」。恢复原文件后 rc=0，12 用例回全过。<strong>判据能判假，不是自说自话。</strong></p>
+
+    <p><strong>本轮自己也撞了一次墙</strong>：全量门禁第一遍 <strong>rc=1，红在 G1</strong>——三个新 <code>.mbt</code> 没 <code>moon fmt</code>。fmt 之后重跑 rc=0。教训不是「忘了 fmt」，而是<strong>新包落地第一件事是 fmt，再进 gate</strong>；G1 尽到了它自己的职责。</p>
+
+    <h3>80.5 同一轮发现的第二条：覆盖率从 93.3% 掉到 87.5%（D150）</h3>
+
+    <p>门禁 <code>rc=0</code> 不等于这一轮没伤到东西。G7 打出 <code>! 覆盖率 87.5% 低于告警线 90%（基线 93.9%）</code>——它按设计只告警，所以整轮的勾还是绿的。<code>coverage-summary.txt</code> 里两条读数把原因写死了：<code>mtest_suite\suite.mbt: 0/152</code>、<code>cmd\mtest_runner\main.mbt: 0/14</code>，正好 166 行。<strong>覆盖率是在 <code>moon test</code> 下采集的，而 mtest 的用例体在 <code>cmd/mtest_runner</code> 里执行</strong>——两条通道，一条被计、一条不计。</p>
+
+    <p>修法：<code>mtest_suite/suite_wbtest.mbt</code>——注册一次（顺带覆盖 <code>register_*</code> 与 <code>add_parametrized</code> 的映射闭包），把 12 个用例体逐个直接调用，再加一条专打「未知状态名 / 未知迁移名必须被拒绝」的用例（那两个拒绝分支原本永不执行）。读数：<code>suite.mbt</code> <strong>149/152</strong>（剩 3 行是 <code>@test.fail</code> 的不可达分支）、<code>moon test</code> 264 → <strong>266</strong> 全过、覆盖率回到 <strong>93.1%</strong>（2489/2674）。</p>
+
+    <p>剩下 0.2 个点全在 <code>cmd\mtest_runner\main.mbt: 0/14</code>：可执行入口最后一句就是 <code>@env.exit</code>，在 <code>moon test</code> 里跑它会把测试进程杀掉——<strong>结构上不可覆盖，不是漏测</strong>。D149 与 D150 是一对：<strong>D149 说「跑起来了不算跑过」，D150 说「跑过了也可能不计」</strong>。</p>
+
+    <p><strong>边界四条</strong>：① 判得了「12 个用例都跑过且都过」，判不了覆盖是否够（归 G7）；② <code>BASE_CASES=12</code> 是常量，增删用例必须同步改，刻意让「加用例」被看见一次；③ 与 <code>moon test</code> 并行两条通道，G4 不变强也不变弱，用例重叠是刻意的（快通道 vs 装配通道）；④ G24 <strong>不进 CI</strong>（native 编译 webdriver/lua 性价比低），远端仍只跑原有三条 workflow。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

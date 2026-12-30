@@ -18,6 +18,7 @@
 #   / G21 命令表四方对照（help 表 + parse 分支 + README + 规范 FR-002；D132 的护栏）
 #   / G22 工具链版本对照（moon-toolchain.txt / 装完即比对 / composite 不许复活 / 本机 moon；D138 的护栏）
 #   / G23 门禁清单对照（本文件头部 + README + dev-workflow + TESTING 与实跑 step 对表；D140 的护栏）
+#   / G24 mtest 验收套件（moon run cmd/mtest_runner：用例数对基线 12 / 空注册表必须 BLOCK；T095）
 #
 # 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
 # 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
@@ -452,6 +453,16 @@ bash scripts/check_gate_table.sh --selftest > _build/gate_gatetable_selftest.log
 bash scripts/check_gate_table.sh > _build/gate_gatetable.log 2>&1 \
   && pass "$(grep -m1 '^✓ 门禁清单与脚本一致' _build/gate_gatetable.log | sed 's/^✓ //')" \
   || fail "门禁清单有漂移（见 _build/gate_gatetable.log；清单确实变了要同步改四处，别只改一处）"
+
+# G24（T095）：把 mtest 接进来之后，「接上了」是个假绿——注册表空了、过滤写错，
+# 都是 0 个用例全绿。判据与边界写在 scripts/mtest_suite.sh 头部。
+step "G24 mtest 验收套件（mtest_suite.sh：真编译真跑 cmd/mtest_runner / 用例数对基线 / 空执行必须 BLOCK）"
+bash scripts/mtest_suite.sh --selftest > _build/gate_mtest_selftest.log 2>&1 \
+  && pass "mtest 套件自检 $(grep -m1 '^SELFTEST: mtest' _build/gate_mtest_selftest.log | sed 's/^SELFTEST: mtest //')条" \
+  || fail "mtest 套件自检不过（见 _build/gate_mtest_selftest.log）"
+bash scripts/mtest_suite.sh > _build/gate_mtest.log 2>&1 \
+  && pass "$(grep -m1 '^✓ mtest 套件与 moontest 并存' _build/gate_mtest.log | sed 's/^✓ //')" \
+  || fail "mtest 套件不通过（见 _build/gate_mtest.log 与 _build/mtest_suite.log）"
 
 echo ""
 echo "============================================"

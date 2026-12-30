@@ -4479,3 +4479,60 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **顺手归因了一次旧红**：上一次推送 `9bd7396`（T093c 那句「远端已绿」）的 `stable_check.yml #110` 是 **failure 15m03s**。`--run 110 --workflow stable_check.yml --steps` 给出：**平台侧 server-all**，6/6 job 报 `Internal server error`（macOS 另带 `runner-not-acquired` / `capacity`），903s 是同一 workflow 成功 run 中位数 125s 的 7.2×。也就是说 T093c 那次推送**本身是红的，只是红在平台侧**——上一轮写的「远端三条绿」说的是 `f462367`，对得起它自己的读法，但那之后平台又坏过一次。这条记在这里，免得下次翻 `git log` 把「docs-only 提交也红」读成代码回归。
 
 这一轮真正学到的：**清单是断言，不是备注**。四处都在断言「一共有几道门禁」，四处都没人读，于是四个数各说各的——而每轮真正在跑的永远是第五个数（脚本里的 `step` 行）。
+
+## 第七十九轮（T095）：把测试框架接进来——「接上了」不等于「跑过了」
+
+**起因**：用户说「接入 测试框架」，并贴了 `D:\forMoonbit365\MTestFramework\mtest` 上 `moon publish` 的完整输出：`walkzzz-mtest-0.1.91.zip` 打包、解压、在解压目录里再 `moon check` 全过，最后一行 `Server status: 200 OK`。所以这一轮不是「要不要接」，而是**接进来之后，怎么证明它真的在跑**。仓库原有 `moon test`（G4）没动——两者不是替代关系：`moon test` 是编译期快通道，mtest 是一套带注册表、fixture、插件总线、gate 决策的运行时框架。
+
+### 发现协议：mtest 认的不是配置，是一个导出函数
+
+mtest 没有 `moon test --xxx` 那样的开关，也没有配置文件。它的装载方式是约定：**找导出 `pub fn mtest_register(registry: TestRegistry, fixtures: FixtureRegistry)` 的包**，runner 自己把注册表交过去。所以「接入」= 造一个这样的包 + 一个把三件东西（注册表 / fixture 表 / 插件总线）装起来的可执行入口。
+
+五件套落地：
+
+1. `mtest_suite/`：`moon.pkg` 里 `supported_targets = "native"`，import `walkzzz/mtest` + `walkzzz/apo/core/{audit,crypto,task,types}` + `moonbitlang/core/test`；`suite.mbt` 导出 `mtest_register`，注册 **12 个用例**——1 个「十三态都有出边表、两个终态没有出边」、7 条参数化的迁移合法性真值（`from -> to` 逐行配对）、审计 2 条（创世 + 逐条接前哈希校验通过 / 篡改内容被定位到具体那一条）、任务 2 条（根与子任务编号自增且父引用正确 / 非法迁移被拒且合法迁移真的落库）。
+2. `cmd/mtest_runner/`：`pkgtype(kind: "executable")` + native。`TestRegistry::new` / `FixtureRegistry::new` / `PluginBus::new` / `RunOptions::new().with_verbose(true)` → `run_with_plugins(...)` → `render_summary(summary, true)` → `@env.exit(summary.gate().exit_code())`。另留一个**空执行探针**开关 `APO_MTEST_EMPTY=1`：跳过注册，跑空表。
+3. `scripts/mtest_suite.sh`（**G24**）。
+4. `quality_gate.sh` 接线：头部清单加一行，文件末尾加两块（先 `--selftest` 再正跑）。
+5. 四份清单升到 **24 道**（README §5 / dev-workflow §1 散文与 §2 表 / TESTING §5 子集 23 道）——接进来就要同时把 G23 的账对上，否则 G23 立刻红。
+
+### 四次编译期教训：照着直觉写会失败
+
+- **包名不能叫 `cmd/mtest`**：黑盒测试会把本包隐式别名成 `@mtest`，与框架的 `@mtest` 撞名，触发 0029 warning；`--deny-warn` 下这是红的。改名 `cmd/mtest_runner`。
+- **`fn main` 必须在 `pkgtype(kind: "executable")` 的包里**，否则 4069「Unexpected main function in the non-main package」。
+- **`supported_targets = "native"` 不写**，wasm-gc / js 两个目标也会去编整条 mtest 依赖链（`mizchi/webdriver`、`hongweifei/lua`），白白拖慢 G3。
+- **`@test.assert_true` 不存在**：`moonbitlang/core/test` 只有 `assert_eq` / `assert_not_eq` / `assert_raise` / `expect_error` / `fail`。于是自写 `check(cond, msg)` 走 `assert_eq`。另外三条同类坑：`fn { }` 匿名闭包在这个版本**直接解析失败**，用例体一律写成具名函数再按名字传；`add_parametrized` 的 axes 是**笛卡尔积** `Array[(轴名, Array[值])]`，要「逐行配对」得用 `add_parametrized(name, Array[String], (String) -> Unit raise)`；`@env.get_env_var` 回 `String?`，只能与 `None` 比，不能与 `""` 比。
+
+### G24 的判据：数出来的数字，不是「跑起来了」
+
+`judge()` 六条红因：读不到 `total` / runner 非 0 / `total ≤ 0`（**零用例不是绿**）/ `total ≠ 基线 12` / `failed ≠ 0` / `passed ≠ total`。正跑另外三条实事：日志里 `^\[PASSED\]` 行数必须等于 12；最后再跑一次 `APO_MTEST_EMPTY=1`，mtest 的 `summary.gate()` 必须 BLOCK，即退出码非 0。`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符。
+
+读数：`moon run cmd/mtest_runner --target native` → `12 run, 0 failed`、`total=12 passed=12 failed=0`；`APO_MTEST_EMPTY=1` → `0 run, 0 failed` 且 `EMPTY_RC=1`；三目标 `moon check --deny-warn` 全 0 错 0 警。
+
+### 真形状负向：判据能判假
+
+把真值表里 `("COMPLETED->ABORTED", …, false)` 改成 `true`（即把一个「应判非法」写成「应判合法」），再跑：退出码 **1**，日志出现 `FAILED default::迁移合法性[COMPLETED->ABORTED]` 与 `FAILED: COMPLETED -> ABORTED 应合法，却被判非法`。恢复原文件后 `BACK_RC=0`，12 用例回到全过。这说明 G24 不是「只要 runner 能启动就绿」。
+
+### 本轮登记的缺陷：D149 ——「接上了」是假绿
+
+三种病都能让整条链**全绿**：① 注册表是空的（0 个用例）；② 用例名过滤写错（一个都没跑）；③ runner 只 `println` 不 `exit`（退出码永远 0）。三者共同点：**编译通过、进程正常结束、日志有字**。所以判据必须是「数出来的数字对得上基线」，而不是「跑起来了」。这也是 G24 为什么要先数 `total`、再数 `[PASSED]` 行数、最后单跑一次空执行——空表必须是红的。D149 已写进 `README.md` 的 G24 行与 `mtest_suite.sh` 头部注释。
+
+### 本轮我自己撞的墙：全量门禁第一遍红在 G1
+
+第一遍 `quality_gate.sh` 退出码 1，失败点不在 G24，而在 **G1**：新写的三个 `.mbt` 没 `moon fmt`。`moon fmt` 之后 `moon fmt --check` 绿，重跑全量 rc=0。教训不是「忘了 fmt」，而是**新包落地第一件事是 fmt，再进 gate**；G1 抓到了，说明这道门禁对它自己的职责是尽责的。而 `rc=0` 也不等于没伤到东西——下面那条 D150 就是在绿勾底下发现的。顺带发现 `moon fmt` 把 `core/engine/execution.mbt`、`shell/ui/view.mbt` 的 mtime 也重写了，但 `git diff` 为空、只有 LF/CRLF 提示，`git update-index --refresh` 后 status 干净——**不是内容改动，别把它当成本轮改了两个引擎文件**。
+
+### D150：新包一落地，覆盖率从 93.3% 掉到 87.5%
+
+门禁跑绿（`rc=0`）不等于这一轮没伤到东西。**G7 在 run2 打出 `! 覆盖率 87.5% 低于告警线 90%（基线 93.9%）`**——它按设计只告警，所以整轮仍 `rc=0`，勾是绿的。查 `_build/coverage-summary.txt`：`mtest_suite\suite.mbt: 0/152`、`cmd\mtest_runner\main.mbt: 0/14`，正好 166 行。根因很直白：**覆盖率是在 `moon test` 下采集的，而 mtest 的用例体由 `cmd/mtest_runner` 执行**——两条执行通道，一条被计、一条不计，于是新包的代码在覆盖率眼里是「从未执行」。这也是本案与 D149 的对称面：D149 说「跑起来了不算跑过」，D150 说「**跑过了也可能不计**」。
+
+修法：加 `mtest_suite/suite_wbtest.mbt`（2 个白盒用例，在 `moon test` 里跑）——注册一次（顺带覆盖 `register_*` 与 `add_parametrized` 的映射闭包），再把 12 个用例体逐个直接调用；另加一条专打「未知状态名 / 未知迁移名必须被拒绝」的用例，`status_of` 与 `transition_expect` 的拒绝分支原本一次都不会执行。读数：`mtest_suite\suite.mbt: 149/152`（剩 3 行是 `@test.fail` 的不可达分支），`moon test` 从 264 涨到 **266** 全过，覆盖率回到 **93.1%**（2489/2674，≥ 告警线 90%）。
+
+还差的 0.2 个点全在 `cmd\mtest_runner\main.mbt: 0/14`：那是可执行入口，最后一句就是 `@env.exit`，在 `moon test` 里跑它会把测试进程直接杀掉。**这 14 行属于「结构上不可被 moon test 覆盖」，不是漏测**——写在这里，免得下次看到 93.1% 又去找「哪段代码没测」。
+
+### 边界（四条）
+
+① G24 判得了「12 个用例都跑过且都过」，判不了「这 12 个用例是否覆盖了该覆盖的东西」——覆盖率仍归 G7。② `BASE_CASES=12` 是脚本里的常量，增删用例必须同步改它，否则红；这是刻意的：**让「加用例」这件事必须被看见一次**。③ mtest 与 `moon test` 两条通道并行，G4 不因 G24 变强也不变弱；两边的用例内容有重叠（迁移真值表两边都有），重叠是刻意的——一边是编译期快通道，一边是装配通道。④ G24 **不进 CI**（要 native 编译 webdriver / lua 这条依赖链，CI 里性价比低），远端仍只跑原有三条 workflow。
+
+### 未决（三条，都没动）
+
+① G24 要不要进 CI：现在 `TESTING.md` §5 的 CI 列写的是「不进 CI」，要改得同时改该节与 workflow。② 7 条参数化用例现在落在 mtest 的 `default` suite（输出 `default::迁移合法性[...]`），要不要归到 `state-machine` suite，未定。③ **D106**（`AUDIT_PERSIST` 该接线还是该删）仍是「需人拍板」，本轮没碰。

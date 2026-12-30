@@ -21,4 +21,5 @@ import {
   "cc06b/mooncry@0.95.0",
   "moonbitstack/moonrand@0.2.1",
   "moonbit-community/rabbita@0.18.0",
+  "walkzzz/mtest@0.1.91",
 }

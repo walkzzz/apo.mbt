@@ -1,0 +1,14 @@
+// T095：mtest 验收套件包（只注册用例，不执行）。
+// 只支持 native：mtest 的 runner / 报告写出建立在 native 上，
+// 而 APO 的 wasm-gc / js 目标（Web 壳）不该被这套依赖卷进来。
+
+import {
+  "walkzzz/mtest",
+  "walkzzz/apo/core/audit",
+  "walkzzz/apo/core/crypto",
+  "walkzzz/apo/core/task",
+  "walkzzz/apo/core/types",
+  "moonbitlang/core/test",
+}
+
+supported_targets = "native"

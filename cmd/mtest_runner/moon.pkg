@@ -1,0 +1,13 @@
+// T095：mtest 装配入口（可执行包）。
+// 与 `cmd/main`（Web 入口，js 目标）不同，这个入口只跑 native：
+// mtest 的 runner 与报告写出都建立在 native 上。
+
+import {
+  "walkzzz/mtest",
+  "walkzzz/apo/mtest_suite",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
