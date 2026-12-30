@@ -4805,3 +4805,9 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 - 全量 `scripts/quality_gate.sh` 跑两遍，都 `rc=0`、49 个 `✓`、0 个 `✗`（`_build/gate_t102_run1.log` / `gate_t102_run2.log`）。
 - 本机与 CI 的门禁分布本轮改写：CI 上由 19 道变 23 道（新增 G10、G11、G25、G26），本地独有由 10 道变 6 道（G5、G7、G14、G15、G18、G24），每道都补了「什么条件下该搬进 CI」。
 - 已知新后果：G25/G26 快照 7 天保质期，进 CI 后过期那天会红且 CI 自修不了，须本机 `--refresh` 后提交；这是闹钟不是抖动。
+
+### 远端读数（T102）
+
+- 首读（`bda170e`）：`stable_check.yml #130` 判定平台侧故障——7/7 个 job 全报 `Internal server error`（其中 macos 还带 `runner-not-acquired` / `capacity`），`ci_status.sh` 退出码 3、归因 `server-all`，不构成门禁结论。同一提交 `ui_gate.yml #123` 与 `pages-deploy.yml #130` 当时已是 success。
+- 处置：`gh run rerun 52748507918 --failed` 重跑同一提交，不新增提交。重跑后 `stable_check.yml #130` success 6m34s、`ui_gate.yml #123` success 1m50s、`pages-deploy.yml #130` success 37s，`ci_status.sh --expect-sha bda170e --wait 1500` 退出码 0。
+- `doc-gates` job（163270681419，success）实测：新增的 `G25 inbox snapshot` 与 `G26 upstream ledger` 两步在 CI 上跑起来了——`✓ 收件箱 0 条，每条都有出口；已关的都有 fixedIn+verify`、`✓ 上游 1 个都最新（behind=0），3 条开着的缺口都带 against+repro，0 条已关`；G29 在 CI 上读出 `CI 上跑 23 道（…G10、G11、… G25、G26…）` 与 `本地独有 6 道（G5、G7、G14、G15、G18、G24），每条都写了为什么、也写了什么条件下该搬进 CI`——本机与 CI 首次读出同一个分布。
