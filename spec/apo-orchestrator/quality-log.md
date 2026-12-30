@@ -4842,3 +4842,9 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 - 快门禁逐个判绿：G23、G29（正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`）、G20（`--update` 后 6 文件 / 80 个二级标题 / 轮次序列 82 项 / 报告 1..88 连续）、G19、G16、G17、G21、G28；G15 自身两条都绿（`--replay` 退 0 / `--selftest` 23/23）。
 - 全量 `scripts/quality_gate.sh` 跑四遍（前两遍在明细行修法之前，后两遍在之后），都 `rc=0`、49 个 `✓`、0 个 `✗`（`_build/gate_t103_run{1,2,3,4}.log`）；`run3` / `run4` 的 G15 行是 `✓ 远端归因分类器自检 全部通过（23 条）`；`_build/gate_ci_classify.log` 里先是回放（`run #131（4a39416）attempt 1：7 个 job`，`check (macos-latest)：cancelled，steps=0`），再是 `自检：全部通过`。
 - 门禁分布本轮再变一次：CI 上 23 → **24 道**（G15 进 `doc-gates`），本机独有 6 → **5 道**（G5、G7、G14、G18、G24）。
+
+### 远端读数（T103）
+
+- `1baa047`（第一次推）：`stable_check.yml #132` **failure，15m 3s**——macos 又是排队 15 分钟没被领走，新分类器判 `平台侧 · runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）`、处置 `用同一提交重跑这个 job`（这正是本轮要的：同一次红，上一轮给的是「等平台恢复」）。同一提交 `ui_gate.yml #125` success 1m50s、`pages-deploy.yml #132` success 42s。**它就是上面那条「明细行仍在拆台」的现场**。
+- `f0bbb66`（明细行修法之后）：`stable_check.yml #133` **success 11m13s**、`ui_gate.yml #126` success 1m51s、`pages-deploy.yml #133` success 42s；`ci_status.sh --expect-sha f0bbb66 --wait 1500` 退出码 0。
+- `doc-gates` 实测（`#133` 的 job 日志）里，新增的 G15 那一步真的在 CI 上跑了：`▶ 归因回放（录制判据，不读页面）：assets/ci-runs/stable-131-attempt1.json` / `check (macos-latest)：cancelled，steps=0，平台注解 runner-not-acquired、capacity` / `归因：not-acquired` / `✓ 与录制的期望一致（not-acquired）`；G29 在 CI 上读出 `CI 上跑 24 道（… G15 …）` 与 `本地独有 5 道（G5、G7、G14、G18、G24），每条都写了为什么、也写了什么条件下该搬进 CI`——本机与 CI 同一分布。
