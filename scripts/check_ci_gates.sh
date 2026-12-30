@@ -13,6 +13,10 @@
 #   1. 账里的 id 与 `quality_gate.sh` 里每个 `step "G…"` 行**逐条按序**一致（不多不少不乱序）；
 #   2. 每条都有布尔 `ci` 与非空 `needle`；
 #   3. 每条的理由 ≥8 字——说不出为什么，就不是账，是名单；
+#      （T102 起）说 `ci: false` 的还必须写 `when`：**什么条件下该搬进 CI**（≥8 字，且不许照抄 why）。
+#      起因（D158）：上一轮的账把 G25/G26 写成「要 gh + 网络」——可那说的是**取数**（`--refresh`），
+#      判据本身只读快照文件、不联网。把「我取不到数」写成「判据不能进 CI」，这个借口会一直成立下去。
+#      现在这两道的**判据**进了 CI，剩下的八道每条都要写清「什么变了就该进」。
 #   4. 说 `ci: true` 的，`needle` 必须在 workflow 正文里找得到（**说的和做的对不上就红**）；
 #   5. 说 `ci: false` 的，`needle` **不许**出现在 workflow 正文里（**偷偷进了 CI 而账没改，也红**）。
 #
@@ -39,7 +43,7 @@ ROOT = os.environ.get("RAT_ROOT", ".")
 PATHS = {
     "ledger": os.path.join(ROOT, "assets/ci-gates.json"),
     "gate": os.path.join(ROOT, "scripts/quality_gate.sh"),
-    "workflow": os.path.join(ROOT, ".github/workflows/stable_check.yml"),
+    "wfdir": os.path.join(ROOT, ".github/workflows"),
 }
 
 
@@ -76,6 +80,27 @@ def gate_ids():
     return ids
 
 
+def workflow_texts():
+    """`.github/workflows/` 下**每一份** workflow 的正文。
+
+    T102 之前只读 `stable_check.yml`——于是 G10/G11（真跑在 `ui_gate.yml` 里）被账记成
+    「只在本机」，而判据自己看不见这个矛盾：它照的那面镜子里确实没有它们（D158）。
+    「进 CI」的意思是「有一个 workflow 会跑它」，不是「某一份 workflow 会跑它」。
+    """
+    try:
+        names = sorted(os.listdir(PATHS["wfdir"]))
+    except OSError:
+        return None
+    texts = []
+    for name in names:
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        text = read(os.path.join(PATHS["wfdir"], name))
+        if text is not None:
+            texts.append(text)
+    return texts or None
+
+
 # ---------------------------------------------------------------- 判据（唯一实现）
 
 def judge(ledger, ids, workflows):
@@ -86,6 +111,8 @@ def judge(ledger, ids, workflows):
         return [(False, "账里没有 gates 列表 —— 空账不是「都进 CI 了」，是「没人在看」")]
     if ids is None:
         return [(False, "读不到 scripts/quality_gate.sh 里的 step 行 —— 两侧没有可比的真值")]
+    if workflows is None:
+        return [(False, "读不到 .github/workflows/ 下的任何 workflow —— 说「进 CI」就没有比对对象了")]
     rows = []
     listed = [str(g.get("id") or "") for g in gates if isinstance(g, dict)]
     # 比集合不比顺序：G7/G10/G27 缩进在 if 里，物理位置本来就是「插在哪儿方便」，
@@ -101,8 +128,8 @@ def judge(ledger, ids, workflows):
         if not detail:
             detail.append("账里有重复项（%d 条 vs 实跑 %d 道）" % (len(listed), len(ids)))
         rows.append((False, "账与本文件里的 step 行对不上：%s" % "；".join(detail)))
-    wf_text = "\n".join(workflows)
-    bad_why, bad_say, bad_hide, bad_shape = [], [], [], []
+    wf_text = "\n".join(workflows)  # 全部 workflow 拼在一起：任一份里有就算「进 CI」
+    bad_why, bad_say, bad_hide, bad_shape, bad_when = [], [], [], [], []
     for g in gates:
         if not isinstance(g, dict):
             bad_shape.append("有一条不是对象")
@@ -115,16 +142,24 @@ def judge(ledger, ids, workflows):
             bad_shape.append("%s 没有 needle（没有可比对的证据串）" % gid)
         if len(str(g.get("why") or "").strip()) < 8:
             bad_why.append(gid)
+        if g.get("ci") is False:
+            when = str(g.get("when") or "").strip()
+            if len(when) < 8:
+                bad_when.append("%s（没写「什么条件下该进 CI」）" % gid)
+            elif when == str(g.get("why") or "").strip():
+                bad_when.append("%s（when 与 why 同文：那是复述，不是条件）" % gid)
         if isinstance(g.get("ci"), bool) and needle:
             present = needle in wf_text
             if g["ci"] and not present:
-                bad_say.append("%s（说进 CI，workflow 里找不到 %s）" % (gid, needle))
+                bad_say.append("%s（说进 CI，但 .github/workflows/ 里任何一份都找不到 %s）" % (gid, needle))
             if (not g["ci"]) and present:
-                bad_hide.append("%s（说不进 CI，workflow 里却有 %s）" % (gid, needle))
+                bad_hide.append("%s（说不进 CI，但 workflow 里已有 %s）" % (gid, needle))
     if bad_shape:
         rows.append((False, "账的形状不对：%s" % "；".join(bad_shape[:3])))
     if bad_why:
         rows.append((False, "这些门禁没写为什么（≥8 字）：%s" % "、".join(bad_why[:5])))
+    if bad_when:
+        rows.append((False, "这些门禁只说了「为什么不进」，没说「什么条件下该进」：%s" % "；".join(bad_when[:4])))
     if bad_say:
         rows.append((False, "说的和做的对不上：%s" % "；".join(bad_say[:3])))
     if bad_hide:
@@ -133,7 +168,8 @@ def judge(ledger, ids, workflows):
     only_local = [str(g.get("id")) for g in gates if isinstance(g, dict) and g.get("ci") is False]
     if not rows:
         rows.append((True, "账说得对：CI 上跑 %d 道（%s）" % (len(in_ci), "、".join(in_ci))))
-        rows.append((True, "本地独有 %d 道（%s），每条都写了为什么" % (len(only_local), "、".join(only_local))))
+        rows.append((True, "本地独有 %d 道（%s），每条都写了为什么、也写了什么条件下该搬进 CI"
+                     % (len(only_local), "、".join(only_local))))
     return rows
 
 
@@ -144,7 +180,7 @@ def all_ok(rows):
 def judge_all():
     ledger = load_json(PATHS["ledger"])
     ids = gate_ids()
-    workflows = [read(PATHS["workflow"]) or ""]
+    workflows = workflow_texts()
     return judge(ledger, ids, workflows)
 
 
@@ -159,7 +195,7 @@ def do_judge():
 
 def selftest():
     src = os.path.abspath(ROOT)
-    rels = ("assets/ci-gates.json", "scripts/quality_gate.sh", ".github/workflows/stable_check.yml")
+    rels = ("assets/ci-gates.json", "scripts/quality_gate.sh")
     cases = []
 
     def sandbox():
@@ -168,6 +204,7 @@ def selftest():
             dst = os.path.join(tmp, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(os.path.join(src, rel), dst)
+        shutil.copytree(os.path.join(src, ".github/workflows"), os.path.join(tmp, ".github/workflows"))
         return tmp
 
     def mutate_json(tmp, fn):
@@ -189,7 +226,7 @@ def selftest():
         PATHS.update({
             "ledger": os.path.join(tmp, "assets/ci-gates.json"),
             "gate": os.path.join(tmp, "scripts/quality_gate.sh"),
-            "workflow": os.path.join(tmp, ".github/workflows/stable_check.yml"),
+            "wfdir": os.path.join(tmp, ".github/workflows"),
         })
         try:
             rows = judge_all()
@@ -229,6 +266,14 @@ def selftest():
     cases.append(("workflow 少一步会红", verdict(tmp)[0] == 1))
     # ⑧ 对照组：把 ⑦ 那一步补回来 → 绿
     cases.append(("补回来即转绿", verdict(sandbox())[0] == 0))
+    # ⑨ 说不进 CI 却没写「什么条件下该进」→ 红
+    tmp = sandbox()
+    mutate_json(tmp, lambda d: [g.pop("when", None) for g in d["gates"] if g.get("ci") is False])
+    cases.append(("只说不进、没说什么条件下该进会红", verdict(tmp)[0] == 1))
+    # ⑩ when 直接抄 why → 红（那是复述，不是条件）
+    tmp = sandbox()
+    mutate_json(tmp, lambda d: [g.update({"when": g["why"]}) for g in d["gates"] if g.get("ci") is False])
+    cases.append(("when 抄 why 会红", verdict(tmp)[0] == 1))
 
     ok = sum(1 for _, good in cases if good)
     for name, good in cases:

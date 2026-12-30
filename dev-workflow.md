@@ -69,7 +69,7 @@
 | G26 | `scripts/upstream_check.sh` | 上游账本不成立：快照缺失或 >7 天、`assets/upstream.json` 空、声明的上游没读数、`behind≠0`、依赖版本漂移未登记、开着的缺口缺 `against`/`repro`、已关的缺 `fixedIn` |
 | G27 | `scripts/coverage_ratchet.sh` | 覆盖率棘轮不成立：基线缺失/无理由、摘要缺失或读不出 `Total`、低于基线 −0.3 点、高于基线 +0.3 点却没重钉 |
 | G28 | `scripts/check_coverage_consistency.sh` | 覆盖率读数出现第二个出处：两份基线有一份不自洽（pct 与 covered/all 对不上/没理由）、CI 的 coverage job 不再指向 js 基线或 `COV_ENFORCE` 复活、job 里又写死百分比、README 里的 `A/B` 不是基线里的数 |
-| G29 | `scripts/check_ci_gates.sh` | 门禁的**运行地**没有账：`assets/ci-gates.json` 缺一道、`ci` 不是布尔、理由写成「不需要」、说进 CI 却在 `stable_check.yml` 里找不到那一步、说不进 CI 却在 workflow 里躺着（偷偷搬进 CI 而账没改）——任一条都红 |
+| G29 | `scripts/check_ci_gates.sh` | 门禁的**运行地**没有账：`assets/ci-gates.json` 缺一道、`ci` 不是布尔、理由写成「不需要」、说不进的却没写「什么条件下该进」（或把 `when` 抄成 `why`）、说进 CI 却在**任何一份** `workflows/*.yml` 里都找不到那一步、说不进 CI 却在某份 workflow 里躺着（偷偷搬进 CI 而账没改）——任一条都红 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 

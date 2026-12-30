@@ -228,7 +228,7 @@ jobs:
   # （D156：本机可以忘，忘了也没人红）。搬进 CI：本机可以忘，CI 不会。
   # 一步一个门禁：红在哪一道，看 step 名就知道，不用翻日志正文。
   doc-gates:
-    name: doc-gates (G16/G17/G19/G20/G21/G23/G28/G29)
+    name: doc-gates (G16/G17/G19/G20/G21/G23/G25/G26/G28/G29)
     runs-on: ubuntu-latest
     env:
       # 这几道脚本会打印中文；runner 的 locale 若是 C，python 的 stdout 会变成 ASCII。
@@ -271,7 +271,18 @@ jobs:
         shell: bash
         run: bash scripts/check_coverage_consistency.sh
 
-      # G29：每道门禁在哪台机器上跑，账（assets/ci-gates.json）与这份文件逐条对得上
+      # G25：判快照（不联网、不调 csiv）——「别人有没有找我」这件事必须有人每天看一眼；
+      # 快照 7 天过期就红，这不是抖动，是闹钟：红了就有人得跑一次 `--refresh` 并提交。
+      - name: G25 inbox snapshot
+        shell: bash
+        run: bash scripts/inbox_check.sh
+
+      # G26：判上游快照 + 出站账本（同样只读文件）。取数（watch/audit）仍在本机。
+      - name: G26 upstream ledger
+        shell: bash
+        run: bash scripts/upstream_check.sh
+
+      # G29：每道门禁在哪台机器上跑，账（assets/ci-gates.json）与**全部** workflow 逐条对得上
       - name: G29 ci gates ledger
         shell: bash
         run: bash scripts/check_ci_gates.sh

@@ -134,11 +134,11 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 工具链版本（T093） | G22 `check_toolchain_pin.sh`（本机模式：`moon-toolchain.txt` 的版本行必须像 `0.1.YYYYMMDD`；composite `.github/actions/moonbit` 不许复活（CDN 不给版本号路径，D139）；装了 `setup-moonbit` 的 workflow 必须**紧跟**一步 `check_toolchain_pin.sh --ci` 且顺序在安装之后；本机 `moon version` 与文件一致；`--selftest` 六条：一致 / latest / 装了不比对 / composite 复活 / 本机版本不符 / 缺文件） | **CI 里以 `--ci` 跑同一脚本**（runner 装完立刻自证「装出来的版本就是文件里那版」；不符就红并打印升级两步，漂移从此红在比对步而不是红在 7 个文件的 `format diff`） |
 | 门禁清单四方对照（T094） | G23 `check_gate_table.sh`（真值取 `quality_gate.sh` 里每个 `step "G…"` 行，**吃任意缩进**——G7 在 `if` 里、G10 在函数里，顶格正则只能数到 20 道；对照头部注释清单 / `README.md` §5 表（全量 + 升序 + 无重复）/ `dev-workflow.md` §2 表（全量 + 散文条数）/ 本节 §5 表（子集，按它自己写明的用途）；另判「一张表被空行劈成两张」；`--selftest` 十二条：一致 / 头部漏一条 / 头部多一条 / README 少一行 / README 顺序颠倒 / 表格夹空行 / dev-workflow 少一行 / 条数不符 / 中文数字 / TESTING 编号 / 缩进仍可读 / 零输入） | **进 CI**（T100 起 `doc-gates` job：读 `quality_gate.sh` + 三份清单，零外部依赖；它守的「清单与实跑对表」只有 CI 上也跑过，才轮到「没人能绕」） |
 | mtest 验收套件（T095） | G24 `mtest_suite.sh`（`moon run cmd/mtest_runner --target native` 真编译真跑；判 `total` == 基线 12、`failed=0`、`passed==total`、日志里 `[PASSED]` 行数与计数一致；再跑空执行探针 `APO_MTEST_EMPTY=1`，必须被 `summary.gate()` BLOCK 即退出码非 0；`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符） | **不进 CI**（要 native 编译 mtest 的依赖链；与 `moon test` 并行，手工跑，见 §6.56） |
-| 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **不进 CI**（要 gh 与网络；本地开工第一步跑 `--refresh`，门禁只判快照，见 §6.57） |
-| 上游与出站账本（T097） | G26 `upstream_check.sh`（判 `spec/apo-orchestrator/upstream-snapshot.json` 与 `assets/upstream.json`；`--refresh` 走 `csiv upstream watch` + `csiv upstream audit` + 读上游 `moon.mod` 的 version 对齐依赖；判九条：快照 7 天内、配置非空、声明的上游都有读数、`behind=0`、`head` 读得到、版本漂移必须登记 `drift.why`+`drift.waitFor`、开着的带 `against`+`repro`、已关的带 `fixedIn`；`--selftest` 10 条） | **不进 CI**（watch/audit 要网络与本地上游工作树；门禁只判快照，见 §6.58） |
+| 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **进 CI**（T102 起 `doc-gates` job 跑判据；要 gh + `csiv` 的只是 `--refresh`，仍留本机。快照 7 天过期后 CI 会红——那是闹钟，不是抖动，见 §6.63） |
+| 上游与出站账本（T097） | G26 `upstream_check.sh`（判 `spec/apo-orchestrator/upstream-snapshot.json` 与 `assets/upstream.json`；`--refresh` 走 `csiv upstream watch` + `csiv upstream audit` + 读上游 `moon.mod` 的 version 对齐依赖；判九条：快照 7 天内、配置非空、声明的上游都有读数、`behind=0`、`head` 读得到、版本漂移必须登记 `drift.why`+`drift.waitFor`、开着的带 `against`+`repro`、已关的带 `fixedIn`；`--selftest` 10 条） | **进 CI**（T102 起 `doc-gates` job 跑判据；watch/audit 要网络与本地上游工作树，仍留本机，见 §6.63） |
 | 覆盖率棘轮（T098） | G27 `coverage_ratchet.sh`（判 `assets/coverage-baseline.json` 与 `_build/coverage-summary.txt`；判据：基线存在且有理由、摘要可解析、当期 ≥ 基线 −0.3 点、当期 ≤ 基线 +0.3 点（涨了要重钉）；`--update --reason` 只许抬高；`--selftest` 11 条） | **进 CI**（T099 起：CI 的 coverage job 用**同一把尺子、第二份基线** `assets/coverage-baseline-js.json`；两套口径仍然不许互相引用，见 §6.60） |
 | 覆盖率读数一致（T099） | G28 `check_coverage_consistency.sh`（判：两份基线各自自洽（pct 与 covered/all 对不上、没理由、负容差都红）；CI 的 coverage job 真的在跑 G27 那把尺子（`COV_BASELINE`→js 基线、`COV_SUMMARY`→本 job 摘要）且 `COV_ENFORCE` 没复活；job 的 name/run 里没有硬编码百分比；README 里的 `A/B` 必须等于基线里的数；`--selftest` 9 条） | **进 CI**（T099 起守 CI 的形状，T100 起本道也进 `doc-gates` job：不联网、不跑测试，只读文件 + 拿 G27 在 fixture 上复算一次） |
-| 门禁运行账（T100） | G29 `check_ci_gates.sh`（读 `assets/ci-gates.json` 的 29 条 + `quality_gate.sh` 里每个 `step "G…"` 行 + `stable_check.yml` 正文；判：账的 id 集合与实跑一致、每条 `ci` 是布尔且有 `needle`、`why` ≥8 字、`ci:true` 的 needle 在 workflow 里找得到、`ci:false` 的 needle 不许出现；`--selftest` 8 条：一致 / 漏一道 / `ci` 写成人话 / 理由太短 / 说进 CI 却没接上 / 偷偷进 CI 而账没改 / workflow 少一步 / 补回即绿） | **进 CI**（T100 起 `doc-gates` job：它守的就是「哪几道在 CI 上跑」，自己不进 CI 又成了「只在本地盯着 CI 的人」） |
+| 门禁运行账（T100/T102） | G29 `check_ci_gates.sh`（读 `assets/ci-gates.json` 的 29 条 + `quality_gate.sh` 里每个 `step "G…"` 行 + **`.github/workflows/` 下每一份** workflow；判：账的 id 集合与实跑一致、每条 `ci` 是布尔且有 `needle`、`why` ≥8 字、`ci:false` 的还要有 `when`（≥8 字且不许照抄 `why`）、`ci:true` 的 needle 在任一份 workflow 里找得到、`ci:false` 的 needle 不许出现；`--selftest` 10 条：一致 / 漏一道 / `ci` 写成人话 / 理由太短 / 说进 CI 却没接上 / 偷偷进 CI 而账没改 / workflow 少一步 / 补回即绿 / 缺 `when` / `when` 抄 `why`） | **进 CI**（T100 起 `doc-gates` job：它守的就是「哪几道在 CI 上跑」，自己不进 CI 又成了「只在本地盯着 CI 的人」；T102 把镜子从一面改成全部，`when` 让「不进」有一个可被推翻的条件） |
 
 **这张表只登记「本地有、CI 也要有对应」的项**。G18（需本机 Lean，CI 无 Lean）不在表里——不是漏登。
 
@@ -2107,6 +2107,34 @@ NEGRC=1
 **自检从 6 条涨到 8 条**：新增 ⑦`零命中 → 红`、⑧`26 条命中 → 绿`。判据本体抽成 `audit_floor()`，常态分支与自检**判同一份实现**——不然「下限」这件事只活在常态分支里，测不到。
 
 **边界三条**：① 下限是 26（= 13+13），第 14 态出现时表变 14+14=28，仍在上限方向安全；若有人真的要把状态**减少**，得同时改 `MIN_HITS`——那时 G19 的前两条（两套表各 13 条）会先红，提醒的不是我；② 它只判「扫描真的跑起来了且命中数够」，判不了「命中的那 26 条是不是全在登记函数里」（那是 `audit_third` 的区间判定）；③ `LC_ALL=C` 下 `[^ -~]` 是**字节**语义，UTF-8 多字节字符的**首字节**即命中，所以「中文文案」与「其它非 ASCII」在这一条判据里不区分——这不影响本判据的用途（它只管「有没有第三张表」）。
+
+
+### 6.63 T102 · 账写错了，而判据照的是同一面镜子（D158）
+
+**起因**：第八十四轮给 G29 写的判据是「`ci: true` 的 needle 必须在 `stable_check.yml` 里找得到」。这一轮我本来只想做一件事——给「为什么不进 CI」补一句「什么条件下该进」。补的时候顺手核对 G25/G26 的理由（账上写「要 gh + 网络」），发现两件事：
+
+1. **`--refresh` 要网络，判据不要。** G25/G26 的判据只读快照文件（`inbox-snapshot.json` / `upstream-snapshot.json` + `assets/upstream.json`），一行网络都不碰；联网、要 `gh`、还要那个**只装在我这台机器上**的 `csiv_runtime`（`C:\Users\Administrator\.agents\skills\csiv-runtime`，仓库里没有）的，是 `--refresh`。把「我取不到数」写成「判据不能进 CI」——这个借口永远成立，因为每周都还是取不到。
+2. **G10/G11 一直跑在 CI 上。** `ui_story_check.ps1` 在 `ui_gate.yml` 的 windows-latest 里、`check_distribution.sh` 在它的 distribution job 里。而我的账把它们记成「只在本机」。原因是判据只照了一面镜子：`wf_text = read(".github/workflows/stable_check.yml")`——它照的地方确实没有这两道，所以它判绿。
+
+登记 **D158：「账写错了，而判据照的是同一面镜子」**。三条 D 系连起来是一条线：D156「没人必须跑」→ D157「网破了读成没鱼」→ D158「账写错了没人能发现」。**判据与账来自同一个视角时，账的错就永远不可见。**
+
+**修法三条**：
+
+| 修法 | 为什么 |
+| --- | --- |
+| G29 读 **`.github/workflows/` 下每一份** `.yml`（`workflow_texts()`），needle 在**任一份**里出现即算「进 CI」 | 「进 CI」的意思是「有一个 workflow 会跑它」，不是「某一份会跑它」 |
+| 账里 `ci: true` 的 G10/G11/G25/G26 逐条更正（needle 换成它们真正在 workflow 里出现的那串字：`ui_story_check.ps1 -Bootstrap` / `check_distribution.sh` / `bash scripts/inbox_check.sh` / `bash scripts/upstream_check.sh`） | G10 原来的 needle 是 `check_gui`——**那串字在仓库里不存在**，说明上一轮是凭印象写的，不是查着写的 |
+| `ci: false` 的 6 道（G5/G7/G14/G15/G18/G24）每条加 `when`：**什么条件下该搬进 CI**（≥8 字，且不许照抄 `why`） | 「为什么不进」会腐烂成永久借口；「什么变了就该进」是一个可被推翻的条件 |
+
+**搬家**：`doc-gates` job 里新增两步 `G25 inbox snapshot` / `G26 upstream ledger`——跑的是**判据**，不联网、不调 `csiv`。于是 CI 上 19 道 → **23 道**，本机独有 10 道 → **6 道**。
+
+**读数**：G29 `--selftest` **10/10**（新增 ⑨缺 `when` → 红、⑩`when` 抄 `why` → 红）；正跑 `rc=0`，两行：`✓ 账说得对：CI 上跑 23 道（… G10、G11、… G25、G26 …）` / `✓ 本地独有 6 道（G5、G7、G14、G15、G18、G24），每条都写了为什么、也写了什么条件下该搬进 CI`。
+
+**这次修正是判据自己抓出来的**——把镜子从一面改成全部之后，G29 立刻红了两条：`G11（说不进 CI，但 workflow 里已有 check_distribution.sh）`，以及 `这些门禁只说了「为什么不进」，没说「什么条件下该进」`。**先改判据，让账在它面前现形**；反过来（先改账、再让判据迁就）就只是把错抄一遍。
+
+**一个新后果，说清楚**：G25/G26 的快照有 7 天保质期。判据进了 CI 之后，**过期那天 CI 会红，而 CI 自己修不了它**——得有人在本机跑 `inbox_check.sh --refresh` / `upstream_check.sh --refresh` 并提交快照（或者按 `when` 把这条规矩改掉）。这不是抖动，是**闹钟**：`ci-gates.json` 里 G25 的 `why` 已经写明「有人必须去 `--refresh` 一次」。上一轮我说「账上只写了为什么不进，没写什么时候该进」；这一轮补上的是另一半——**账上还得写「进去之后，谁必须在什么时候做那件只有本机能做的事」**。
+
+**边界三条**：① 它判「说的与做的对不对」，判不了 `needle` 挑得准不准（这轮的 G10 就是挑错了：`check_gui` 在仓库里根本没出现过——所以每条 `why` 都写明它对应 workflow 里的哪一步，供人复核）；② `when` 只判长度与「不许抄 why」，判不了**那个条件值不值得等**（那是人的判断，写在 `why` 里）；③ 快照保质期是判据的一部分（7 天），不是 G29 的疆域——G29 只看「G25/G26 在不在 CI 上跑」，跑得绿不绿归 G25/G26 自己。
 
 
 ## 7. 规范漂移迁移说明

@@ -627,3 +627,8 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 读数：正跑 `rc=0`（26 条命中）；`--selftest` 8/8；端到端负向 `_build/neg19/x.mbt` 塞一行中文映射 → `NEGRC=1`，英文映射不误伤
   - 全量门禁两遍 `rc=0`（`_build/gate_t101_run1.log` / `_build/gate_t101_run2.log`）
   - 远端：`99b5ac2` → stable #128 success 10m 59s / ui #121 success 1m 44s / pages #128 success 39s（退出码 0）；doc-gates 日志里 G19 在 ubuntu 上打出「26 条中文映射」（修之前是 0 条，两边都绿）
+
+- [x] **T102 · 账写错了，而判据照的是同一面镜子——G29 改照全部 workflow + when 字段（D158）**（第八十六轮，2026-12-30）：`check_ci_gates.sh` 改读 `.github/workflows/` 下每一份 `.yml`、`ci:false` 必须有 `when`（≥8 字且不许抄 `why`）、`--selftest` 8→10 条；账更正 G10/G11/G25/G26 为 `ci:true`（needle 换成 workflow 里真有的那串，G10 旧的 `check_gui` 在仓库里根本不存在）、余下 6 道补 `when`；`stable_check.yml` 的 `doc-gates` 新增 G25/G26 两步；TESTING §6.63、报告 §87、README/dev-workflow/TESTING §5 三处清单同步
+  - 起因：核对 G25/G26 的「要 gh + 网络」发现那是 `--refresh` 的需求、判据只读快照；且 G10/G11 一直在 `ui_gate.yml` 里跑而被账记成「只在本机」——G29 只读 `stable_check.yml` 一面镜子
+  - 读数：`--selftest` 10/10；正跑 `rc=0`（CI 上 23 道 / 本地独有 6 道）；先改判据后账立刻红了 G11 与「没说 when」两条
+  - 后果：G25/G26 快照 7 天过期 → CI 会红且 CI 修不了（得本机 `--refresh` 一次并提交）：是闹钟，不是抖动

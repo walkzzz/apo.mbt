@@ -1,5 +1,5 @@
 {
-  "note": "G29 的账：28 道门禁各自在哪台机器上跑、为什么。真值有两处——本文件（谁进 CI、凭什么）与 .github/workflows/stable_check.yml（真的进了没有）。G29 判两边不许对不上：说进 CI 的在 workflow 里必须找得到 needle，说不进 CI 的 needle 不许出现在 workflow 里（防「偷偷进了 CI 而账没改」）。",
+  "note": "每道门禁在不在 CI 上跑、凭什么；T102 起还写明「什么条件下该搬进 CI」（D158：账上的理由不是真理由）",
   "asOf": "2026-12-30",
   "workflows": [
     ".github/workflows/stable_check.yml"
@@ -33,7 +33,8 @@
       "id": "G5",
       "ci": false,
       "needle": "moon test --target all --release",
-      "why": "发布态四目标要在本机完整工具链上跑，且它与「打 tag 前必跑」的发布流程绑在一起；CI 三步 debug 已 6–11 分钟，再翻一倍 release 不值"
+      "why": "发布态四目标要在本机完整工具链上跑，且它与「打 tag 前必跑」的发布流程绑在一起；CI 三步 debug 已 6–11 分钟，再翻一倍 release 不值",
+      "when": "CI 的 check job 愿意加一列 release（或 `moon test --release` 的耗时降到与 debug 同阶）：到那时「发布态只能在本机跑」就不再是成本问题，而是一条该有人守的线"
     },
     {
       "id": "G6",
@@ -45,7 +46,8 @@
       "id": "G7",
       "ci": false,
       "needle": "moon coverage report -f caret",
-      "why": "native 口径覆盖率采集与未覆盖清单（moon coverage report -f caret）；CI 只有 js 口径，两套不许混用（D142/D48）"
+      "why": "native 口径覆盖率采集与未覆盖清单（moon coverage report -f caret）；CI 只有 js 口径，两套不许混用（D142/D48）",
+      "when": "CI 能跑 native trace 采集（runner 装得起 elan/lake 这一档重依赖），或 moon coverage 支持 js 口径的未覆盖清单：两者任一成立，本机与 CI 就不再是两套口径"
     },
     {
       "id": "G8",
@@ -61,15 +63,15 @@
     },
     {
       "id": "G10",
-      "ci": false,
-      "needle": "check_gui",
-      "why": "GUI 故事要真实窗口与 CDP，只有本机有 CEF"
+      "ci": true,
+      "needle": "ui_story_check.ps1 -Bootstrap",
+      "why": "T102 更正：它一直跑在 `ui_gate.yml` 的 windows-latest（自带 Edge）里，与本地同一份脚本、同一族浏览器。上一轮的账把它记成「只在本机」，因为 G29 当时只照 `stable_check.yml` 这一面镜子（D158）"
     },
     {
       "id": "G11",
-      "ci": false,
+      "ci": true,
       "needle": "check_distribution.sh",
-      "why": "分发形态校验要 desktop 的打包产物，本机才有 CEF 构建出来的 dist"
+      "why": "T102 更正：它跑在 `ui_gate.yml` 的 distribution job（ubuntu，先 `build_web.sh`，`DIST_ARTIFACT_EXPECT=absent`）。同样被上一轮记错（D158）"
     },
     {
       "id": "G12",
@@ -87,13 +89,15 @@
       "id": "G14",
       "ci": false,
       "needle": "check_desktop_runtime.sh",
-      "why": "桌面壳真实启动要 CEF + CDP + 一次真实编排，runner 上没有 CEF"
+      "why": "桌面壳真实启动要 CEF + CDP + 一次真实编排，runner 上没有 CEF",
+      "when": "runner 上能装 CEF 并产出 `desktop-dist`（或 G14 学会读 CI 上的产物断言）：到那时「桌面壳真的开得起来」才需要 CI 也证一次"
     },
     {
       "id": "G15",
       "ci": false,
       "needle": "ci_status.sh --selftest",
-      "why": "它验的是「读 CI 的那个分类器」本身；在 CI 里跑会受 Actions 当时状态影响（D135），留本机单独跑"
+      "why": "它验的是「读 CI 的那个分类器」本身；在 CI 里跑会受 Actions 当时状态影响（D135），留本机单独跑",
+      "when": "分类器不再依赖 Actions 当时的状态（改成对录制好的 run JSON 判），或有人愿意让「CI 红了」这件事反射进 CI 自己也红"
     },
     {
       "id": "G16",
@@ -111,7 +115,8 @@
       "id": "G18",
       "ci": false,
       "needle": "check_proof.sh",
-      "why": "Lean 模型与 22 处证明自检要 elan/lake 与整套 Mathlib 缓存；把 Lean 塞进 ubuntu-latest 的一跑里，等它编译就是十几分钟，且和 apo 本体无关"
+      "why": "Lean 模型与 22 处证明自检要 elan/lake 与整套 Mathlib 缓存；把 Lean 塞进 ubuntu-latest 的一跑里，等它编译就是十几分钟，且和 apo 本体无关",
+      "when": "仓库引入 Lean 缓存（Mathlib 预编译产物）后，`check_proof.sh` 的 22 处自检能在 2 分钟内跑完：那时它就该与代码检查同列"
     },
     {
       "id": "G19",
@@ -147,19 +152,20 @@
       "id": "G24",
       "ci": false,
       "needle": "mtest_suite.sh",
-      "why": "要 moon run 真编译 cmd/mtest_runner（native），本机有编译缓存；CI 再多一份编译预算不划算"
+      "why": "要 moon run 真编译 cmd/mtest_runner（native），本机有编译缓存；CI 再多一份编译预算不划算",
+      "when": "CI 的 native 编译预算腾出来（或 mtest 用例长到本机跑一遍要十几分钟）：那时「mtest 只在本地」就从省钱变成漏检风险"
     },
     {
       "id": "G25",
-      "ci": false,
-      "needle": "inbox_check.sh",
-      "why": "要 gh + 网络读 issue/PR（读不到就记「没看」，D151 的口径），runner 上的 token 读到的是另一套权限面"
+      "ci": true,
+      "needle": "bash scripts/inbox_check.sh",
+      "why": "T102 更正：**判据**只读快照、不联网，放 CI 上跑得动；要 gh + csiv 的只是 `--refresh`（仍留本机）。把「我取不到数」写成「判据不能进 CI」，是 D158。代价：快照 7 天过期后 CI 会红——那不是抖动，是闹钟（有人必须去 `--refresh` 一次）"
     },
     {
       "id": "G26",
-      "ci": false,
-      "needle": "upstream_check.sh",
-      "why": "要 gh + 本地那份上游工作树（D:\\forMoonbit365\\MTestFramework），runner 上没有"
+      "ci": true,
+      "needle": "bash scripts/upstream_check.sh",
+      "why": "T102 更正：判据只读快照 + `assets/upstream.json`；`--refresh` 要网络与本地上游工作树（仍留本机）。与 G25 同一处笔误（D158），同一个闹钟"
     },
     {
       "id": "G27",
