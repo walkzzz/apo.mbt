@@ -620,3 +620,7 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
   - 读数：G29 `--selftest` 8/8、正跑 `rc=0`（CI 上 19 道 / 本地独有 10 道，每条写了为什么）；反向两条：needle 改成不存在的串 → 红（嘴上说接了）、`ci` 改成 `false` 而它就在 workflow 里 → 红（偷偷进了 CI）
   - 踩到的边界：G7 的 needle 初版 `moon coverage report -f summary` 与 coverage job 的 js 口径撞车 → 被 G29 判成「偷偷进 CI」，改成 `moon coverage report -f caret` 才成立
   - 全量门禁两遍 `rc=0`（`_build/gate_t100_run1.log` / `_build/gate_t100_run2.log`）；`check_gate_table.sh` 判绿（29 道）
+
+- [x] **T101 · 网破了不能读成没鱼——G19 扫描的假绿（D157）**（第八十五轮，2026-12-30）：`check_status_wording.sh` 的第三张表扫描改用 `[^ -~]` + `LC_ALL=C`（不再用 `[一-龥]` 区间）、stderr 收进 `$HITS_ERR` 且 grep 退出码 >1 判红、新增命中下限 `MIN_HITS=26`（判据抽成 `audit_floor()`）、`--selftest` 6→8 条、TESTING §6.62、报告 §86、README §5 G19 行补一句
+  - 起因：T100 的 `stable_check #127` doc-gates 日志打出「✓ 全仓没有第三张状态文案表（**0 条**中文映射）」——本机是 26 条；`[一-龥]` 区间在 glibc 的 UTF-8 locale 下报 `Invalid range end`，被 `2>/dev/null || true` 吞成「零命中＝干净」
+  - 读数：正跑 `rc=0`（26 条命中）；`--selftest` 8/8；端到端负向 `_build/neg19/x.mbt` 塞一行中文映射 → `NEGRC=1`，英文映射不误伤

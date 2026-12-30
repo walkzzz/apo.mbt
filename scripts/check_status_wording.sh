@@ -20,9 +20,17 @@
 # 那张是**英文构造子名**，不是文案，所以不拦（它反而是穷尽性守卫：新增第 14 态会编译失败）。
 # 但「再有人加一张中文表」这件事没有任何东西拦着。现在拦了。
 #
+# ④（T101）**扫描本身必须真命中**：两张表共 26 条映射，全仓扫描至少要数出 26 条。
+# 起因（D157）：T100 把 G19 搬进 CI 的 `doc-gates` job，ubuntu 上它打出
+# 「✓ 全仓没有第三张状态文案表（**0 条**中文映射，全在这两个函数里）」——本机是 26 条。
+# 判据写的是 `[一-龥]` 这个**区间**：区间语义依赖 collation，glibc 的 UTF-8 locale 下
+# 直接报 `Invalid range end`，而 `2>/dev/null || true` 把错误吞了——于是「网破了」被读成「没有鱼」。
+# 现在：区间换字节安全的 `[^ -~]`、`LC_ALL=C` 固定语义、stderr 收进文件、grep 退出码 >1 判红、
+# 命中数 < 26 判红。**「扫不到」与「扫到零」必须能区分**，否则驻守 CI 的是一张假网。
+#
 # 用法：
 #   bash scripts/check_status_wording.sh             # 常态
-#   bash scripts/check_status_wording.sh --selftest  # 自检：一致 / 新差异 / 允许表腐烂 / 第三张表
+#   bash scripts/check_status_wording.sh --selftest  # 自检 8 条：一致 / 新差异 / 已登记不报 / 允许表腐烂 / 区间内外 / 零命中 / 覆盖率下限
 set -uo pipefail
 cd "$(dirname "$0")/.." 2>/dev/null || true
 
@@ -100,10 +108,19 @@ in_range() { [ "$1" -ge "$2" ] && [ "$1" -le "$3" ]; }
 
 # 全仓「状态构造子 => "中文文案"」的映射行（file:line:text）。
 # 只抓右侧含中文的：`=> "INIT"` 这类英文标识符映射不是文案（而且它是穷尽性守卫，留着更好）。
+# 命中数下限：两张表 13+13=26 条，全仓扫描至少得数出这么多。
+# 抽成函数是为了自检能直接判它（否则「下限」这件事只活在常态分支里，测不到）。
+MIN_HITS=26
+audit_floor() { [ "$1" -ge "$MIN_HITS" ]; }
+
+# 右侧「非 ASCII」用 `[^ -~]`，不用 `[一-龥]`：区间的语义依赖 collation，
+# glibc 的 UTF-8 locale 会直接报 `Invalid range end`；错误一旦被重定向掉，
+# 这条扫描就会以「0 条命中」的形式假绿（D157）。字节比较在 C/POSIX 下无歧义。
+# 也不在这里 `|| true`：退出码交给调用方（1=确实没命中，>1=扫描本身出错）。
 third_hits() {
-  grep -rnE --include='*.mbt' \
-    "(INIT|PLANNING|CREATE_GROUP|WORKING|CONVERGED|AGGREGATE|COMPLETED|CONFLICT_ESCALATE|ESCALATE_TO_TOP|WAIT_HUMAN|HUMAN_RESOLVED|ABORTED|AUDIT_PERSIST)[[:space:]]*=>[[:space:]]*\"[^\"]*[一-龥]" \
-    "$@" 2>/dev/null || true
+  LC_ALL=C grep -rnE --include='*.mbt' \
+    "(INIT|PLANNING|CREATE_GROUP|WORKING|CONVERGED|AGGREGATE|COMPLETED|CONFLICT_ESCALATE|ESCALATE_TO_TOP|WAIT_HUMAN|HUMAN_RESOLVED|ABORTED|AUDIT_PERSIST)[[:space:]]*=>[[:space:]]*\"[^\"]*[^ -~]" \
+    "$@" 2>"$HITS_ERR"
 }
 
 # 判据：每条命中的行必须落在某个「允许区间」里（spec 形如 path:start:end）。
@@ -189,8 +206,20 @@ if [ "$SELFTEST" = "1" ]; then
     n=$((n + 1)); ok "第三张表落在区间外 → 红"
   fi
 
-  echo "SELFTEST: wording ${n}/6"
-  if [ "$n" = "6" ]; then exit 0; else exit 1; fi
+  # ⑦⑧ 扫描下限（D157）：零命中必须红——「网破了」不能被读成「没有鱼」
+  if audit_floor 0; then
+    bad "自检⑦：零命中不该判绿（这就是 T100 在 ubuntu 上抓到的那次假绿）"
+  else
+    n=$((n + 1)); ok "零命中 → 红（网破了 ≠ 没有鱼）"
+  fi
+  if audit_floor 26; then
+    n=$((n + 1)); ok "26 条命中 → 绿（两张表本身就是 26 条）"
+  else
+    bad "自检⑧：26 条命中不该判红"
+  fi
+
+  echo "SELFTEST: wording ${n}/8"
+  if [ "$n" = "8" ]; then exit 0; else exit 1; fi
 fi
 
 # ---- 常态 ----
@@ -229,9 +258,22 @@ if [ -z "$cmd_range" ] || [ -z "$ui_range" ]; then
   exit 1
 fi
 hits=$(mktemp)
-trap 'rm -f "$cmd_tsv" "$ui_tsv" "$hits"' EXIT
-third_hits core shell desktop > "$hits"
+HITS_ERR=$(mktemp)
+trap 'rm -f "$cmd_tsv" "$ui_tsv" "$hits" "$HITS_ERR"' EXIT
+scan_rc=0
+third_hits core shell desktop > "$hits" || scan_rc=$?
+if [ "$scan_rc" -gt 1 ]; then
+  bad "全仓扫描自己出错了（grep rc=${scan_rc}）：$(tr '\n' ' ' < "$HITS_ERR")"
+  echo "  hints: 「扫不到」不等于「没有第三张表」——这是 D157 的坑" >&2
+  exit 1
+fi
 hits_n=$(wc -l < "$hits" | tr -d ' ')
+# 下限：少一条说明网点不全了（判据本体在 audit_floor，自检也判它）
+if ! audit_floor "$hits_n"; then
+  bad "全仓扫描只命中 ${hits_n} 条中文映射（两张表本身就有 26 条）——网破了，不是没有第三张表"
+  echo "  hints: 先看这条 grep 在当前平台/locale 上还认不认得中文（D157）" >&2
+  exit 1
+fi
 if out=$(audit_third "$hits" "${CMD_SRC}:${cmd_range% *}:${cmd_range#* }" "${UI_SRC}:${ui_range% *}:${ui_range#* }"); then
   ok "全仓没有第三张状态文案表（${hits_n} 条中文映射，全在这两个函数里）"
   exit 0

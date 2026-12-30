@@ -4258,6 +4258,39 @@ SELFTEST: docstruct 13</code></pre>
     <p><strong>边界四条</strong>：① 判得了「说的与做的对不对」，判不了「needle 挑得准不准」（所以每条 why 写明对应哪一步供人复核）；② 不联网、不跑 CI：CI 上到底绿不绿，只有 CI 自己那一跑算数；③ 比集合不比顺序（G7/G10/G27 物理插在 <code>if</code>/函数里）；④ 账是<strong>唯一</strong>记录运行地的地方——改「谁在 CI 上跑」必须账 + workflow 一起动，G29 拦得住只动一处的。</p>
     </section>
 
+    <section>
+    <h2><span class="n">86</span>第八十五轮：网破了不能读成没鱼</h2>
+
+    <p>这一轮不是选题选出来的，是上一轮的 CI 日志自己交出来的。第八十四轮把八道只读门禁搬进 <code>stable_check.yml</code> 的 <code>doc-gates</code> job，<code>#127</code> 那一跑的日志里躺着这么一行：</p>
+
+    <pre><code>✓ 全仓没有第三张状态文案表（0 条中文映射，全在这两个函数里）</code></pre>
+
+    <p><strong>0 条</strong>。本机跑同一道 G19，打印的是 <code>26 条中文映射</code>（13 × 2）。同仓库、同脚本、同判据，本机 26、ubuntu 0，而<strong>两边都是绿的</strong>。</p>
+
+    <div class="callout">
+      <p><strong>D157：「网破了不能读成没鱼」</strong>。这是 D156 的直接后代：把门禁搬进 CI 的第一步，就是让它在一台不是我的机器上说真话；而它说的第一句假话是「这里什么都没有」。</p>
+    </div>
+
+    <h3>86.1 机理：判据崩了，被读成「干净」</h3>
+
+    <p>第三张表扫描写的是 <code>grep -rnE ... "[^\"]*[一-龥]" ... 2&gt;/dev/null || true</code>。<code>[一-龥]</code> 是一个<strong>字符区间</strong>，区间语义依赖 collation：glibc 的 UTF-8 locale 下直接报 <code>Invalid range end</code>（Git Bash 的 MSYS grep 恰好不报，所以本机一直没露馅）。于是链条变成：grep 退出 2 → 被 <code>|| true</code> 抹成 0 → 输出为空 → 命中 0 → 判据认为「没有未登记的命中」→ 绿。</p>
+
+    <h3>86.2 修法三条</h3>
+
+    <table>
+      <tr><th>修法</th><th>为什么</th></tr>
+      <tr><td>区间换 <code>[^ -~]</code>（非可打印 ASCII）+ <code>LC_ALL=C</code> 固定字节语义</td><td>把 collation 依赖彻底拿掉：右侧只要出现非 ASCII 字节就算文案，glibc / MSYS / BSD grep 都一样</td></tr>
+      <tr><td>stderr 收进 <code>$HITS_ERR</code>，grep 退出码 &gt;1 判红（1=真没命中，&gt;1=扫描出错）</td><td><strong>「扫不到」与「扫到零」必须能区分</strong>——这正是 D157 的全部内容</td></tr>
+      <tr><td>命中下限 <code>MIN_HITS=26</code>（两张表 13+13），命中不足判红；判据抽成 <code>audit_floor()</code></td><td>这两张表必须在扫描结果里出现，否则是网点不全，不是没有鱼；常态分支与自检判同一份实现</td></tr>
+    </table>
+
+    <p>读数：正跑 <code>rc=0</code>（两张表各 13 条 / 差异与登记表一致 / 全仓 26 条中文映射）；<code>--selftest</code> <strong>8/8</strong>（原 6 条 + ⑦零命中→红、⑧26 条→绿）。</p>
+
+    <p>端到端负向（不只测函数）：<code>_build/neg19/x.mbt</code> 里塞一行 <code>WAIT_HUMAN =&gt; "等待人工"</code>，把该目录临时加进扫描跑同一份脚本 → <code>未登记的第三处文案：_build/neg19/x.mbt:2</code> + <code>✗ 出现未登记的第三处状态文案出口</code>，<code>NEGRC=1</code>；英文映射 <code>WAIT_HUMAN =&gt; "WAIT_HUMAN"</code> 不误伤。</p>
+
+    <p><strong>边界三条</strong>：① 下限 26 只在「状态数减少」时才要跟着改，那时前两条（各 13 条）会先红；② 它判「扫描跑起来了、命中数够」，判不了命中是否全在登记函数里（区间判定管）；③ <code>LC_ALL=C</code> 下是字节语义，任何非 ASCII 首字节都算命中——这条判据只管「有没有第三张表」。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套
