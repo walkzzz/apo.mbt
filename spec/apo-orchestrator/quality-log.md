@@ -4828,15 +4828,17 @@ coverage  coverage ratchet (js 口径，与 G27 同一判据)
 3. 新增归因 `not-acquired`（`steps=0` + `cancelled`），处置「用同一提交重跑这个 job」；它**不依赖注解**（#131 一小时后注解就没了）。
 4. `server-all` 收紧：`covered >= total` **且每个 job 都带 Internal server error**。
 5. 新增 `--replay <json>`：只判录制、断网、不碰 gh、不需要 origin；与 `expect.kind` 不符即退 1。
-6. `--selftest` 16 → **22 条**（含「若干杂注解凑不出 server-all」= 本轮误读的原形）。
+6. `--selftest` 16 → **23 条**（含「若干杂注解凑不出 server-all」= 本轮误读的原形）。
 7. **G15 搬家**：`when` 兑现（分类器改为对录制判）→ `ci:false → true`，needle `ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`；`doc-gates` 加一步 `G15 remote attribution`。CI 上 **23 → 24 道**，本机独有 **6 → 5 道**（G5、G7、G14、G18、G24）。
 
-**读数**：`--selftest` 22/22；`--replay` 退 0（`归因：not-acquired … runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）`）；负向把 `expect.kind` 改成 `server-all` → 立刻 `✗ … 分类器与现场对不上（退出码 1）`；G29 正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`。
+**读数**：`--selftest` 23/23；`--replay` 退 0（`归因：not-acquired … runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）`）；负向把 `expect.kind` 改成 `server-all` → 立刻 `✗ … 分类器与现场对不上（退出码 1）`；G29 正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`。
 
-**边界三条**：① 录制只钉住这一次现场，钉不住没录过的形状（构造用例仍在：22 条里 16 条是构造的）；② `not-acquired` 判「0 步 + cancelled」，判不了「为什么没派下来」；③ 录制会腐烂——改 `expect` 或改 `classify_records` 任一边，回放都会红，这是刻意的。
+**边界三条**：① 录制只钉住这一次现场，钉不住没录过的形状（构造用例仍在：23 条里 17 条是构造的）；② `not-acquired` 判「0 步 + cancelled」，判不了「为什么没派下来」；③ 录制会腐烂——改 `expect` 或改 `classify_records` 任一边，回放都会红，这是刻意的。
+
+**补记：真实 #132 上的第一次跑，把明细行也照出来了。**提交 `1baa047` 推上去后 `stable_check.yml` #132 又是同一个形状（macos 排队 15 分钟没被领走），新分类器给出的判定正是想要的：`⚠ stable_check.yml #132（1baa047）：平台侧 · runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）`，处置 `用同一提交重跑这个 job`。**但它下面 7 行明细仍然把每个 job 都印成 `internal-server-error`——包括 6 个跑成功的。**这说明页面上连 success 的 job 都会被贴上这句文案（也正是上一轮「7/7 都报错」的来源）。判据对了、明细还在拆台，等于把错话再印一遍。于是加第 8 条修法：判成 `not-acquired` 时明细**只列「一个 step 都没跑」的那几个 job**；并补一条自检（「整 run 都带服务端注解、但其中一个 0 步 → 仍判没派下来」= #132 实况），总数 22 → **23**。
 
 ### 门禁与远端（T103）
 
-- 快门禁逐个判绿：G23、G29（正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`）、G20（`--update` 后 6 文件 / 80 个二级标题 / 轮次序列 82 项 / 报告 1..88 连续）、G19、G16、G17、G21、G28；G15 自身两条都绿（`--replay` 退 0 / `--selftest` 22/22）。
-- 全量 `scripts/quality_gate.sh` 跑两遍，都 `rc=0`、49 个 `✓`、0 个 `✗`（`_build/gate_t103_run1.log` / `gate_t103_run2.log`）；`_build/gate_ci_classify.log` 里先是回放（`run #131（4a39416）attempt 1：7 个 job`，`check (macos-latest)：cancelled，steps=0`），再是 `自检：全部通过`。
+- 快门禁逐个判绿：G23、G29（正跑 `rc=0`：`CI 上跑 24 道（… G15 …）` / `本地独有 5 道（G5、G7、G14、G18、G24）`）、G20（`--update` 后 6 文件 / 80 个二级标题 / 轮次序列 82 项 / 报告 1..88 连续）、G19、G16、G17、G21、G28；G15 自身两条都绿（`--replay` 退 0 / `--selftest` 23/23）。
+- 全量 `scripts/quality_gate.sh` 跑四遍（前两遍在明细行修法之前，后两遍在之后），都 `rc=0`、49 个 `✓`、0 个 `✗`（`_build/gate_t103_run{1,2,3,4}.log`）；`run3` / `run4` 的 G15 行是 `✓ 远端归因分类器自检 全部通过（23 条）`；`_build/gate_ci_classify.log` 里先是回放（`run #131（4a39416）attempt 1：7 个 job`，`check (macos-latest)：cancelled，steps=0`），再是 `自检：全部通过`。
 - 门禁分布本轮再变一次：CI 上 23 → **24 道**（G15 进 `doc-gates`），本机独有 6 → **5 道**（G5、G7、G14、G18、G24）。

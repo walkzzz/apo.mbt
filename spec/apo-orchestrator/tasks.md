@@ -637,5 +637,5 @@ Task: "T006 实现消息协议层" (core/messaging/，依赖 T003+T004)
 
 - 题目来源：第八十六轮收尾留的话「`ci_status.sh` 把『runner 没领走』读成 `internal-server-error`，方向对但处置不同」。
 - **登记 D159**：`4a39416` / `stable_check.yml #131` 首读判成「7/7 个 job 都报 Internal server error（server-all）」，处置「等平台恢复」；`gh api …/attempts/1/jobs` 的真相是 6 个 job success + `check (macos-latest)` `steps=0` / `cancelled`（排队 15 分钟没被领走），正确处置是「同一提交重跑」（重跑 6m11s 即绿）。且一小时后重读同一页面只剩 5 个 job、0 条注解——**证据读不出第二遍**。
-- 修法 7 条：① 录制 `assets/ci-runs/stable-131-attempt1.json`（7 个 job + `expect.kind`）；② `classify_records(recs)` 成为唯一判据（页面路先读成记录）；③ 新归因 `not-acquired`（`steps=0` + `cancelled`，不依赖注解）；④ `server-all` 收紧为「每个 job 都带 Internal Server Error」；⑤ `--replay` 断网判录制，不符 `expect.kind` 退 1；⑥ `--selftest` 16 → 22 条；⑦ G15 `ci:false → true`，`doc-gates` 加 `G15 remote attribution`，CI 23 → **24 道**、本机独有 6 → **5 道**。
-- 读数：`--selftest` 22/22；`--replay` 退 0（`not-acquired` / 处置「用同一提交重跑这个 job」）；负向改 `expect.kind=server-all` → 退 1；G29 正跑 `rc=0`（`CI 上跑 24 道` / `本地独有 5 道`）。
+- 修法 7 条：① 录制 `assets/ci-runs/stable-131-attempt1.json`（7 个 job + `expect.kind`）；② `classify_records(recs)` 成为唯一判据（页面路先读成记录）；③ 新归因 `not-acquired`（`steps=0` + `cancelled`，不依赖注解）；④ `server-all` 收紧为「每个 job 都带 Internal Server Error」；⑤ `--replay` 断网判录制，不符 `expect.kind` 退 1；⑥ `--selftest` 16 → 23 条；⑦ G15 `ci:false → true`，`doc-gates` 加 `G15 remote attribution`，CI 23 → **24 道**、本机独有 6 → **5 道**。
+- 读数：`--selftest` 23/23；`--replay` 退 0（`not-acquired` / 处置「用同一提交重跑这个 job」）；负向改 `expect.kind=server-all` → 退 1；G29 正跑 `rc=0`（`CI 上跑 24 道` / `本地独有 5 道`）。

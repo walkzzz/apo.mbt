@@ -126,7 +126,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 桌面壳真实启动（T059/T060/T061/T065） | G14 `check_desktop_runtime.sh`（起产物 → 等 CDP → 只读探针 → 可选 `--deep` 真跑一次编排 → 杀进程树；检查产物是否落后于源码；deep 前先问 Ollama 放不放行本页起源；deep 末尾跑 `-TimeoutProbe` 验「预取超时之后不再进同步通道」，产物旧判红、模型比 500ms 快如实报缺席） | **不进 CI**：`desktop-dist/apo/apo.exe` 在 CI 上永远不存在，本条如实缺席（`EVIDENCE: cond=expected-absent`） |
 | GUI 验收（16 条故事断言） | G10 `ui_story_check.ps1 -Bootstrap -All -MaxSkip 2`（默认 auto，`UI_GATE=0` 关） | `ui_gate.yml` 的 `ui-stories` job（windows-latest，自带 Edge，`-MaxSkip 2`） |
 | 逃逸率外环 | `scripts/escape_watch.sh` | `escape-watch` job |
-| 远端归因分类器（T064/T092/T103） | G15 `ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`（对**录制**的 run 判，断网）+ `--selftest` 22 条（四类归因 / 真红优先 / 「要判哪个 run」5 条 / 时间戳年龄 2 条 / 抖动重试 / 404 不重试） | **进 CI**（T103 起在 `doc-gates` 里跑 `--replay`：判据读的是录制文件，CI 与本机是同一份证据；此前「不进」的理由是「会受 Actions 当时状态影响」，那条理由只对读页面成立） |
+| 远端归因分类器（T064/T092/T103） | G15 `ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`（对**录制**的 run 判，断网）+ `--selftest` 23 条（四类归因 / 真红优先 / 「要判哪个 run」5 条 / 时间戳年龄 2 条 / 抖动重试 / 404 不重试） | **进 CI**（T103 起在 `doc-gates` 里跑 `--replay`：判据读的是录制文件，CI 与本机是同一份证据；此前「不进」的理由是「会受 Actions 当时状态影响」，那条理由只对读页面成立） |
 | 同步 LLM 调用记账（T067） | G16 `check_sync_llm_paths.sh`（纯本地静态扫描：每处 `match self.llm {` 之后 6 行内必须有行首赋值 `self.sync_llm_calls = …`；扫不到任何调用点也判红） | **进 CI**（T100 起 `doc-gates` job：判据只读源码形状，零外部依赖；原先写「留着单跑即可」，而单跑的真问题是**本机可以忘**，见 §6.61） |
 | 文档读数与代码常量（T073） | G17 `check_doc_constants.sh`（读 `engine.mbt` 的 `/help` 文案与两个常量、读 README 的复述，三者对齐；`--selftest` 三条：一致 / 心跳漂移 / 命令数漂移） | **进 CI**（T100 起 `doc-gates` job：读源码 + README，零外部依赖；原先算作「多一步无用功」，实测这一步 3 秒，而本机忘跑的代价是文档与常量悄悄分叉） |
 | 文档结构（T086/T088/T089/T090） | G20 `check_doc_structure.sh`（6 份登记文档的二级标题清单与基线 `doc-structure.tsv` 逐条对齐 + 报告 HTML 19 类成对标签开闭相等 + `<section>` 数 == `<h2>` 数 + `TESTING.md` 的 `### 6.N` 严格递增/无重复/**跳号区间与基线一致** + `quality-log.md` 的**轮次首次出现顺序**严格递增且与基线序列一致 + 报告 `<span class="n">N</span>` 小节编号 **1..N 连续**；`--selftest` 十五条：一致 / 删节 / 改名 / 插节 / 少 `</div>` / `<p class=…>` 计数 / 补回为绿 / 编号重复 / 编号倒序 / 跳号区间变化 / 跳号登记后为绿 / 删一轮标题 / 轮次倒序 / 报告小节顺序颠倒 / 报告漏编号） | **进 CI**（T100 起 `doc-gates` job：读 6 份文档 + 基线与根目录那份报告 HTML，全在仓库里；原先担心「读报告 HTML 在 CI 上没意义」，而报告本来就在库里，它判的正是那份 HTML 的配平） |
@@ -2166,13 +2166,15 @@ NEGRC=1
 | 新增归因 `not-acquired`：某 job **`steps=0` 且结论 cancelled** → 机器压根没派下来，处置「用同一提交重跑这个 job」 | 这个事实**不依赖注解**（#131 一小时后注解就没了），而它决定的动作与「服务端故障」正好相反 |
 | `server-all` 收紧：`covered >= total` **且每个 job 都带 Internal server error** | 「整 run 都挂了」是一个强断言，不能靠数条数凑出来 |
 | 新增 `--replay <json>`：只判录制，断网、不碰 gh、不需要 origin；kind 与 `expect.kind` 不符即退 1 | 判据进 CI 的前提是它不依赖「Actions 当时的状态」——G15 的 `when` 原文就是这么写的 |
-| `--selftest` 16 → **22 条**（新增 #131 真身→`not-acquired`、0 步无注解仍 `not-acquired`、若干杂注解凑不出 server-all、真·7/7 server-all、step 失败优先、仓库里存着录制并能回放） | 反例比正例重要：第 3 条就是本轮误读的原形，它错了不会报错，只会把人送去等平台 |
+| `--selftest` 16 → **23 条**（新增 #131 真身→`not-acquired`、0 步无注解仍 `not-acquired`、若干杂注解凑不出 server-all、真·7/7 server-all、**整 run 都带服务端注解但其中一个 0 步仍判 `not-acquired`**（#132 实况）、step 失败优先、仓库里存着录制并能回放） | 反例比正例重要：第 3 条就是本轮误读的原形，它错了不会报错，只会把人送去等平台 |
 
 **G15 搬家**：账里那条 `when`（「分类器不再依赖 Actions 当时的状态（改成对录制好的 run JSON 判）」）这一轮兑现了，于是 `ci: false → true`，needle 改成 `ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`，`doc-gates` 多一步 `G15 remote attribution`。CI 上 23 道 → **24 道**，本机独有 6 道 → **5 道**（G5、G7、G14、G18、G24）。
 
-**读数**：`--selftest` **22/22**；`--replay assets/ci-runs/stable-131-attempt1.json` 回放出 `归因：not-acquired —— runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）` / 处置 `用同一提交重跑这个 job`，退 0；**负向**：把录制里的 `expect.kind` 改成上一轮的口径 `server-all`，立刻 `✗ 录制的期望是 server-all，判出来是 not-acquired——分类器与现场对不上（退出码 1）`；G29 正跑 `rc=0`：`✓ 账说得对：CI 上跑 24 道（… G15 …）` / `✓ 本地独有 5 道（G5、G7、G14、G18、G24）`。
+**读数**：`--selftest` **23/23**；`--replay assets/ci-runs/stable-131-attempt1.json` 回放出 `归因：not-acquired —— runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）` / 处置 `用同一提交重跑这个 job`，退 0；**负向**：把录制里的 `expect.kind` 改成上一轮的口径 `server-all`，立刻 `✗ 录制的期望是 server-all，判出来是 not-acquired——分类器与现场对不上（退出码 1）`；G29 正跑 `rc=0`：`✓ 账说得对：CI 上跑 24 道（… G15 …）` / `✓ 本地独有 5 道（G5、G7、G14、G18、G24）`。
 
-**边界三条**：① 录制只钉住「这一次现场」，钉不住「分类器对没录过的形状对不对」——所以构造用例仍在（22 条里 16 条是构造的）；② `not-acquired` 判的是「0 步 + cancelled」，判不了「为什么没派下来」（容量 / 出账 / 标签写错都会长这样，处置都是先重跑一次再看）；③ 录制会腐烂：`expect.kind` 是当时人的判断，若哪天同样的形状该判成别的，改的是 `expect` 与 `classify_records` 两边，而改单边就会被回放判红——这是刻意的。
+**边界三条**：① 录制只钉住「这一次现场」，钉不住「分类器对没录过的形状对不对」——所以构造用例仍在（23 条里 17 条是构造的）；② `not-acquired` 判的是「0 步 + cancelled」，判不了「为什么没派下来」（容量 / 出账 / 标签写错都会长这样，处置都是先重跑一次再看）；③ 录制会腐烂：`expect.kind` 是当时人的判断，若哪天同样的形状该判成别的，改的是 `expect` 与 `classify_records` 两边，而改单边就会被回放判红——这是刻意的。
+
+**补记（真实 #132）**：提交 `1baa047` 推上去后 `stable_check.yml` #132 又是同一形状（macos 排队 15 分钟没被领走），新分类器给出 `平台侧 · runner 没派下来（1/7 个 job 一个 step 都没跑就被取消，其中 1 个带平台注解）`、处置 `用同一提交重跑这个 job`——**判据在真实 run 上生效了**。但它下面的明细行仍把 7 个 job 全印成 `internal-server-error`（含 6 个 success）：页面上连成功的 job 都会被贴上这句文案，正是上一轮「7/7 都报错」的来源。于是第 8 条修法：判 `not-acquired` 时明细只列「一个 step 都没跑」的 job；并补一条自检（「整 run 都带服务端注解、但其中一个 0 步 → 仍判没派下来」），总数 22 → **23**。
 
 
 ## 7. 规范漂移迁移说明

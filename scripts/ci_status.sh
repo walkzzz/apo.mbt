@@ -460,6 +460,11 @@ if os.environ.get("SELFTEST", "0") == "1":
          + [rec("job6", "failure", 2, ["Internal server error"])], "server-part"),
         ("真·整 run 服务端故障：每个 job 都带 Internal server error",
          [rec(f"job{i}", "failure", 3, ["Internal server error"]) for i in range(7)], "server-all"),
+        # #132 实况：页面上连跑成功的 job 都被贴上 Internal server error，而真相是只有一个
+        # job 0 步。判据必须先判「没派下来」——否则明细里 6 个 success 的 job 也会被印成红。
+        ("整 run 都带 Internal server error、但其中一个 0 步 → 仍判没派下来",
+         [rec(f"job{i}", "success", 7, ["Internal server error"]) for i in range(6)]
+         + [rec("check (macos-latest)", "cancelled", 0, ["Internal server error"])], "not-acquired"),
         ("有 step 级失败 → 真红优先，哪怕带平台注解",
          [rec("build", "failure", 5, ["Internal server error"], fails=["moon test"])], "real-bad"),
     ]
@@ -712,7 +717,12 @@ if bad:
         recs = [{"name": d[0], "conclusion": "failure", "steps": d[2],
                  "annotations": list(d[3]), "failedSteps": [f[0] for f in d[1]]} for d in detail]
         kind, why = classify_records(recs)
-        notes = [(d[0], d[3]) for d in detail if d[3]]
+        # T103：明细行只列**与结论有关的**注解。页面上连跑成功的 job 都可能被贴上
+        # `Internal server error`（#132 实测：6 个 success 的 job 全都带着它），
+        # 照抄一遍等于把「7/7 都报错」那句错话又印一次——判据对了，明细却在拆台。
+        # 判成 not-acquired 时只列「一个 step 都没跑」的那几个 job。
+        notes = [(d[0], d[3]) for d in detail
+                 if d[3] and (kind != "not-acquired" or d[2] == 0)]
         if kind == "real-bad":
             real_bad.append((wf, r, detail, ""))
         elif kind == "unknown":

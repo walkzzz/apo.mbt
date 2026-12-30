@@ -174,7 +174,7 @@ bash scripts/quality_gate.sh
 | G12 | `scripts/check_multibyte_var.sh` | 多字节字符紧邻变量展开（`$x中文` 却没写成 `${x}`）：bash 3.2 会把多字节字符的首字节并入变量名，`set -u` 下直接退出——**只在 macOS 暴露**，本地跑一万遍也发现不了（T034/D51） |
 | G13 | `scripts/check_desktop_contract.sh`（G11 之后执行） | 桌面壳的契约被改动：`single_instance(enabled=true)` 缺失、用 `file` 而非 `asset`、资源路径不是 `dist/index.html`、`debug(enabled=true)`、入口形态或模块声明不对（只证明契约写在代码里，不证明窗口开得起来——后者归 G14） |
 | G14 | `scripts/check_desktop_runtime.sh`（默认 `--deep`，`DESKTOP_DEEP=0` 只读） | 产物**内容指纹**与当前源码不一致（T083 起用 `build-fingerprint.txt`，不再用 mtime；老产物无指纹才退回 mtime；T084 起指纹按行尾归一后算，`git checkout` 把工作区写成 CRLF 不算陈旧）、CDP 起不来、首屏/持久层读不到、深验拿不到一次真实编排、**或预取超时之后主线程被同步通道占住**（T065，CDP 往返 >3000ms；T066 再加一条硬读数：引擎同步调用计数差值必须为 0）；T069 起 deep 还会提交一条「评审方案」让**研讨轮次**也进证据（`-CollabProbe`：进过研讨 + 往返 + 计数三重读数）；T086 起探针**等首屏成立**（默认 12s）再看判据——`CDP 端口就绪` 与 `readyState 不 loading` 都会被应用自己的「正在加载…」占位符满足，早读一次就会把 2 秒后的正常页面报成红（D126，实测第二遍全量门禁偶发红在「缺顶栏计数」） |
-| G15 | `scripts/ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`（+ `--selftest` 22 条；都断网） | 远端归因把「整 run 全挂」读成「容量」、把「机器没派下来」读成「平台故障」，或读到的事实根本读不出第二遍（T103：同一页面一小时后再读只剩 5 个 job、0 条注解——D159） |
+| G15 | `scripts/ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json`（+ `--selftest` 23 条；都断网） | 远端归因把「整 run 全挂」读成「容量」、把「机器没派下来」读成「平台故障」，或读到的事实根本读不出第二遍（T103：同一页面一小时后再读只剩 5 个 job、0 条注解——D159） |
 | G16 | `scripts/check_sync_llm_paths.sh`（静态扫描；T100 起也在 CI 的 `doc-gates` job 里跑） | 引擎里新增了一处同步 LLM 调用却没记进 `sync_llm_calls`（读数漏出口），或扫描本身失效（扫不到调用点） |
 | G17 | `scripts/check_doc_constants.sh`（读源码 + README；T100 起也在 `doc-gates` job 里跑） | 改了常量没改文档（或反过来）：命令表条数与 `/help` 文案不符、README 的默认心跳秒数／轮次上限与代码常量不一致 |
 | G18 | `scripts/check_proof.sh`（需本机 Lean；CI 无 Lean 时打 SKIP，`--strict` 才强制） | 代码与 Lean 模型对不上：十三态出边逐条不符、**`spec.md` 的「FR-013 附」过渡表与代码不符**（T085：规范第一次进环，spec ←→ 代码 ←→ Lean 三方对表）、终态集合不符、冒出新的死状态、**已登记的死状态忽然被写入**（T084：登记表不许腐烂，谁想悄悄接线 `AUDIT_PERSIST` 会红并要求改写 D106 的结论）、定理条数变化、`lake build` 失败 |
@@ -218,7 +218,7 @@ bash scripts/ci_status.sh --steps            # 远端 CI 到底绿不绿、红�
 bash scripts/ci_status.sh --run 39 --workflow stable_check.yml --steps   # 只看某个历史 run（--run 必须配 --workflow）
 bash scripts/ci_status.sh --expect-sha 1b895ee --wait 900   # 收尾用：等这个提交的 run 有结论再判（排队不是结论，D135）
 bash scripts/ci_status.sh --replay assets/ci-runs/stable-131-attempt1.json  # 单跑 G15：对录制判（#131 的真身）
-bash scripts/ci_status.sh --selftest        # 单跑 G15：构造用例 22 条（四类归因 / 真红优先 / 等待对象 / 抖动重试）
+bash scripts/ci_status.sh --selftest        # 单跑 G15：构造用例 23 条（四类归因 / 真红优先 / 等待对象 / 抖动重试）
 bash scripts/check_sync_llm_paths.sh        # 单跑 G16：引擎每处 match self.llm 都必须在 6 行内记进 sync_llm_calls
 bash scripts/check_sync_llm_paths.sh --selftest   # 自测：记账通过 / 未记账被抓 / 无调用点报 0（由主流程判红）
 bash scripts/ci_test_targets.sh              # CI 同款测试面：四目标 check + js/wasm/wasm-gc + native（T049 后 native 不再要 CEF）
