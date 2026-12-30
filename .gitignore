@@ -21,3 +21,6 @@ moonbit-docs.zip
 
 # Lean 证明工程的构建产物（lake 可 rebuild，不进版本库）
 proof/.lake/
+
+# csiv 运行时账本（每次运行哈希链，可由 csiv 重建；出站/入站账本 .csiv/upstream 才进库）
+.csiv/runtime/

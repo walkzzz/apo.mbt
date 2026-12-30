@@ -12,18 +12,23 @@
 ## 1. 一轮迭代的固定顺序
 
 ```text
-改代码 → check --deny-warn → 四目标 test → UI 逐故事验收 → quality_gate.sh → 回写文档 → 提交
+先看收件箱 → 改代码 → check --deny-warn → 四目标 test → UI 逐故事验收 → quality_gate.sh → 回写文档 → 提交
 ```
 
 顺序有理由，不是仪式：
 
+0. **开工第一步：先看有没有人找我们**（T096）。`bash scripts/inbox_check.sh --refresh` 拉一次
+   issue 与 PR，并让每条分诊出一个出口（`csiv inbox triage` 给的 route）；修好的用
+   `bash scripts/inbox_check.sh --reply <编号> --fixed-in <版本> --verify "<命令>"` 回一条
+   （加 `--submit` 才真发）。**读不到就记「没看」，不记「没有」**：快照缺失或超过 7 天，G25 直接红——
+   陈快照等于没看。这条排在最前面，因为「别人在等一个下文」欠的时间比「代码没写」更贵。
 1. **先让 `moon check --target native --deny-warn` 归零**。警告即失败：新增枚举分支、未读字段、
    废弃 API 都会在这里先被拦下，比在四目标测试里翻出错误便宜得多。
 2. **四目标测试**（native / js / wasm / wasm-gc）：数字必须四份都对得上。js 目标通常比其余三个多
    （UI 纯函数与装配层用例只在那里编得过），差异要能解释，不能「反正多了几个」。
 3. **UI 逐故事验收**：`scripts/ui_story_check.ps1 -All`（16 条）/ `-Edge`（13 条边界）/
    `-Overlap`（异步不阻塞）。这一层依赖真浏览器与静态服务，见第 4 节。
-4. **`bash scripts/quality_gate.sh`**：24 道门禁一次跑完（G1–G24；`--no-coverage` 不跑 G7，G10 环境齐时默认自己跑、`UI_GATE=0` 跳过），任何一道红都别往下走。
+4. **`bash scripts/quality_gate.sh`**：25 道门禁一次跑完（G1–G25；`--no-coverage` 不跑 G7，G10 环境齐时默认自己跑、`UI_GATE=0` 跳过），任何一道红都别往下走。
 5. **回写文档**：`spec/apo-orchestrator/tasks.md` 登记任务、`quality-log.md` 记判断与缺陷、
    `TESTING.md §8` 改「待补齐」、`README.md` 改使用语义、`测试系统落地报告-apo.html` 加一节。
    文档不回写等于这轮没做完——下一轮会照着旧边界做错决定。
@@ -57,6 +62,7 @@
 | G22 | `scripts/check_toolchain_pin.sh` | 本机与 CI 的 formatter 不是同一版（远端 `format diff` 红而本机绿）；版本行不像 `0.1.YYYYMMDD`、composite 复活、装完没紧跟比对 |
 | G23 | `scripts/check_gate_table.sh` | 门禁清单与脚本不一致：头部漏一条、清单多一条、少行或乱序、条数写错、表格被空行劈成两张 |
 | G24 | `scripts/mtest_suite.sh` | mtest 套件没真跑：用例数 ≠ 基线（12）、有失败、`passed≠total`、读不到 `total`，或空注册表没被拦（`APO_MTEST_EMPTY=1` 必须非 0 退出） |
+| G25 | `scripts/inbox_check.sh` | 收件箱悬着：快照缺失或超过 7 天没刷新、有条目没有出口、已关但缺 `fixedIn`/`verify`、`verify` 不是可执行命令、`count` 与条数不符 |
 
 一次全跑约 3–4 分钟；`release` 与覆盖率是大头。G10 环境齐时默认就会跑，再加约 4 分钟（它自己起静态服务与无头 Edge、跑完自己收场；只跑这一道用 `--ui-only`，想省时间用 `UI_GATE=0` 但那轮不计入摘白 streak）。
 

@@ -4078,6 +4078,43 @@ SELFTEST: docstruct 13</code></pre>
     <p><strong>边界四条</strong>：① 判得了「12 个用例都跑过且都过」，判不了覆盖是否够（归 G7）；② <code>BASE_CASES=12</code> 是常量，增删用例必须同步改，刻意让「加用例」被看见一次；③ 与 <code>moon test</code> 并行两条通道，G4 不变强也不变弱，用例重叠是刻意的（快通道 vs 装配通道）；④ G24 <strong>不进 CI</strong>（native 编译 webdriver/lua 性价比低），远端仍只跑原有三条 workflow。</p>
     </section>
 
+    <section>
+    <h2><span class="n">81</span>第八十轮：开工第一件事是「有没有人找我们」</h2>
+
+    <p>用户加了一条流程要求：<strong>开发一个项目，首先检查自身仓库收到的 issue 与 PR；有则自动进入解决流程，修复后自动回复</strong>。这条要求与 csiv-runtime 的「每一轮三步」同源——它把「上游前进没有」与「别人报了什么」一起定为开工第一步，并且回复必须带 <code>fixedIn</code> 与验证命令，缺一项直接拒（不修就别回「已修」）。</p>
+
+    <div class="callout">
+      <p><strong>D151</strong>：仓库原先<strong>没有任何脚本读过 issue/PR</strong>，<code>dev-workflow.md</code> §1 的第一步是「改代码」。于是三件事都能悄悄发生：新 issue 挂着没人分诊、修好了一句话都不回、以及最隐蔽的一种——<strong>「0 条」与「没看过」长得一样</strong>。实测 <code>gh issue list -R walkzzz/apo.mbt</code> 与 <code>gh pr list</code> 都是 0 条，但这份「0」在提交之前没有任何机器在读。与 D140 同族：<strong>没人读的清单等于没有</strong>。</p>
+    </div>
+
+    <h3>81.1 三段流程，各有一个可判的落点（G25）</h3>
+
+    <p>新建 <code>scripts/inbox_check.sh</code>。快照 <code>spec/apo-orchestrator/inbox-snapshot.json</code> 是唯一事实源，由 <code>csiv inbox list</code> + <code>csiv inbox triage</code> 供数；门禁只判快照，<strong>不联网</strong>——拉数据是开工第一步的 <code>--refresh</code>。</p>
+
+    <table>
+      <tr><th>段</th><th>做什么</th><th>判据</th></tr>
+      <tr><td>收到没有</td><td><code>--refresh</code> 写快照</td><td>快照在、<code>repo</code> 对得上、<code>collectedAt</code> ≤ 7 天、<code>count</code> 与条数一致；<strong>读不到就不写快照</strong>（让判据红，而不是绿）</td></tr>
+      <tr><td>进不进入解决流程</td><td>每条给一个出口（取 triage 的 <code>route</code>）</td><td><code>exit</code> ∈ <code>fix-on-branch</code>/<code>review-then-merge</code>/<code>review-with-owner</code>/<code>ask-owner</code>/<code>clarify</code></td></tr>
+      <tr><td>修完回不回</td><td><code>--reply &lt;编号&gt; --fixed-in &lt;版本&gt; --verify "&lt;命令&gt;"</code></td><td>已关的必须 <code>fixedIn</code>+<code>verify</code> 齐全，且 <code>verify</code> 是一条能贴进终端的命令</td></tr>
+    </table>
+
+    <p><code>--selftest</code> <strong>9/9</strong>；正跑 <code>rc=0</code>；真形状负向：快照塞一条 <code>i-99</code> 且 <code>exit</code> 空 → <code>✗ i-99 没有出口（exit=「」）—— 收件箱里悬着一条没人接的</code>。四份清单升到 <strong>25 道</strong>；<code>dev-workflow.md</code> §1 的固定顺序前面加了第 <strong>0</strong> 步「先看收件箱」，顺序图改成 <code>先看收件箱 → 改代码 → …</code>。</p>
+
+    <h3>81.2 同一轮把「出站」也交了一次</h3>
+
+    <p><code>csiv upstream report --upstream walkzzz/MTestFramework --findings … --submit</code> 交了两条<strong>真事实</strong>缺口：</p>
+
+    <table>
+      <tr><th>编号</th><th>缺口</th><th>落点</th></tr>
+      <tr><td>MT-001</td><td>参数化用例无法归属到 suite：<code>CaseMeta</code> 有 <code>with_suite</code>，<code>Param</code> 的 12 个 <code>with_*</code> 里没有；<code>add_parametrized</code> / <code>add_parametrized_meta</code> 都不收 <code>CaseMeta</code>——于是 7 条迁移真值只能落在 <code>default</code> suite</td><td><code>walkzzz/MTestFramework#6</code></td></tr>
+      <tr><td>MT-002</td><td>承载 runner 的包不能叫 <code>mtest</code>：黑盒隐式别名 <code>@mtest</code> 与框架同名，<code>--deny-warn</code> 下编译红</td><td><code>walkzzz/MTestFramework#7</code></td></tr>
+    </table>
+
+    <p><strong>提交前撞了两次，都留在这里</strong>：① <code>--repo</code> 只给 <code>watch/sync</code> 用，<code>report/audit</code> 认 <code>--upstream</code>——拿 <code>--repo</code> 传仓库名，账本会写成 <code>repo=upstream</code>（已按 <code>repo+id</code> 去重重写）；② <code>walkzzz/mtest</code> 是<strong>包名</strong>不是 GitHub 仓库名，<code>gh</code> 报 <code>Could not resolve to a Repository</code>，真仓库是 <code>walkzzz/MTestFramework</code>。<strong>包名 ≠ 仓库名。</strong></p>
+
+    <p><strong>边界</strong>：门禁不联网、只判快照，所以不进 CI；判不了 issue 内容对错；判不了回复发没发出去（草稿与已发在 csiv 账本是两种状态）；7 天过期是刻意的，陈快照等于没看。</p>
+    </section>
+
 </main>
 <footer>
   测试系统落地报告 · walkzzz/apo · 与《测试系统理论》《反馈驱动的软件迭代方法》《代码测试的系统控制方法》配套

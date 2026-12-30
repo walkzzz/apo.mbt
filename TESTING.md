@@ -134,6 +134,7 @@ CI 对应 `.github/workflows/stable_check.yml`（三平台 × 四目标 + 覆盖
 | 工具链版本（T093） | G22 `check_toolchain_pin.sh`（本机模式：`moon-toolchain.txt` 的版本行必须像 `0.1.YYYYMMDD`；composite `.github/actions/moonbit` 不许复活（CDN 不给版本号路径，D139）；装了 `setup-moonbit` 的 workflow 必须**紧跟**一步 `check_toolchain_pin.sh --ci` 且顺序在安装之后；本机 `moon version` 与文件一致；`--selftest` 六条：一致 / latest / 装了不比对 / composite 复活 / 本机版本不符 / 缺文件） | **CI 里以 `--ci` 跑同一脚本**（runner 装完立刻自证「装出来的版本就是文件里那版」；不符就红并打印升级两步，漂移从此红在比对步而不是红在 7 个文件的 `format diff`） |
 | 门禁清单四方对照（T094） | G23 `check_gate_table.sh`（真值取 `quality_gate.sh` 里每个 `step "G…"` 行，**吃任意缩进**——G7 在 `if` 里、G10 在函数里，顶格正则只能数到 20 道；对照头部注释清单 / `README.md` §5 表（全量 + 升序 + 无重复）/ `dev-workflow.md` §2 表（全量 + 散文条数）/ 本节 §5 表（子集，按它自己写明的用途）；另判「一张表被空行劈成两张」；`--selftest` 十二条：一致 / 头部漏一条 / 头部多一条 / README 少一行 / README 顺序颠倒 / 表格夹空行 / dev-workflow 少一行 / 条数不符 / 中文数字 / TESTING 编号 / 缩进仍可读 / 零输入） | **不进 CI**（同 G16/G17/G20/G21：判据是源码与文档的形状，本机与 CI 读同一份仓库） |
 | mtest 验收套件（T095） | G24 `mtest_suite.sh`（`moon run cmd/mtest_runner --target native` 真编译真跑；判 `total` == 基线 12、`failed=0`、`passed==total`、日志里 `[PASSED]` 行数与计数一致；再跑空执行探针 `APO_MTEST_EMPTY=1`，必须被 `summary.gate()` BLOCK 即退出码非 0；`--selftest` 六条：一致 / 零用例 / 有失败 / 跳过混绿 / 空读数 / 基线不符） | **不进 CI**（要 native 编译 mtest 的依赖链；与 `moon test` 并行，手工跑，见 §6.56） |
+| 收件箱闭环（T096） | G25 `inbox_check.sh`（判快照 `spec/apo-orchestrator/inbox-snapshot.json`；`--refresh` 走 `csiv inbox list` + `csiv inbox triage` 拉 gh，`--reply` 走 `csiv inbox reply` 出草稿/`--submit` 真发；判据七条：快照在且 7 天内、仓库名对得上、`count` 与条数一致、每条有出口、已关的有 `fixedIn`+`verify`、`verify` 是可执行命令；`--selftest` 9 条） | **不进 CI**（要 gh 与网络；本地开工第一步跑 `--refresh`，门禁只判快照，见 §6.57） |
 
 **这张表只登记「本地有、CI 也要有对应」的项**，所以 G18（需本机 Lean，CI 无 Lean）与 G19（本地文案对照）从来不在表里——不是漏登。G20 例外地列在这里，只是因为 T086 加它时想顺带说清一件事：**「不进 CI」是一个决定，不是一次遗忘**；上面几行（G16/G17/G20/G21）的 CI 列都写这句，就是为了让下一个读表的人不必再去猜。
 
@@ -1931,6 +1932,26 @@ grep -oE '<span class="n">[0-9]+</span>' 测试系统落地报告-apo.html | gre
 **D150（同一轮发现）：新包一落地，覆盖率从 93.3% 掉到 87.5%。** 门禁 `rc=0` 不等于没伤到东西——G7 打出 `! 覆盖率 87.5% 低于告警线 90%`，按设计只告警，所以勾还是绿的。`coverage-summary.txt` 里 `mtest_suite\suite.mbt: 0/152`、`cmd\mtest_runner\main.mbt: 0/14`，正好 166 行：**覆盖率在 `moon test` 下采集，mtest 的用例体却在 `cmd/mtest_runner` 里执行**——两条通道，一条被计、一条不计。修法是 `mtest_suite/suite_wbtest.mbt`：注册一次 + 把 12 个用例体逐个直接调用 + 一条专打「未知状态名 / 未知迁移名必须被拒绝」的用例（那两个拒绝分支原本永不执行）。读数：`suite.mbt: 149/152`、`moon test` **266** 全过、覆盖率 **93.1%**（2489/2674）。剩下 0.2 个点在 `cmd/mtest_runner/main.mbt: 0/14`——可执行入口最后一句是 `@env.exit`，在 `moon test` 里跑会杀掉测试进程，**结构上不可覆盖，不是漏测**。D149 与 D150 是一对：D149 说「跑起来了不算跑过」，D150 说「跑过了也可能不计」。
 
 **边界**：① 判得了「12 个用例都跑过且都过」，判不了覆盖是否够（归 G7）；② `BASE_CASES=12` 是常量，增删用例必须同步改，刻意让「加用例」被看见一次；③ 与 `moon test` 并行两条通道，G4 不变强也不变弱，用例重叠是刻意的；④ G24 **不进 CI**（native 编译 webdriver/lua 性价比低），远端仍只跑原有三条 workflow。
+
+### 6.57 T096 · 开工第一件事是「有没有人找我们」（D151）
+
+**流程要求**：开发一个项目，首先检查自身仓库收到的 issue 与 PR；有则自动进入解决流程，修复后自动回复。这与 csiv-runtime 的「每一轮三步」同源：`upstream watch` + `inbox list` 是开工第一步，`inbox reply` 的回复必须带 `fixedIn` 与验证命令，缺一项直接拒。
+
+**取证**：仓库原先**没有任何脚本读过 issue/PR**，`dev-workflow.md §1` 的第一步是「改代码」。于是三件事都能悄悄发生——新 issue 没人分诊、修好了一句不回、以及最隐蔽的一种：**「0 条」与「没看过」长得一样**。实测 `gh issue list -R walkzzz/apo.mbt` 与 `gh pr list` 都是 0 条，但这份「0」在提交之前没有任何机器在读。登记 **D151**（与 D140 同族：没人读的清单等于没有）。更细一层：`csiv inbox list --json` 在零条时把 `evidence.asOf` 写成**空字符串**——连它自己也没法用采集时间证明「我看过」，所以本仓库的快照必须自带 `collectedAt`。
+
+**修法**：`scripts/inbox_check.sh`（**G25**）三段，各有一个可判落点。
+
+| 段 | 做什么 | 判据 |
+| --- | --- | --- |
+| 收到没有 | `--refresh` 跑 `csiv inbox list` + `csiv inbox triage`，写 `spec/apo-orchestrator/inbox-snapshot.json` | 快照在、`repo` 对得上、`collectedAt` ≤ 7 天、`count` 与条数一致；**读不到就不写快照**（让下一道判据红，而不是绿） |
+| 进不进入解决流程 | 每条给一个出口，取值取 triage 的 `route` | `exit` ∈ `fix-on-branch`/`review-then-merge`/`review-with-owner`/`ask-owner`/`clarify`；没有就是「悬着」 |
+| 修完回不回 | `--reply <编号> --fixed-in <版本> --verify "<命令>"` 走 `csiv inbox reply` | 已关的必须 `fixedIn`+`verify` 齐全，且 `verify` 是可执行命令（`bash scripts/`、`moon `、`python -m ` 等前缀） |
+
+**读数**：`--selftest` **9/9**（零条绿 / 缺快照红 / 过期红 / 无出口红 / 已关缺 `fixedIn` 红 / `verify` 不是命令红 / `count` 不符红 / 盯错仓库红 / 齐全绿）；正跑 `rc=0`；真形状负向：快照塞一条 `i-99` 且 `exit` 空 → `✗ i-99 没有出口（exit=「」）—— 收件箱里悬着一条没人接的`，`NEG_RC=1`，恢复后 `BACK_RC=0`。快照 `collectedAt=2026-12-30T11:01:56+08:00`、`count=0`。四份清单升 **25 道**、G23 判绿。
+
+**出站也交了一次**（同轮，用户要求「重新把缺口提交」）：`csiv upstream report --upstream walkzzz/MTestFramework --submit` 交了两条真事实缺口——**MT-001** 参数化用例无法归属到 suite（`Param` 没有 `with_suite`，两个参数化注册接口也不收 `CaseMeta`）→ `walkzzz/MTestFramework#6`；**MT-002** 承载 runner 的包不能叫 `mtest`（黑盒隐式别名撞框架同名）→ `#7`。**踩过两次**：`--repo` 是给 `watch/sync` 的，`report/audit` 认 `--upstream`（用错把账本写成 `repo=upstream`，已按 `repo+id` 重写）；`walkzzz/mtest` 是**包名**不是仓库名，`gh` 报 `Could not resolve to a Repository`，真仓库是 `walkzzz/MTestFramework`。
+
+**边界**：① G25 **不联网**，只判快照——拉数据是开工第一步的 `--refresh`，所以不进 CI；② 判不了 issue 内容对错，只判「有没有出口、修了有没有带证据的回复」；③ 判不了回复发没发出去（草稿/已发在 csiv 账本是两种状态）；④ 7 天过期是刻意的，陈快照等于没看。
 
 ## 7. 规范漂移迁移说明
 

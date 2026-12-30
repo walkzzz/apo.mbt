@@ -4536,3 +4536,31 @@ mtest 没有 `moon test --xxx` 那样的开关，也没有配置文件。它的�
 ### 未决（三条，都没动）
 
 ① G24 要不要进 CI：现在 `TESTING.md` §5 的 CI 列写的是「不进 CI」，要改得同时改该节与 workflow。② 7 条参数化用例现在落在 mtest 的 `default` suite（输出 `default::迁移合法性[...]`），要不要归到 `state-machine` suite，未定。③ **D106**（`AUDIT_PERSIST` 该接线还是该删）仍是「需人拍板」，本轮没碰。
+
+## 第八十轮（T096）：开工第一件事是「有没有人找我们」
+
+**起因**：用户加了一条流程——「如果开发的项目，首先检查自身项目是否收到 issues+pr，如果有，则自动进入解决流程，然后修复后自动回复」。这条要求与 csiv-runtime 的口径一致：它把 `upstream watch`（上游前进没有）与 `inbox list`（别人报了什么）一起定为**每一轮的第一步**，并且 `inbox reply` 的回复**必须带 `fixedIn` 与验证命令**，缺一项直接拒——「不修就别回『已修』」。
+
+**取证：这条流程原先根本不存在。** 仓库里没有任何脚本读过 issue/PR，`dev-workflow.md §1` 的第一步是「改代码」。于是三件事都能悄悄发生：新 issue 挂着没人分诊、修好了一句话都不回、以及最隐蔽的一种——**「0 条」与「没看过」在文档里长得一样**。实测 `gh issue list -R walkzzz/apo.mbt` 与 `gh pr list` 都是 0 条，可这份「0」在提交之前没有任何机器在读它：谁都可以说「收件箱是空的」，没人能证明自己看过。这正是 D140（清单没人读）的同族，登记为 **D151**。
+
+还有一层更细的坑：`csiv inbox list --json` 在零条时把 `evidence.asOf` 写成**空字符串**——它自己也没法用「采集时间」证明「我看过」。所以本仓库的快照必须自带 `collectedAt`（我们自己的采集时间），否则「没有」与「没看」依旧分不开。
+
+**修法三段，各有一个可判的落点**：新建 `scripts/inbox_check.sh`（**G25**）。
+
+1. **收到没有**：`--refresh` 跑 `csiv inbox list --repo walkzzz/apo.mbt --json` 与 `csiv inbox triage --json`，写快照 `spec/apo-orchestrator/inbox-snapshot.json`（`repo` / `collectedAt` / `count` / `items[]`）。**读不到就不写快照**——那意味着下一道判据会红，而不是绿。
+2. **进不进入解决流程**：每条必须有出口，取值取自 csiv triage 的 `route`（`fix-on-branch` / `review-then-merge` / `review-with-owner` / `ask-owner` / `clarify`）。没有出口 = 悬着 = 红。
+3. **修完回不回**：已关的条目必须同时有 `fixedIn` 与 `verify`，且 `verify` 必须是一条能贴进终端的命令（`bash scripts/…` / `moon …` / `python -m …` 开头）。`--reply <编号> --fixed-in <版本> --verify "<命令>"` 走 `csiv inbox reply` 出草稿，`--submit` 才真发。
+
+**G25 的判据七条**（`judge()` 一个实现，自检与正跑走同一条代码路径）：快照存在且是 JSON / `repo` 对得上 / `collectedAt` 可解析且不超过 7 天 / `count` 与条数一致 / 每条 `exit` 合法 / 已关的 `fixedIn+verify` 齐全 / `verify` 是可执行命令。零条 + 新鲜时间戳 = **绿**（收件箱空不是没看）；缺快照 = **红**（没看不是没有）。
+
+**读数**：`--selftest` **9/9**（零条绿 / 缺快照红 / 过期红 / 无出口红 / 已关缺 fixedIn 红 / verify 不是命令红 / count 不符红 / 盯错仓库红 / 齐全绿）；正跑 `rc=0`（`✓ 收件箱 0 条，每条都有出口；已关的都有 fixedIn+verify`）；真形状负向：把快照改成一条没人接的 `i-99`（`exit` 空）→ `✗ i-99 没有出口（exit=「」）—— 收件箱里悬着一条没人接的`，`NEG_RC=1`，恢复后 `BACK_RC=0`。快照落盘：`collectedAt=2026-12-30T11:01:56+08:00`、`count=0`。
+
+**四份清单升到 25 道**（README §5 / dev-workflow §1 散文与 §2 表 / TESTING §5 子集 24 道），`check_gate_table.sh` 判绿；`dev-workflow §1` 的固定顺序前面加了第 **0** 步：「先看收件箱」，并把顺序图改成 `先看收件箱 → 改代码 → …`。
+
+**同一轮把「出站」也交了一次**（用户要求「重新把缺口提交」）：`csiv upstream report --upstream walkzzz/MTestFramework --findings _build/findings_mtest.json --submit` 交了两条**真事实**缺口——**MT-001** 参数化用例无法归属到 suite（`CaseMeta` 有 `with_suite`，`Param` 的全部 `with_*` 里没有；`add_parametrized` / `add_parametrized_meta` 都不收 `CaseMeta`，于是 7 条迁移真值只能落在 `default` suite），**MT-002** 承载 runner 的包不能叫 `mtest`（黑盒隐式别名 `@mtest` 与框架同名，`--deny-warn` 下编译红）。两条都落到 `walkzzz/MTestFramework#6` 与 `#7`，账本 `.csiv/upstream/ledger.jsonl` 带 `number` 与 `issue` 字段。
+
+**提交前撞了两次，都记在这里当反面教材**：① `--repo` 是给 `watch/sync` 用的，`report/audit` 认的是 `--upstream`；拿 `--repo` 传仓库名，账本会写成 `repo=upstream`（第一批两条就是这么错的，已按 `repo+id` 去重重写）。② `walkzzz/mtest` 是**包名**不是 GitHub 仓库名——`gh` 报 `Could not resolve to a Repository`；真正的仓库是 `walkzzz/MTestFramework`（`mtest` 是该仓库里的子目录）。**包名 ≠ 仓库名，这一步错一次就够。**
+
+**边界（四条）**：① G25 **不联网**，只判快照——拉数据是开工第一步的 `--refresh`，所以 CI 里不进这条（`TESTING.md §5` 的 CI 列写「不进 CI」）；② 判不了「这条 issue 说得对不对」，只判「有没有出口、修了有没有带证据的回复」；③ 判不了「回复发没发出去」——草稿与已发在 csiv 账本里是两种状态，发要显式 `--submit`；④ 7 天过期是刻意的：陈快照等于没看，宁可红。
+
+**未决**：① 零条时 csiv 的 `asOf` 为空，我们用自带的 `collectedAt` 兜底；要不要给 csiv 提这条（作为第三条缺口）未定；② G25 是否进 CI 未定；③ **D106**（`AUDIT_PERSIST` 该接线还是该删）仍待人拍板。

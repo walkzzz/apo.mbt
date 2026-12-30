@@ -1,0 +1,8 @@
+{
+  "repo": "walkzzz/apo.mbt",
+  "collectedAt": "2026-12-30T11:02:16+08:00",
+  "source": "gh",
+  "count": 0,
+  "items": [],
+  "note": "由 scripts/inbox_check.sh --refresh 生成；exit 取自 csiv inbox triage 的 route"
+}

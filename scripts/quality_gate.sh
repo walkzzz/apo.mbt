@@ -19,6 +19,7 @@
 #   / G22 工具链版本对照（moon-toolchain.txt / 装完即比对 / composite 不许复活 / 本机 moon；D138 的护栏）
 #   / G23 门禁清单对照（本文件头部 + README + dev-workflow + TESTING 与实跑 step 对表；D140 的护栏）
 #   / G24 mtest 验收套件（moon run cmd/mtest_runner：用例数对基线 12 / 空注册表必须 BLOCK；T095）
+#   / G25 收件箱闭环（scripts/inbox_check.sh：issue/PR 每条都要有出口；修好的必须带 fixedIn+verify；T096）
 #
 # 这份清单就是 G23 的「真值」之一：**它必须与下面每个 `step "G…"` 行一一对应**（T094 之前漏了 G16，
 # 一个每轮都在跑的门禁不在自家目录里）。`--fast` 的第三步是 G4 的 native 子集，**不占 G 号**——
@@ -463,6 +464,17 @@ bash scripts/mtest_suite.sh --selftest > _build/gate_mtest_selftest.log 2>&1 \
 bash scripts/mtest_suite.sh > _build/gate_mtest.log 2>&1 \
   && pass "$(grep -m1 '^✓ mtest 套件与 moontest 并存' _build/gate_mtest.log | sed 's/^✓ //')" \
   || fail "mtest 套件不通过（见 _build/gate_mtest.log 与 _build/mtest_suite.log）"
+
+# G25（T096）：别人报给本项目的 issue/PR，一条也不许悬着。
+# 判据（有没有出口 / 修了有没有 fixedIn+verify / 快照是否过期）写在 scripts/inbox_check.sh 头部。
+# 注意：**门禁本身不联网**，只判快照；拉数据是开工第一步的 `--refresh`（见 dev-workflow §1）。
+step "G25 收件箱闭环（inbox_check.sh：每条 issue/PR 都有出口；修好的必须带 fixedIn+verify；快照不许过期）"
+bash scripts/inbox_check.sh --selftest > _build/gate_inbox_selftest.log 2>&1 \
+  && pass "收件箱判据自检 $(grep -m1 '^SELFTEST: inbox' _build/gate_inbox_selftest.log | sed 's/^SELFTEST: inbox //')条" \
+  || fail "收件箱判据自检不过（见 _build/gate_inbox_selftest.log）"
+bash scripts/inbox_check.sh > _build/gate_inbox.log 2>&1 \
+  && pass "$(grep -m1 '^  ✓ 收件箱' _build/gate_inbox.log | sed 's/^  ✓ //')" \
+  || fail "收件箱里有悬着的条目（见 _build/gate_inbox.log）：没出口就分诊，修好了就 --reply 带上 fixedIn 与 verify"
 
 echo ""
 echo "============================================"
